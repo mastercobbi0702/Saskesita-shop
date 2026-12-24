@@ -37,31 +37,33 @@
 
 - **Ruta real del script viejo:** `scripts/respaldar-comprobantes.mjs` está en la raíz del repositorio (no en `saskesita/scripts/`). Se queda: `lib-prod.sh` (`respaldar_archivos`) y las copias fijadas de `prod/0036` y `prod/0037` lo usan con su huella.
 - **`supabase db dump` (CLI 3.5.0, `--dry-run` contra la pila local):**
-  - El volcado de **datos** excluye `information_schema`, `pg_*`, `graphql*`, `pgsodium*`, `vault`, `extensions`, `realtime`, `_realtime`, `supabase_migrations`, `_analytics`, `_supavisor`, `pgbouncer` y las tablas `auth.schema_migrations`, `storage.migrations`, `supabase_functions.migrations`; **incluye** `auth`, `storage` (las filas de `storage.buckets` y `storage.objects`), `cron` y `net`. Empieza con `SET session_replication_role = replica;` y termina con `RESET ALL;`.
-  - El volcado de **esquema** excluye `auth`, `storage`, `cron`, `net`, `extensions` y `supabase_migrations`, comenta la publicación `supabase_realtime`, los event triggers y los privilegios de `supabase_admin`, y reescribe a `CREATE TABLE IF NOT EXISTS` / `CREATE OR REPLACE FUNCTION|TRIGGER`. En el volcado de la pila local: 65 `CREATE POLICY`, todas de `public`; **ninguna** de `storage.objects` y **ningún** disparador sobre `auth.users`; `version_esquema()` sí viene (`… AS $$ select 36 $$;`).
+  - El volcado de **datos** excluye `information_schema`, `pg_*`, `graphql*`, `pgsodium*`, `vault`, `extensions`, `realtime`, `_realtime`, `supabase_migrations`, `_analytics`, `_supavisor`, `pgbouncer` y las tablas `auth.schema_migrations`, `storage.migrations`, `supabase_functions.migrations`; **incluye** `auth` y `storage` (las filas de `storage.buckets` y `storage.objects`). Corre `pg_dump --data-only` con `--schema '*'`, que **no** vuelca los datos de las tablas de configuración de las extensiones ni los de sus tablas: **no trae `cron.job`** (las tareas de pg_cron) ni ninguna fila de `cron` o `net` (corregido en la Enmienda R, 2026-12-23: antes decía que incluía `cron` y `net`; comprobado con `--dry-run` y con un volcado de solo `cron,net,vault` de la pila local, sin ningún `COPY` de `cron` ni de `net`). Por eso las tareas de pg_cron van en `extras.sql` (Tarea 7). Empieza con `SET session_replication_role = replica;` y termina con `RESET ALL;`.
+  - El volcado de **esquema** excluye `auth`, `storage`, `cron`, `net`, `extensions` y `supabase_migrations`, comenta la publicación `supabase_realtime`, los event triggers y los privilegios de `supabase_admin`, y reescribe a `CREATE TABLE IF NOT EXISTS` / `CREATE OR REPLACE FUNCTION|TRIGGER`. Sí trae `CREATE EXTENSION IF NOT EXISTS "pg_cron" WITH SCHEMA "pg_catalog"` y `"supabase_vault"` (el destino tiene `cron.schedule` y `vault.create_secret` antes de los extras). En el volcado de la pila local: 65 `CREATE POLICY`, todas de `public`; **ninguna** de `storage.objects` y **ningún** disparador sobre `auth.users`; `version_esquema()` sí viene (`… AS $$ select 36 $$;`).
   - En el catálogo local hay 8 políticas propias sobre `storage.objects` (0014, 0036, 0037, 0045, 0048) y el disparador propio `trg_crear_cliente` sobre `auth.users` (0005: `execute function public.crear_cliente_para_usuario()`). Por eso el respaldo agrega `extras.sql` (Tarea 7).
 - **Documentación de Supabase «Backup and Restore using the CLI»:** volcar `roles.sql` (`--role-only`), `schema.sql` y `data.sql` (`--use-copy --data-only -x storage.buckets_vectors -x storage.vector_indexes`); restaurar con `psql --single-transaction --variable ON_ERROR_STOP=1 --file roles.sql --file schema.sql --command 'SET session_replication_role = replica' --file data.sql`; los cambios propios en `auth` y `storage` (disparadores, políticas de `storage.objects`) se recrean aparte; los archivos de Storage no viajan en el volcado (solo sus metadatos) y se suben después con `upsert: true`; errores conocidos: comentar `ALTER … OWNER TO "supabase_admin"` en `schema.sql` y el `GRANT "postgres" TO "cli_login_postgres" …` de `roles.sql`. No viajan: historial de migraciones, secretos de Vault, ajustes de Auth, llaves de la API, Realtime.
 - **Pausa del plan gratis** (https://supabase.com/docs/guides/platform/free-project-pausing y https://supabase.com/kb/faqs/platform/free-project-pausing, leídas el 2026-12-23): un proyecto gratis se pausa si «no recibe suficiente actividad de base de datos de usuarios en la última semana» («normalmente unas pocas peticiones a la base cada día»); avisan por correo cerca de una semana antes; se puede reactivar durante un año. No dicen si Storage cuenta. **Decisión:** la corrida diaria ya hace decenas de peticiones a Storage (que consulta `storage.objects` en la base) y además manda un **pulso** mínimo a la base (`auth.admin.listUsers({ page: 1, perPage: 1 })`, Tarea 4) que solo avisa si falla. El runbook dice qué hacer si llega el correo de pausa.
 - **`storage.objects` en la restauración:** las políticas de `comprobantes`, `reembolsos`, `devoluciones` y `productos` revisan la carpeta (`storage.foldername(name)`), no el `owner`; subir con la service role (owner nulo) no cambia quién puede leer.
-- **Vault:** `disparar_avisos` lee `saskesita_url_avisos` y `saskesita_cron_secret` de Vault, que no viaja. La cola de `pg_net` (`net.http_request_queue`) puede traer la clave del cron en sus cabeceras: se excluye del volcado para que una restauración nunca vuelva a mandar esas llamadas.
+- **Vault:** `disparar_avisos` lee `saskesita_url_avisos` y `saskesita_cron_secret` de Vault, que no viaja: va cifrado con una llave propia de cada proyecto (otro proyecto no lo podría abrir) y no queremos claves en el respaldo. El respaldo guarda solo sus **nombres** (comentarios `-- vault:` de `extras.sql`) y la restauración de verdad dice cómo crearlos a mano (Tareas 7, 8, 12 y 13). La cola de `pg_net` (`net.http_request_queue`) puede traer la clave del cron en sus cabeceras: se excluye del volcado para que una restauración nunca vuelva a mandar esas llamadas.
+- **pg_cron (Enmienda R, 2026-12-23):** las tareas de `cron.job` viajan en `extras.sql` como `select cron.schedule(<nombre>, <horario>, <comando>);` (citados con `format('%L')`) y, si están pausadas, con su `cron.alter_job(…, active := false)`. Probado en la pila local en una transacción deshecha y en la pila desechable: vuelven idénticas (nombre, horario, comando, activa, base, usuario, nodo y puerto), también la de `$$` de `resumen-retrasos-saskesita`.
+- **La CLI y `SUPABASE_PROJECT_ID` (Enmienda R):** la CLI 3.5.0 toma `SUPABASE_PROJECT_ID` antes que el `config.toml`; con esa variable puesta, bajar la pila temporal por `--workdir` podía apagar y borrar la pila de la tienda o la de otro proyecto. `pila-temporal.sh` la borra al empezar y «bajar» usa `supabase stop --project-id saskesita-restaurar --no-backup` (commit `bd00c68`, con `saskesita/tests/unit/respaldo-pila-temporal.test.ts`).
 
 ## Mapa de archivos
 
 | Archivo | Responsabilidad | Tarea |
 |---|---|---|
-| `scripts/respaldo/inventario.mjs` | Inventario del volcado (filas por `COPY`, `version_esquema`, extras, archivos) y su comparación; sin dependencias | 1 |
+| `scripts/respaldo/inventario.mjs` | Inventario del volcado (filas por `COPY`, `version_esquema`, extras, tareas de pg_cron y nombres de Vault, archivos) y su comparación; sin dependencias | 1, 7 |
 | `scripts/respaldo/armar-paquete.sh` | Inventario + `tar.gz` + cifrado + tope de 45 MiB; borra lo que queda en claro | 2 |
 | `scripts/respaldar-archivos.mjs` | Todo lo que habla con Storage: archivos, comprobar, subir-base, bajar-base, pulso, limpiar, restaurar | 3, 4, 5, 9 |
-| `scripts/respaldo/pila-temporal.sh` + `pila-restaurar.toml` | Supabase local desechable y vacía (54340–54349) | 6 |
-| `scripts/respaldo/volcar-base.sh` + `consulta-extras.sql` | Volcado de solo lectura: roles, esquema, datos, extras, última migración | 7 |
-| `scripts/respaldo/restaurar-base.sh` | Restauración en una transacción y comparación con el inventario | 8 |
+| `scripts/respaldo/pila-temporal.sh` + `pila-restaurar.toml` | Supabase local desechable y vacía (54340–54349); no obedece `SUPABASE_PROJECT_ID` | 6, R |
+| `scripts/respaldo/volcar-base.sh` + `consulta-extras.sql` | Volcado de solo lectura: roles, esquema, datos, extras (políticas y disparadores de auth y storage, tareas de pg_cron y nombres de Vault), última migración | 7 |
+| `scripts/respaldo/restaurar-base.sh` | Restauración en una transacción (con las tareas de pg_cron; pausadas con `--pausar-cron`), comparación con el inventario y el aviso de Vault | 8 |
 | `.github/workflows/respaldo-diario.yml` (borra `backup-db.yml`) | Corrida diaria | 10 |
 | `.github/workflows/probar-restauracion.yml` | Prueba semanal | 11 |
 | `.superpowers/scripts/restaurar-respaldo.sh`, `fijar-respaldo.py`, `prod/respaldo/` y el arnés `pruebas/probar-restaurar-respaldo.sh` (fuera de git) | Revisar o restaurar, para el usuario, con copias fijadas por huella | 12 |
 | `docs/runbooks/respaldo.md`, `saskesita/tests/README.md` | Runbook y tabla de pruebas que corren solas | 13 |
 | `.superpowers/scripts/matriz/cierre-parte3-respaldo.py` y la matriz R15 (fuera de git) | FX-14, paso «Hay que restaurar…» (índice 1; `7/FX-14/2` en la numeración de `verificar-referencias.py`) cubierto, y dos pasos nuevos (`7/FX-14/3` respaldo diario, `7/FX-14/4` prueba semanal) | 14 |
 
-Pruebas: `saskesita/tests/unit/respaldo-inventario.test.ts` (1), `saskesita/tests/unit/respaldo-paquete.test.ts` (2), `saskesita/tests/integracion/respaldar-archivos.test.ts` (3, 4), `saskesita/tests/integracion/respaldo-limpieza.test.ts` (5), `saskesita/tests/integracion/restaurar-respaldo.test.ts` (6–9, solo con `PRUEBA_RESTAURACION=1`), `saskesita/tests/unit/respaldo-workflow.test.ts` reescrita (10, 11, 13), arnés `.superpowers/scripts/pruebas/probar-restaurar-respaldo.sh` (12).
+Pruebas: `saskesita/tests/unit/respaldo-inventario.test.ts` (1, 7), `saskesita/tests/unit/respaldo-paquete.test.ts` (2), `saskesita/tests/unit/respaldo-pila-temporal.test.ts` (R), `saskesita/tests/integracion/respaldar-archivos.test.ts` (3, 4), `saskesita/tests/integracion/respaldo-limpieza.test.ts` (5), `saskesita/tests/integracion/restaurar-respaldo.test.ts` (6–9, solo con `PRUEBA_RESTAURACION=1`), `saskesita/tests/unit/respaldo-workflow.test.ts` reescrita (10, 11, 13), arnés `.superpowers/scripts/pruebas/probar-restaurar-respaldo.sh` (12).
 
 ---
 
@@ -1616,16 +1618,19 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 
 ### Task 6: Supabase local desechable para restaurar (`scripts/respaldo/pila-temporal.sh` + `pila-restaurar.toml`)
 
+> **Enmienda R (2026-12-23, hecha en `bd00c68`).** La CLI 3.5.0 toma `SUPABASE_PROJECT_ID` antes que el `config.toml`: con esa variable puesta en el ambiente, `supabase stop --workdir DIR --no-backup` habría apagado y borrado la pila que nombra la variable (la de la tienda o la de mushimushi2). `pila-temporal.sh` ahora hace `unset SUPABASE_PROJECT_ID` justo después de `set -euo pipefail` y «bajar» usa `supabase stop --project-id "$PROYECTO_PILA" --no-backup`. Lo prueba `saskesita/tests/unit/respaldo-pila-temporal.test.ts` con un `supabase` falso en el PATH (no toca ninguna pila real) y, en la prueba de restauración, el `afterAll` solo borra la carpeta de la pila si «bajar» salió bien. El código de abajo ya es el de `bd00c68`; la prueba de restauración se corrió con `SUPABASE_PROJECT_ID=otro-proyecto` en el ambiente y la pila salió y bajó como `saskesita-restaurar` (sin tocar las otras dos pilas).
+
 **Files:**
 - Create: `scripts/respaldo/pila-temporal.sh`
 - Create: `scripts/respaldo/pila-restaurar.toml`
 - Test: `saskesita/tests/integracion/restaurar-respaldo.test.ts` (nuevo; corre solo con `PRUEBA_RESTAURACION=1`)
+- Test (Enmienda R): `saskesita/tests/unit/respaldo-pila-temporal.test.ts` (siempre corre; `supabase` falso)
 
 **Interfaces:**
-- Consumes: Supabase CLI (`supabase start --workdir`, `supabase status --workdir -o env`, `supabase stop --workdir --no-backup`), Docker.
+- Consumes: Supabase CLI (`supabase start --workdir`, `supabase status --workdir -o env`, `supabase stop --project-id saskesita-restaurar --no-backup`), Docker.
 - Produces:
   - `bash scripts/respaldo/pila-temporal.sh levantar DIR` → copia `pila-restaurar.toml` a `DIR/supabase/config.toml`, levanta la pila `saskesita-restaurar` (API 54341, BD 54342, vacía) y escribe `DIR/pila.env` (600) con `RESTAURAR_URL=http://127.0.0.1:54341`, `RESTAURAR_KEY=<service role local>`, `PGHOST=127.0.0.1`, `PGPORT=54342`, `PGUSER=postgres`, `PGPASSWORD=postgres`, `PGDATABASE=postgres`, `PGSSLMODE=disable`. Imprime `Pila temporal lista: API en 54341 y base en 54342 (vacía).` Falla si 54341 o 54342 ya están ocupados (`el puerto N ya está ocupado: …`). En GitHub enmascara la clave.
-  - `bash scripts/respaldo/pila-temporal.sh bajar DIR` → `supabase stop --workdir DIR --no-backup` (nunca `--all`); se niega si `DIR/supabase/config.toml` no es de `saskesita-restaurar` (`DIR no es una pila temporal de restauración: no la bajo.`). Imprime `Pila temporal detenida y sus datos borrados.`
+  - `bash scripts/respaldo/pila-temporal.sh bajar DIR` → `supabase stop --project-id saskesita-restaurar --no-backup` (nunca `--all` ni `--workdir`; el script borra `SUPABASE_PROJECT_ID` al empezar); se niega si `DIR/supabase/config.toml` no es de `saskesita-restaurar` (`DIR no es una pila temporal de restauración: no la bajo.`). Imprime `Pila temporal detenida y sus datos borrados.`
   - En la prueba: el arnés completo del archivo (`correr`, `consultar`, `pilaEnv`, `beforeAll` que copia el script, sube dos archivos de prueba y levanta la pila; `afterAll` que la baja y limpia) que reusan las tareas 7, 8 y 9.
 
 - [ ] **Step 1: Comprobar que Docker responde (sin tocar nada)**
@@ -1712,15 +1717,21 @@ describe.skipIf(!conRestauracion)("Restauración del respaldo en una Supabase lo
   }, 900_000);
 
   afterAll(async () => {
+    let bajar: ReturnType<typeof correr> | undefined;
     if (pila) {
-      correr("bash", [S("respaldo/pila-temporal.sh"), "bajar", pila]);
-      rmSync(pila, { recursive: true, force: true });
+      bajar = correr("bash", [S("respaldo/pila-temporal.sh"), "bajar", pila]);
+      // La carpeta solo se borra si la pila bajó; si no, se queda (con su bajar.log) para bajarla a mano.
+      if (bajar.status === 0) rmSync(pila, { recursive: true, force: true });
     }
     const a = admin();
     for (const f of ARCHIVOS) await a.storage.from(f.dep).remove([f.ruta]);
     await a.storage.emptyBucket(DEP);
     await a.storage.deleteBucket(DEP);
     if (trabajo) rmSync(trabajo, { recursive: true, force: true });
+    expect(
+      bajar?.status ?? 0,
+      `no pude bajar la pila temporal; bájala con: bash scripts/respaldo/pila-temporal.sh bajar ${pila}\n${bajar?.stderr ?? ""}`,
+    ).toBe(0);
   }, 300_000);
 
   it("la pila temporal queda en 54341/54342, vacía y con su propio project_id", async () => {
@@ -1830,7 +1841,10 @@ port = 54347
 # 55321/55322): «bajar» solo detiene saskesita-restaurar (nunca --all) y borra sus datos.
 # «levantar» deja DIR/pila.env (permisos 600) con RESTAURAR_URL, RESTAURAR_KEY y PGHOST, PGPORT,
 # PGUSER, PGPASSWORD, PGDATABASE y PGSSLMODE de su base. Salidas: 0 bien; 1 error.
+# La CLI (3.5.0) toma SUPABASE_PROJECT_ID antes que el config.toml: con esa variable puesta, «bajar»
+# apagaría y borraría OTRA pila. Por eso se borra al empezar y «bajar» nombra su project_id.
 set -euo pipefail
+unset SUPABASE_PROJECT_ID
 ORDEN=${1:-}; DIR=${2:-}
 AQUI=$(cd "$(dirname "$0")" && pwd)
 PROYECTO_PILA="saskesita-restaurar"
@@ -1872,10 +1886,9 @@ case "$ORDEN" in
       grep -q "^project_id = \"${PROYECTO_PILA}\"$" "$DIR/supabase/config.toml" \
         || falla "${DIR} no es una pila temporal de restauración: no la bajo."
     else
-      mkdir -p "$DIR/supabase"
-      cp "$AQUI/pila-restaurar.toml" "$DIR/supabase/config.toml"
+      mkdir -p "$DIR"
     fi
-    supabase stop --workdir "$DIR" --no-backup >"$DIR/bajar.log" 2>&1 \
+    supabase stop --project-id "$PROYECTO_PILA" --no-backup >"$DIR/bajar.log" 2>&1 \
       || { tail -3 "$DIR/bajar.log" >&2; falla "supabase stop no pudo bajar la pila temporal."; }
     echo "Pila temporal detenida y sus datos borrados."
     ;;
@@ -1901,24 +1914,216 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 
 ---
 
-### Task 7: Volcado de solo lectura con extras (`scripts/respaldo/volcar-base.sh` + `consulta-extras.sql`)
+### Task 7: Volcado de solo lectura con extras (`scripts/respaldo/volcar-base.sh` + `consulta-extras.sql`) y el inventario de pg_cron y Vault
+
+> **Enmienda R (2026-12-23).** El primer intento de esta tarea se detuvo: `supabase db dump --data-only` (CLI 3.5.0) corre `pg_dump` con `--schema '*'`, que **no** vuelca los datos de las tablas de configuración de las extensiones: ni `cron.job` (las 5 tareas de pg_cron de la tienda: `liberar-reservas-saskesita`, `mantenimiento-saskesita`, `recordatorios-saskesita`, `resumen-retrasos-saskesita` y `vencer-anticipos-saskesita`; sus comandos son llamadas a funciones de `public`, sin claves) ni `vault.secrets` (`saskesita_url_avisos` y `saskesita_cron_secret`, que leen las funciones de avisos: `0036_pedido_confiable.sql:9158` y `0049_preventas_avisame.sql:4240`). Vault además va cifrado con una llave propia de cada proyecto: aunque viajara, otro proyecto no lo podría abrir, y no queremos claves en el respaldo. Decisión: `consulta-extras.sql` agrega cada tarea como `select cron.schedule(…)` armada con `format('%L', …)` (y su `cron.alter_job(…, active := false)` si estaba pausada) y solo los **nombres** de Vault como comentarios `-- vault: <nombre>`; el inventario anota los dos para que la restauración (Tarea 8) los compare y avise. Comprobado en la pila local el 2026-12-23 (en una transacción deshecha y en la pila desechable, sin dejar nada cambiado en la base de la tienda): `format('%L')` cita bien el comando con `$$` de `resumen-retrasos-saskesita` (y uno con comillas y diagonales invertidas, que sale como `E'…'`); `cron.schedule` con esos textos recrea cada tarea idéntica (nombre, horario, comando, activa, base, usuario, nodo y puerto); una pausada vuelve pausada; `cron.schedule` rechaza un nombre NULL (`job_name can not be NULL`), por eso una tarea sin nombre sale como `sin-nombre-<jobid>`. El esquema volcado trae `CREATE EXTENSION IF NOT EXISTS "pg_cron" WITH SCHEMA "pg_catalog"` y `"supabase_vault"`: en el destino, `cron.schedule` y `vault.create_secret` existen antes de los extras. Esta tarea reemplaza completo al intento anterior (que no llegó a commit).
 
 **Files:**
 - Create: `scripts/respaldo/volcar-base.sh`
 - Create: `scripts/respaldo/consulta-extras.sql`
-- Modify: `saskesita/tests/integracion/restaurar-respaldo.test.ts` (constantes y dos pruebas)
+- Modify: `scripts/respaldo/inventario.mjs` (`armar` anota `extras.cron` y `extras.vault`; órdenes nuevas `cron` y `vault`)
+- Modify: `saskesita/tests/unit/respaldo-inventario.test.ts` (fixture `EXTRAS`, la prueba de `armar` y dos pruebas)
+- Modify: `saskesita/tests/integracion/restaurar-respaldo.test.ts` (import, constantes, limpieza de Vault en el `afterAll` y dos pruebas)
 
 **Interfaces:**
 - Consumes: Supabase CLI 3.5.0 (`supabase db dump --remote`), `psql`; `inventario.mjs` (T1), `armar-paquete.sh` (T2), `respaldar-archivos.mjs archivos|subir-base|bajar-base` (T3, T4), el arnés de la prueba (T6).
 - Produces:
-  - `DB_URL=… bash scripts/respaldo/volcar-base.sh CARPETA` → `CARPETA/roles.sql` (`--role-only`), `schema.sql`, `data.sql` (`--data-only --use-copy -x storage.buckets_vectors -x storage.vector_indexes -x cron.job_run_details -x net._http_response -x net.http_request_queue`), `extras.sql` (2 renglones de comentario + las sentencias de `consulta-extras.sql`), `ultima-migracion.txt` (`NNNN` o vacío). Imprime `Volcado: roles R bytes, esquema S bytes, datos D bytes; extras: P políticas y T disparadores de auth y storage; última migración M.` Errores: `volcar-base: <motivo>` y las últimas 4 líneas del registro sin cadenas `postgres(ql)://…`.
-  - `scripts/respaldo/consulta-extras.sql` — lectura (con `search_path = ''`) que da, por renglón, `drop policy if exists …;` + `create policy … ;` de cada política sobre tablas de `auth` y `storage`, y `drop trigger if exists …;` + `CREATE TRIGGER …;` (de `pg_get_triggerdef`) de cada disparador no interno sobre esas tablas cuya función está fuera de `auth` y `storage`. La usa también `restaurar-base.sh` (T8) para contar los del destino.
+  - `DB_URL=… bash scripts/respaldo/volcar-base.sh CARPETA` → `CARPETA/roles.sql` (`--role-only`), `schema.sql`, `data.sql` (`--data-only --use-copy -x storage.buckets_vectors -x storage.vector_indexes -x cron.job -x cron.job_run_details -x net._http_response -x net.http_request_queue -x vault.secrets`: `cron.job` y `vault.secrets` ya no vienen por el `--schema '*'` y se excluyen también a mano por si una CLI futura los trajera, porque `cron.job` chocaría con los `cron.schedule` de `extras.sql` y Vault no debe viajar), `extras.sql` (2 renglones de comentario + la salida de `consulta-extras.sql`), `ultima-migracion.txt` (`NNNN` o vacío). Imprime `Volcado: roles R bytes, esquema S bytes, datos D bytes; extras: P políticas y T disparadores de auth y storage, C tareas de pg_cron y V nombres de Vault; última migración M.` Errores: `volcar-base: <motivo>` y las últimas 4 líneas del registro sin cadenas `postgres(ql)://…`.
+  - `scripts/respaldo/consulta-extras.sql` — lectura (con `search_path = ''`) que da, por renglón y en este orden: (1) `drop policy if exists …;` + `create policy … ;` de cada política sobre tablas de `auth` y `storage`; (2) `drop trigger if exists …;` + `CREATE TRIGGER …;` (de `pg_get_triggerdef`) de cada disparador no interno sobre esas tablas cuya función está fuera de `auth` y `storage`; (3) por cada fila de `cron.job`, `select cron.schedule(<nombre>, <horario>, <comando>);` con `format('%L', …)` y, si `active = false`, `select cron.alter_job(job_id := (select jobid from cron.job where jobname = <nombre>), active := false);`; (4) por cada fila de `vault.secrets`, `-- vault: <nombre>` (un comentario que psql no ejecuta; nunca el valor ni nada de `vault.decrypted_secrets`). La usa también `restaurar-base.sh` (T8) para contar los del destino.
+  - `inventario.mjs armar` → `manifiesto.json` con `extras: { politicas, disparadores, cron: [nombres, ordenados], vault: [nombres, ordenados] }` (la línea que imprime no cambia).
+  - `inventario.mjs cron MANIFIESTO TAREAS` → `TAREAS` trae `nombre|t` o `nombre|f` por renglón (la salida de `psql -A -t -F '|' -c "select coalesce(jobname, ''), active from cron.job order by 1"`). Si son las mismas que las del inventario, por nombre, imprime `pg_cron: N tareas restauradas, las mismas del inventario; A activas.`; si falta o sobra alguna, imprime `pg_cron: las tareas no cuadran con el inventario (inventario N, restauradas M):` y un `  ✗ falta la tarea X` / `  ✗ sobra la tarea Y` por cada una, y sale con 4.
+  - `inventario.mjs vault MANIFIESTO` → el aviso de los secretos de Vault que hay que crear a mano: por cada nombre, `  select vault.create_secret('<valor>', '<nombre>');` y `    <valor>: <de dónde sale>.` (`saskesita_cron_secret` → el mismo `CRON_SECRET` de Vercel; `saskesita_url_avisos` → la dirección de los avisos de la tienda web; cualquier otro → «no sé de dónde sale: pregúntale a Claude antes de crearlo»). Sin nombres: `Vault: el inventario no anota secretos de Vault; no hay que crear ninguno.` Nunca pide ni imprime valores (no los tiene).
 
 - [ ] **Step 1: Releer la guía de respaldo de la CLI (sin credenciales)**
 
-Con WebFetch, abrir https://supabase.com/docs/guides/platform/migrating-within-supabase/backup-restore y confirmar los tres volcados (`--role-only`; sin opción; `--use-copy --data-only -x storage.buckets_vectors -x storage.vector_indexes`), que los disparadores y las políticas propias de `auth` y `storage` se recrean aparte, y que los archivos se suben con `upsert`. Si la guía cambió, anótalo en «Notas para quien ejecuta» y avísale al orquestador.
+Con WebFetch, abrir https://supabase.com/docs/guides/platform/migrating-within-supabase/backup-restore y confirmar los tres volcados (`--role-only`; sin opción; `--use-copy --data-only -x storage.buckets_vectors -x storage.vector_indexes`), que los disparadores y las políticas propias de `auth` y `storage` se recrean aparte, que los secretos de Vault no viajan y que los archivos se suben con `upsert`. Si la guía cambió, anótalo en «Notas para quien ejecuta» y avísale al orquestador.
 
-- [ ] **Step 2: Escribir las pruebas que fallan**
+- [ ] **Step 2: Escribir las pruebas del inventario que fallan**
+
+En `saskesita/tests/unit/respaldo-inventario.test.ts`:
+
+1. Reemplazar todo el bloque `const EXTRAS = [ … ].join("\n");` por:
+
+```ts
+const EXTRAS = [
+  "-- extras.sql",
+  "drop policy if exists comprobantes_select_propio on storage.objects;",
+  "create policy comprobantes_select_propio on storage.objects as permissive for select to authenticated using ((bucket_id = 'comprobantes'::text));",
+  "drop trigger if exists trg_crear_cliente on auth.users;",
+  "CREATE TRIGGER trg_crear_cliente AFTER INSERT ON auth.users FOR EACH ROW EXECUTE FUNCTION public.crear_cliente_para_usuario();",
+  "select cron.schedule('vencer-anticipos-saskesita', '0 9 * * *', 'select public.vencer_anticipos_preventa();');",
+  "select cron.schedule('resumen-retrasos-saskesita', '0 14 * * *', 'do $$ begin perform public.resumen_diario_tienda(); end $$;');",
+  "select cron.alter_job(job_id := (select jobid from cron.job where jobname = 'resumen-retrasos-saskesita'), active := false);",
+  "-- vault: saskesita_url_avisos",
+  "-- vault: saskesita_cron_secret",
+  "",
+].join("\n");
+```
+
+2. En «armar cuenta las filas de cada COPY y no imprime datos», cambiar `expect(m.extras).toEqual({ politicas: 1, disparadores: 1 });` por:
+
+```ts
+    expect(m.extras).toEqual({
+      politicas: 1,
+      disparadores: 1,
+      cron: ["resumen-retrasos-saskesita", "vencer-anticipos-saskesita"],
+      vault: ["saskesita_cron_secret", "saskesita_url_avisos"],
+    });
+```
+
+(La línea que imprime `armar` no cambia: siguen siendo 1 política y 1 disparador.)
+
+3. Agregar al final del `describe` (antes del `});` que lo cierra):
+
+```ts
+  it("cron compara las tareas de pg_cron del destino por nombre: iguales sale 0; si falta o sobra una, 4", () => {
+    expect(correr("armar", carpeta(), "2026-12-23-0800").status).toBe(0);
+    const man = join(dir, "manifiesto.json");
+    writeFileSync(join(dir, "t1.txt"), "resumen-retrasos-saskesita|f\nvencer-anticipos-saskesita|f\n");
+    const ok = correr("cron", man, join(dir, "t1.txt"));
+    expect(ok.status, ok.stderr).toBe(0);
+    expect(ok.stdout.trim()).toBe("pg_cron: 2 tareas restauradas, las mismas del inventario; 0 activas.");
+    writeFileSync(join(dir, "t2.txt"), "otra-tarea|t\nvencer-anticipos-saskesita|t\n");
+    const mal = correr("cron", man, join(dir, "t2.txt"));
+    expect(mal.status).toBe(4);
+    expect(mal.stdout).toContain("pg_cron: las tareas no cuadran con el inventario (inventario 2, restauradas 2):");
+    expect(mal.stdout).toContain("  ✗ falta la tarea resumen-retrasos-saskesita");
+    expect(mal.stdout).toContain("  ✗ sobra la tarea otra-tarea");
+    expect(mal.stderr).toContain("las tareas de pg_cron no cuadran con el inventario");
+  });
+
+  it("vault da el comando para crear a mano cada secreto y de dónde sale su valor, nunca el valor", () => {
+    const extras = `${EXTRAS}-- vault: otro_secreto\n`;
+    expect(correr("armar", carpeta({ "extras.sql": extras }), "2026-12-23-0800").status).toBe(0);
+    const r = correr("vault", join(dir, "manifiesto.json"));
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain("Vault: el respaldo trae solo los nombres de 3 secretos, nunca sus valores.");
+    expect(r.stdout).toContain("  select vault.create_secret('<valor>', 'saskesita_cron_secret');");
+    expect(r.stdout).toContain("<valor>: el mismo valor que CRON_SECRET en Vercel");
+    expect(r.stdout).toContain("  select vault.create_secret('<valor>', 'saskesita_url_avisos');");
+    expect(r.stdout).toContain("<valor>: la dirección de los avisos de la tienda web: https://<dominio de la tienda web>/api/avisos/procesar.");
+    expect(r.stdout).toContain("  select vault.create_secret('<valor>', 'otro_secreto');");
+    expect(r.stdout).toContain("<valor>: no sé de dónde sale: pregúntale a Claude antes de crearlo.");
+    expect(correr("armar", carpeta({ "extras.sql": "-- sin extras\n" }), "2026-12-23-0800").status).toBe(0);
+    expect(correr("vault", join(dir, "manifiesto.json")).stdout.trim()).toBe(
+      "Vault: el inventario no anota secretos de Vault; no hay que crear ninguno.",
+    );
+  });
+```
+
+- [ ] **Step 3: Correrlas y ver que fallan**
+
+Run: `npx vitest run --project unit --retry=0 tests/unit/respaldo-inventario.test.ts`
+Expected: 6 pasan y 3 FAIL: «armar cuenta las filas…» (`expected { politicas: 1, disparadores: 1 } to deeply equal { politicas: 1, disparadores: 1, …(2) }`), «cron compara…» y «vault da el comando…» (`inventario.mjs cron: uso: inventario.mjs armar|filtrar|columnas|conteos|comparar|campo …`, status 1).
+
+- [ ] **Step 4: El inventario anota las tareas de pg_cron y los nombres de Vault**
+
+En `scripts/respaldo/inventario.mjs`:
+
+1. En el comentario de arriba, debajo del renglón de `comparar`, agregar:
+
+```js
+ *   node inventario.mjs cron MANIFIESTO TAREAS      compara las tareas de pg_cron del destino (TAREAS:
+ *                                                   «nombre|t|f» por renglón) con las del inventario
+ *   node inventario.mjs vault MANIFIESTO            los secretos de Vault que hay que crear a mano
+ *                                                   (solo nombres y de dónde sale cada valor)
+```
+
+y cambiar ` * Salidas: 0 bien; 1 error; 4 las filas no cuadran con el inventario.` por:
+
+```js
+ * Salidas: 0 bien; 1 error; 4 las filas o las tareas de pg_cron no cuadran con el inventario.
+```
+
+2. Debajo de `const DE_PLATAFORMA = new Set(["auth", "storage"]);` agregar:
+
+```js
+/** Renglones de extras.sql (consulta-extras.sql): la tarea de pg_cron, citada con format('%L'), y el nombre de Vault. */
+const CRON = /^select cron\.schedule\((E?)'((?:[^']|'')*)', /;
+const VAULT = /^-- vault: (.*)$/;
+/** De dónde sale el valor de cada secreto de Vault de la tienda (el respaldo nunca lo trae). */
+const ORIGEN_VAULT = {
+  saskesita_cron_secret: "el mismo valor que CRON_SECRET en Vercel (Settings → Environment Variables, Production)",
+  saskesita_url_avisos: "la dirección de los avisos de la tienda web: https://<dominio de la tienda web>/api/avisos/procesar",
+};
+```
+
+3. Encima de `function leer(ruta, que) {` agregar:
+
+```js
+/** El nombre de la tarea de un renglón «select cron.schedule('nombre', …);» (o null). */
+function nombreCron(renglon) {
+  const m = CRON.exec(renglon);
+  if (!m) return null;
+  const n = m[2].replaceAll("''", "'");
+  return m[1] ? n.replaceAll("\\\\", "\\") : n;
+}
+```
+
+4. En `armar`, dentro de `extras: { … }`, debajo del renglón de `disparadores`, agregar:
+
+```js
+      cron: renglones.map(nombreCron).filter((n) => n !== null).sort(),
+      vault: renglones.flatMap((l) => VAULT.exec(l)?.[1] ?? []).sort(),
+```
+
+5. Encima de `function campo(manifiesto, ruta) {` agregar:
+
+```js
+function cron(manifiesto, archivo) {
+  const m = leerManifiesto(manifiesto);
+  const esperadas = m.extras?.cron;
+  if (!Array.isArray(esperadas)) throw new Falla("el inventario no trae «extras.cron»");
+  const reales = new Map();
+  for (const l of leer(archivo ?? "", "el archivo de tareas").split("\n")) {
+    if (!l.trim()) continue;
+    const i = l.lastIndexOf("|");
+    reales.set(l.slice(0, i), l.slice(i + 1) === "t");
+  }
+  const malas = [
+    ...esperadas.filter((n) => !reales.has(n)).map((n) => `  ✗ falta la tarea ${n}`),
+    ...[...reales.keys()].filter((n) => !esperadas.includes(n)).map((n) => `  ✗ sobra la tarea ${n}`),
+  ];
+  if (malas.length) {
+    console.log(`pg_cron: las tareas no cuadran con el inventario (inventario ${esperadas.length}, restauradas ${reales.size}):`);
+    console.log(malas.join("\n"));
+    throw new Falla("las tareas de pg_cron no cuadran con el inventario", 4);
+  }
+  const activas = [...reales.values()].filter(Boolean).length;
+  console.log(`pg_cron: ${reales.size} tareas restauradas, las mismas del inventario; ${activas} activas.`);
+}
+
+function vault(manifiesto) {
+  const nombres = leerManifiesto(manifiesto).extras?.vault;
+  if (!Array.isArray(nombres)) throw new Falla("el inventario no trae «extras.vault»");
+  if (!nombres.length) {
+    console.log("Vault: el inventario no anota secretos de Vault; no hay que crear ninguno.");
+    return;
+  }
+  console.log(
+    `Vault: el respaldo trae solo los nombres de ${nombres.length} secretos, nunca sus valores. Créalos a mano en el ` +
+      "SQL Editor del proyecto nuevo, uno por uno, con el valor en lugar de <valor> (y borra la consulta al terminar):",
+  );
+  for (const n of nombres) {
+    const origen = Object.hasOwn(ORIGEN_VAULT, n) ? ORIGEN_VAULT[n] : "no sé de dónde sale: pregúntale a Claude antes de crearlo";
+    console.log(`  select vault.create_secret('<valor>', ${lit(n)});`);
+    console.log(`    <valor>: ${origen}.`);
+  }
+}
+```
+
+6. Cambiar `const ORDENES = { armar, filtrar, columnas, conteos, comparar, campo };` por:
+
+```js
+const ORDENES = { armar, filtrar, columnas, conteos, comparar, cron, vault, campo };
+```
+
+- [ ] **Step 5: Correrlas y ver que pasan**
+
+Run: `npx vitest run --project unit --retry=0 tests/unit/respaldo-inventario.test.ts tests/unit/respaldo-paquete.test.ts`
+Expected: PASS (9 + 5 pruebas; la del paquete no cambia porque la línea de `armar` es la misma).
+
+- [ ] **Step 6: Escribir las pruebas de integración que fallan**
 
 En `saskesita/tests/integracion/restaurar-respaldo.test.ts`:
 
@@ -1933,6 +2138,8 @@ import { credencialesPresentes, entorno, MARCA } from "../helpers/entorno";
 ```ts
 const FRASE = "frase-de-prueba-no-es-secreta";
 const NOMBRE = "2026-12-23-0800";
+/** Un secreto de Vault de prueba: el respaldo lleva su NOMBRE y nunca su valor. */
+const VAULT = { nombre: `${MARCA}_vault`, valor: "valor-de-prueba-no-es-secreto" };
 ```
 
 3. Debajo de `const js = () => join(trabajo, "respaldar-archivos.mjs");` agregar:
@@ -1951,22 +2158,39 @@ const NOMBRE = "2026-12-23-0800";
   });
 ```
 
-4. Agregar al final del `describe` (antes del `});` que lo cierra):
+4. En el `afterAll`, debajo de `if (trabajo) rmSync(trabajo, { recursive: true, force: true });` (antes del `expect` de «bajar»), agregar:
 
 ```ts
-  it("vuelca la pila de trabajo: los datos traen storage.objects y cron.job, sin las bitácoras", async () => {
+    await consultar(DB_URL, "delete from vault.secrets where name = $1", [VAULT.nombre]);
+```
+
+5. Agregar al final del `describe` (antes del `});` que lo cierra):
+
+```ts
+  it("vuelca la pila de trabajo: los datos traen storage.objects; extras.sql, las tareas de pg_cron y solo el nombre de Vault", async () => {
+    await consultar(DB_URL, "select vault.create_secret($1, $2)", [VAULT.valor, VAULT.nombre]);
     const r = correr("bash", [S("respaldo/volcar-base.sh"), volcado()], { DB_URL });
     expect(r.status, r.stderr).toBe(0);
     expect(r.stdout).toMatch(
-      /^Volcado: roles \d+ bytes, esquema \d+ bytes, datos \d+ bytes; extras: \d+ políticas y \d+ disparadores de auth y storage; última migración \d{4}\.$/m,
+      /^Volcado: roles \d+ bytes, esquema \d+ bytes, datos \d+ bytes; extras: \d+ políticas y \d+ disparadores de auth y storage, \d+ tareas de pg_cron y \d+ nombres de Vault; última migración \d{4}\.$/m,
     );
     const data = readFileSync(join(volcado(), "data.sql"), "utf8");
-    for (const t of ['"storage"."objects"', '"storage"."buckets"', '"cron"."job"', '"auth"."users"', '"public"."pedidos"']) {
+    for (const t of ['"storage"."objects"', '"storage"."buckets"', '"auth"."users"', '"public"."pedidos"']) {
       expect(data).toContain(`COPY ${t} (`);
     }
     // Las filas de storage.objects SÍ viajan en data.sql (los archivos no: van aparte).
     expect(data).toContain(ARCHIVOS[0].ruta);
-    for (const t of ['"cron"."job_run_details"', '"net"."http_request_queue"', '"net"."_http_response"', '"storage"."buckets_vectors"', '"storage"."vector_indexes"']) {
+    // pg_dump con --schema '*' no vuelca las tablas de configuración de las extensiones (cron.job,
+    // vault.secrets); igual se excluyen a mano, con las bitácoras y la cola de pg_net.
+    for (const t of [
+      '"cron"."job"',
+      '"cron"."job_run_details"',
+      '"net"."http_request_queue"',
+      '"net"."_http_response"',
+      '"vault"."secrets"',
+      '"storage"."buckets_vectors"',
+      '"storage"."vector_indexes"',
+    ]) {
       expect(data).not.toContain(`COPY ${t} (`);
     }
     const extras = readFileSync(join(volcado(), "extras.sql"), "utf8");
@@ -1974,6 +2198,16 @@ const NOMBRE = "2026-12-23-0800";
     expect(extras).toMatch(
       /^CREATE TRIGGER trg_crear_cliente AFTER INSERT ON auth\.users FOR EACH ROW EXECUTE FUNCTION public\.crear_cliente_para_usuario\(\);$/m,
     );
+    // Cada tarea de pg_cron, lista para recrearse con cron.schedule (textos citados con format('%L')).
+    const tareas = await consultar(DB_URL, "select format('select cron.schedule(%L, %L, %L);', jobname, schedule, command) as l from cron.job");
+    expect(tareas.length).toBeGreaterThan(0);
+    for (const t of tareas) expect(extras.split("\n")).toContain(t.l);
+    expect(extras.match(/^select cron\.schedule\(/gm)).toHaveLength(tareas.length);
+    // De Vault, solo el nombre, en un comentario que no se ejecuta; el valor no está en ningún archivo.
+    expect(extras).toContain(`\n-- vault: ${VAULT.nombre}\n`);
+    for (const f of ["roles.sql", "schema.sql", "data.sql", "extras.sql"]) {
+      expect(readFileSync(join(volcado(), f), "utf8")).not.toContain(VAULT.valor);
+    }
     const [m] = await consultar(DB_URL, "select max(version) as v from supabase_migrations.schema_migrations where version ~ '^[0-9]{4}$'");
     expect(readFileSync(join(volcado(), "ultima-migracion.txt"), "utf8").trim()).toBe(m.v);
     expect(r.stdout + r.stderr).not.toContain("postgres:postgres@");
@@ -2004,33 +2238,44 @@ const NOMBRE = "2026-12-23-0800";
       `select (select count(*)::int from public.pedidos) as pedidos,
               (select count(*)::int from auth.users) as usuarios,
               (select count(*)::int from storage.objects where bucket_id <> $1) as objetos,
-              (select count(*)::int from cron.job) as jobs,
+              (select coalesce(array_agg(jobname), '{}') from cron.job) as tareas,
               public.version_esquema() as version`,
       [DEP],
     );
     expect(m.tablas["public.pedidos"]).toBe(f.pedidos);
     expect(m.tablas["auth.users"]).toBe(f.usuarios);
     expect(m.tablas["storage.objects"]).toBe(f.objetos);
-    expect(m.tablas["cron.job"]).toBe(f.jobs);
+    // Las tareas de pg_cron y los nombres de Vault van en extras (el volcado de datos no trae cron.job).
+    expect(m.tablas["cron.job"]).toBeUndefined();
+    expect(m.extras.cron).toEqual([...f.tareas].sort());
+    expect(m.extras.vault).toContain(VAULT.nombre);
     expect(m.version_esquema).toBe(f.version);
     expect(Object.keys(m.archivos).sort()).toEqual(ARCHIVOS.map((x) => `${x.dep}/${x.ruta}`).sort());
   }, 900_000);
 ```
 
-- [ ] **Step 3: Correrlas y ver que fallan**
+- [ ] **Step 7: Correrlas y ver que fallan**
 
 Run: `PRUEBA_RESTAURACION=1 npx vitest run --project integracion --retry=0 tests/integracion/restaurar-respaldo.test.ts`
-Expected: las 2 de la Tarea 6 pasan; «vuelca la pila de trabajo» FAIL con `bash: …/scripts/respaldo/volcar-base.sh: No such file or directory`; «arma el paquete» FAIL porque `volcado/` no tiene `data.sql` (`armar-paquete: falta roles.sql en la carpeta.` o el inventario sin archivos).
+Expected: las 2 de la Tarea 6 pasan; «vuelca la pila de trabajo» FAIL con `bash: …/scripts/respaldo/volcar-base.sh: No such file or directory` (status 127); «arma el paquete» FAIL porque `volcado/` no tiene los `.sql` (`armar-paquete: falta roles.sql en la carpeta.` o el inventario sin archivos).
 
-- [ ] **Step 4: Escribir `scripts/respaldo/consulta-extras.sql`**
+- [ ] **Step 8: Escribir `scripts/respaldo/consulta-extras.sql`**
 
 ```sql
--- Políticas y disparadores PROPIOS sobre tablas de auth y storage, como sentencias listas para psql.
--- `supabase db dump` no los trae (excluye esos esquemas) y la guía de respaldo de Supabase pide
--- recrearlos aparte. SOLO LECTURA: volcar-base.sh y restaurar-base.sh la corren con
--- search_path = '' para que las expresiones salgan con su esquema.
--- Disparadores: solo los que llaman a una función fuera de auth y storage (p. ej. trg_crear_cliente
--- de la 0005); los de la plataforma ya vienen en cualquier proyecto de Supabase.
+-- Lo que `supabase db dump` no trae y la restauración recrea aparte, como renglones listos para psql.
+-- SOLO LECTURA: volcar-base.sh y restaurar-base.sh la corren con search_path = '' para que las
+-- expresiones salgan con su esquema. En orden:
+--   1. Políticas PROPIAS sobre tablas de auth y storage (el volcado de esquema excluye esos esquemas
+--      y la guía de respaldo de Supabase pide recrearlas aparte).
+--   2. Disparadores sobre tablas de auth y storage que llaman a una función fuera de auth y storage
+--      (p. ej. trg_crear_cliente de la 0005); los de la plataforma ya vienen en cualquier proyecto.
+--   3. Las tareas de pg_cron: el volcado de datos corre pg_dump con --schema '*', que no trae las
+--      tablas de configuración de las extensiones (cron.job). Cada tarea sale como
+--      cron.schedule(nombre, horario, comando) y, si estaba pausada, con su cron.alter_job(…, active := false).
+--      cron.schedule la crea con la base y el usuario de quien restaura (postgres), los mismos de la tienda.
+--      No acepta un nombre NULL («job_name can not be NULL»): una tarea sin nombre sale como sin-nombre-<jobid>.
+--   4. Solo los NOMBRES de los secretos de Vault, como comentarios que no se ejecutan («-- vault: …»).
+--      Sus valores nunca viajan (van cifrados con una llave propia de cada proyecto): se crean a mano.
 select s.sentencia
   from (
     select 1 as grupo, p.schemaname::text as esquema, p.tablename::text as tabla, p.policyname::text as nombre, 1 as orden,
@@ -2065,13 +2310,38 @@ select s.sentencia
       join pg_catalog.pg_proc f on f.oid = t.tgfoid
       join pg_catalog.pg_namespace fn on fn.oid = f.pronamespace
      where not t.tgisinternal and n.nspname in ('auth', 'storage') and fn.nspname not in ('auth', 'storage')
+    union all
+    select 3, 'cron', 'job', coalesce(j.jobname, 'sin-nombre-' || j.jobid), 1,
+           format('select cron.schedule(%L, %L, %L);', coalesce(j.jobname, 'sin-nombre-' || j.jobid), j.schedule, j.command)
+      from cron.job j
+    union all
+    select 3, 'cron', 'job', coalesce(j.jobname, 'sin-nombre-' || j.jobid), 2,
+           format('select cron.alter_job(job_id := (select jobid from cron.job where jobname = %L), active := false);',
+                  coalesce(j.jobname, 'sin-nombre-' || j.jobid))
+      from cron.job j
+     where not j.active
+    union all
+    select 4, 'vault', 'secrets', v.name::text, 1,
+           '-- vault: ' || regexp_replace(v.name, '[[:cntrl:]]', ' ', 'g')
+      from vault.secrets v
   ) as s
  order by s.grupo, s.esquema, s.tabla, s.nombre, s.orden;
 ```
 
-Comprobar a mano (solo lectura, pila local): `psql "postgresql://postgres:postgres@127.0.0.1:54332/postgres" -X -q -A -t -c "set search_path = ''" -f ../scripts/respaldo/consulta-extras.sql | grep -c '^create policy '` → `8`, y `… | grep '^CREATE TRIGGER'` → la línea de `trg_crear_cliente`.
+Comprobar a mano (solo lectura, pila local; desde `saskesita/`):
 
-- [ ] **Step 5: Escribir `scripts/respaldo/volcar-base.sh`**
+```bash
+psql "postgresql://postgres:postgres@127.0.0.1:54332/postgres" -X -q -A -t -c "set default_transaction_read_only = on" -c "set search_path = ''" -f ../scripts/respaldo/consulta-extras.sql > "${TMPDIR:-/tmp}/extras-local.sql"
+grep -c '^create policy ' "${TMPDIR:-/tmp}/extras-local.sql"          # 8
+grep '^CREATE TRIGGER' "${TMPDIR:-/tmp}/extras-local.sql"            # la de trg_crear_cliente
+grep -c '^select cron\.schedule(' "${TMPDIR:-/tmp}/extras-local.sql"  # 5 (las de cron.job de la pila local)
+grep -c '^-- vault: ' "${TMPDIR:-/tmp}/extras-local.sql"              # 0 (la pila local no tiene secretos de Vault)
+rm "${TMPDIR:-/tmp}/extras-local.sql"
+```
+
+La línea de `resumen-retrasos-saskesita` sale tal cual: `select cron.schedule('resumen-retrasos-saskesita', '0 14 * * *', 'do $$ begin perform public.detectar_preventas_retrasadas(); perform public.resumen_diario_tienda(); end $$;');`.
+
+- [ ] **Step 9: Escribir `scripts/respaldo/volcar-base.sh`**
 
 ```bash
 #!/usr/bin/env bash
@@ -2080,9 +2350,13 @@ Comprobar a mano (solo lectura, pila local): `psql "postgresql://postgres:postgr
 # Deja:
 #   roles.sql             supabase db dump --role-only
 #   schema.sql            supabase db dump (esquema; excluye auth, storage, cron, net…)
-#   data.sql              supabase db dump --data-only --use-copy, sin bitácoras ni la cola de pg_net
-#                         (una restauración nunca debe volver a mandar esas llamadas)
-#   extras.sql            políticas y disparadores propios sobre auth y storage (consulta-extras.sql)
+#   data.sql              supabase db dump --data-only --use-copy. pg_dump corre con --schema '*', que
+#                         no vuelca las tablas de configuración de las extensiones: no trae cron.job ni
+#                         vault.secrets (se excluyen también a mano, por si una CLI futura los trajera),
+#                         ni bitácoras ni la cola de pg_net (una restauración nunca debe volver a mandar
+#                         esas llamadas)
+#   extras.sql            consulta-extras.sql: políticas y disparadores propios sobre auth y storage, las
+#                         tareas de pg_cron (cron.schedule) y solo los NOMBRES de Vault (comentarios)
 #   ultima-migracion.txt  la versión más alta del historial de migraciones (informativa: el
 #                         historial no viaja en el respaldo)
 # Solo imprime tamaños y cifras. Necesita Docker (supabase db dump) y psql. Salidas: 0 bien; 1 error.
@@ -2106,13 +2380,13 @@ volcar roles.sql --role-only
 volcar schema.sql
 volcar data.sql --data-only --use-copy \
   -x storage.buckets_vectors -x storage.vector_indexes \
-  -x cron.job_run_details -x net._http_response -x net.http_request_queue
+  -x cron.job -x cron.job_run_details -x net._http_response -x net.http_request_queue -x vault.secrets
 {
-  echo "-- extras.sql (volcar-base.sh): políticas y disparadores propios sobre tablas de auth y storage."
-  echo "-- Van después de schema.sql: llaman a funciones de public."
+  echo "-- extras.sql (volcar-base.sh): políticas y disparadores propios de auth y storage, tareas de pg_cron"
+  echo "-- y solo los nombres de los secretos de Vault. Va después de los datos (restaurar-base.sh)."
   psql "$DB_URL" -X -q -A -t -v ON_ERROR_STOP=1 \
     -c "set default_transaction_read_only = on" -c "set search_path = ''" -f "$AQUI/consulta-extras.sql"
-} >"$DIR/extras.sql" 2>"$LOG" || falla "no pude leer las políticas y los disparadores de auth y storage:"
+} >"$DIR/extras.sql" 2>"$LOG" || falla "no pude leer las políticas, los disparadores, las tareas de pg_cron y los nombres de Vault:"
 psql "$DB_URL" -X -q -A -t -v ON_ERROR_STOP=1 -c "set default_transaction_read_only = on" -f - \
   >"$DIR/ultima-migracion.txt" 2>"$LOG" <<'SQL' || falla "no pude leer la última migración:"
 select coalesce((
@@ -2123,22 +2397,24 @@ select coalesce((
 SQL
 pol=$(grep -c '^create policy ' "$DIR/extras.sql" || true)
 dis=$(grep -cE '^CREATE (CONSTRAINT )?TRIGGER ' "$DIR/extras.sql" || true)
+cro=$(grep -c '^select cron\.schedule(' "$DIR/extras.sql" || true)
+vau=$(grep -c '^-- vault: ' "$DIR/extras.sql" || true)
 ult=$(tr -d '[:space:]' <"$DIR/ultima-migracion.txt")
-echo "Volcado: roles $(peso roles.sql) bytes, esquema $(peso schema.sql) bytes, datos $(peso data.sql) bytes; extras: ${pol} políticas y ${dis} disparadores de auth y storage; última migración ${ult:-?}."
+echo "Volcado: roles $(peso roles.sql) bytes, esquema $(peso schema.sql) bytes, datos $(peso data.sql) bytes; extras: ${pol} políticas y ${dis} disparadores de auth y storage, ${cro} tareas de pg_cron y ${vau} nombres de Vault; última migración ${ult:-?}."
 ```
 
 Después: `chmod +x ../scripts/respaldo/volcar-base.sh` y `bash -n ../scripts/respaldo/volcar-base.sh`.
 
-- [ ] **Step 6: Correrlas y ver que pasan**
+- [ ] **Step 10: Correrlas y ver que pasan**
 
 Run: `PRUEBA_RESTAURACION=1 npx vitest run --project integracion --retry=0 tests/integracion/restaurar-respaldo.test.ts`
-Expected: PASS (4 pruebas). El volcado de datos de la pila local tarda unos minutos; si en 10 minutos no termina, detente (no repitas en bucle), revisa `docker ps` con `timeout 30` y avísale al orquestador.
+Expected: PASS (4 pruebas). El volcado de la pila local tarda segundos (≈ 2.5 MB de datos el 2026-12-23); si en 10 minutos no termina, detente (no repitas en bucle), revisa `docker ps` con `timeout 30` y avísale al orquestador. Al terminar, el secreto de prueba ya no está: `psql "postgresql://postgres:postgres@127.0.0.1:54332/postgres" -X -A -t -c "select count(*) from vault.secrets where name like 'qa0%'"` → `0`, y las 5 tareas de `cron.job` de la pila local siguen iguales y activas.
 
-- [ ] **Step 7: Commit**
+- [ ] **Step 11: Commit**
 
 ```bash
-git add ../scripts/respaldo/volcar-base.sh ../scripts/respaldo/consulta-extras.sql tests/integracion/restaurar-respaldo.test.ts
-git commit -m "feat(respaldo): volcado de solo lectura con las políticas y disparadores propios de auth y storage
+git add ../scripts/respaldo/volcar-base.sh ../scripts/respaldo/consulta-extras.sql ../scripts/respaldo/inventario.mjs tests/unit/respaldo-inventario.test.ts tests/integracion/restaurar-respaldo.test.ts
+git commit -m "feat(respaldo): volcado de solo lectura con extras (auth y storage, tareas de pg_cron y nombres de Vault)
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ```
@@ -2147,13 +2423,15 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 
 ### Task 8: Restaurar la base y compararla con el inventario (`scripts/respaldo/restaurar-base.sh`)
 
+> **Enmienda R (2026-12-23).** `extras.sql` va **después de los datos** (trae las tareas de pg_cron como `cron.schedule`, que necesitan el `CREATE EXTENSION pg_cron` del esquema, y conviene que corran ya en `origin`); con `--pausar-cron` el cierre pausa **todas** las tareas dentro de la misma transacción, así ninguna llega a estar activa ni a llamar a nada; la comparación revisa que las tareas sean las mismas, por nombre, que dice el inventario (`inventario.mjs cron`, salida 4 si falta o sobra alguna); y la restauración de verdad (sin `--pausar-cron`) termina con el aviso de los secretos de Vault que hay que crear a mano (`inventario.mjs vault`). Todo esto se probó el 2026-12-23 con copias de prueba en la pila desechable: con `--pausar-cron`, `pg_cron: 5 tareas restauradas, las mismas del inventario; 0 activas.` y las 5 idénticas a las de la pila local; sin él, `5 activas` y el aviso de Vault; las dos salieron con 5 por las dos I4 de la semilla.
+
 **Files:**
 - Create: `scripts/respaldo/restaurar-base.sh`
 - Modify: `saskesita/tests/integracion/restaurar-respaldo.test.ts` (import y tres pruebas)
 
 **Interfaces:**
-- Consumes: `inventario.mjs filtrar|columnas|conteos|comparar|campo` (T1), `consulta-extras.sql` (T7), `saskesita/supabase/snippets/invariantes_pedido_confiable.sql`, `psql`, `node`.
-- Produces: `PGHOST=… PGPORT=… PGUSER=… PGPASSWORD=… PGDATABASE=… [PGSSLMODE=…] [INVARIANTES=…] bash scripts/respaldo/restaurar-base.sh CARPETA [--pausar-cron]`. Salidas: 0 todo cuadra; 1 error o destino con tablas en `public`; 3 faltan columnas de `auth`/`storage` (`RESTAURAR_COLUMNAS_FALTAN: …` en stderr, sin tocar nada); 4 `version_esquema`, filas o extras no cuadran; 5 las invariantes no salen vacías. Imprime, en orden: `Datos: quité K bloques COPY vacíos (no traen filas).` (lo imprime `inventario.mjs filtrar`), `Columnas: el destino tiene todas las de auth y storage que el respaldo llena.`, `Base restaurada en una sola transacción (roles, esquema, extras y datos).`, `version_esquema V, igual al inventario.`, `Filas por tabla: …`, `Extras: P políticas y D disparadores de auth y storage, iguales al inventario.`, `pg_cron: procesos A activos de N.`, `Invariantes I1–I9: vacías.` o `Invariantes: I4 2; …`, y `Restauración de la base: todo cuadra con el inventario.` si sale 0.
+- Consumes: `inventario.mjs filtrar|columnas|conteos|comparar|cron|vault|campo` (T1, T7), `consulta-extras.sql` (T7), `saskesita/supabase/snippets/invariantes_pedido_confiable.sql`, `psql`, `node`.
+- Produces: `PGHOST=… PGPORT=… PGUSER=… PGPASSWORD=… PGDATABASE=… [PGSSLMODE=…] [INVARIANTES=…] bash scripts/respaldo/restaurar-base.sh CARPETA [--pausar-cron]`. Salidas: 0 todo cuadra; 1 error o destino con tablas en `public`; 3 faltan columnas de `auth`/`storage` (`RESTAURAR_COLUMNAS_FALTAN: …` en stderr, sin tocar nada); 4 `version_esquema`, filas, extras o tareas de pg_cron no cuadran; 5 las invariantes no salen vacías. Orden de la transacción: roles → esquema → datos (`replica`) → extras (`origin`) → cierre (con `--pausar-cron`, todas las tareas inactivas antes del commit). Imprime, en orden: `Datos: quité K bloques COPY vacíos (no traen filas).` (lo imprime `inventario.mjs filtrar`), `Columnas: el destino tiene todas las de auth y storage que el respaldo llena.`, `Base restaurada en una sola transacción (roles, esquema, datos y extras).`, `version_esquema V, igual al inventario.`, `Filas por tabla: …`, `Extras: P políticas y D disparadores de auth y storage, iguales al inventario.`, `pg_cron: N tareas restauradas, las mismas del inventario; A activas.` (o la lista `✗ falta/sobra la tarea …`), `Invariantes I1–I9: vacías.` o `Invariantes: I4 2; …`, `Restauración de la base: todo cuadra con el inventario.` si sale 0 y, solo sin `--pausar-cron`, un renglón en blanco y el aviso `Vault: …` de `inventario.mjs vault` (nombres y de dónde sale cada valor; nunca valores).
 
 - [ ] **Step 1: Escribir las pruebas que fallan**
 
@@ -2177,11 +2455,13 @@ import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, w
     const r = correr("bash", [S("respaldo/restaurar-base.sh"), base(), "--pausar-cron"], pilaEnv());
     // Con invariantes en la fuente (la semilla local trae dos I4), la restauración las trae iguales y sale con 5.
     expect(r.status, r.stdout + r.stderr).toBe(porCodigo.size ? 5 : 0);
-    expect(r.stdout).toContain("Base restaurada en una sola transacción (roles, esquema, extras y datos).");
+    expect(r.stdout).toContain("Base restaurada en una sola transacción (roles, esquema, datos y extras).");
     expect(r.stdout).toContain(`version_esquema ${fuente.v}, igual al inventario.`);
     expect(r.stdout).toMatch(/^Filas por tabla: \d+ tablas y \d+ filas, iguales al inventario\.$/m);
     expect(r.stdout).toMatch(/^Extras: \d+ políticas y \d+ disparadores de auth y storage, iguales al inventario\.$/m);
-    expect(r.stdout).toContain(`pg_cron: procesos 0 activos de ${fuente.jobs}.`);
+    expect(r.stdout).toContain(`pg_cron: ${fuente.jobs} tareas restauradas, las mismas del inventario; 0 activas.`);
+    // El aviso de Vault es solo para la restauración de verdad (sin --pausar-cron).
+    expect(r.stdout).not.toContain("vault.create_secret");
     if (porCodigo.size) {
       const texto = [...porCodigo.entries()]
         .sort(([a], [b]) => (a < b ? -1 : 1))
@@ -2202,6 +2482,14 @@ import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, w
     // Las políticas propias de storage.objects quedaron en el destino.
     const [pol] = await consultar(DESTINO_URL, "select count(*)::int as n from pg_policies where schemaname = 'storage' and policyname = 'comprobantes_select_propio'");
     expect(pol.n).toBe(1);
+    // Las tareas de pg_cron volvieron idénticas (nombre, horario, comando, base y usuario), todas pausadas.
+    const tareas = "select jobname, schedule, command, database, username from cron.job order by jobname";
+    expect(await consultar(DESTINO_URL, tareas)).toEqual(await consultar(DB_URL, tareas));
+    const [activas] = await consultar(DESTINO_URL, "select count(*)::int as n from cron.job where active");
+    expect(activas.n).toBe(0);
+    // De Vault no viaja ningún secreto (ni el de prueba).
+    const [secretos] = await consultar(DESTINO_URL, "select count(*)::int as n from vault.secrets where name = $1", [VAULT.nombre]);
+    expect(secretos.n).toBe(0);
   }, 900_000);
 
   it("se niega a restaurar encima de una base con datos", () => {
@@ -2244,14 +2532,17 @@ Expected: las 4 anteriores pasan; las 3 nuevas FAIL con status 127 (`…/scripts
 #      es de una versión sin alguna columna que los datos llenan, se detiene antes de tocar nada.
 #      Los COPY sin filas se quitan antes (no traen nada y pueden ser de tablas que el destino no tiene).
 #   2. Vacío: public no debe tener tablas.
-#   3. UNA transacción (--single-transaction, ON_ERROR_STOP): roles → esquema → extras (políticas y
-#      disparadores de auth y storage, que llaman a funciones del esquema) → datos con
-#      session_replication_role = replica (sin disparadores ni llaves foráneas: el volcado no viene
-#      en orden de dependencias y trg_crear_cliente no debe duplicar clientas) → cierre (vuelve a
-#      origin y avisa a pg_cron de sus procesos; con --pausar-cron los deja inactivos). Los datos
-#      traen las filas de storage.buckets y storage.objects; los archivos se suben después con
-#      «respaldar-archivos.mjs restaurar» (upsert sobre esas filas).
-#   4. Compara: version_esquema, filas por tabla, extras, procesos de pg_cron e invariantes.
+#   3. UNA transacción (--single-transaction, ON_ERROR_STOP): roles → esquema (crea pg_cron y Vault)
+#      → datos con session_replication_role = replica (sin disparadores ni llaves foráneas: el volcado
+#      no viene en orden de dependencias y trg_crear_cliente no debe duplicar clientas) → extras, ya en
+#      origin: políticas y disparadores de auth y storage (llaman a funciones del esquema), las tareas
+#      de pg_cron (cron.schedule; el volcado de datos no trae cron.job) y los nombres de Vault (solo
+#      comentarios) → cierre: con --pausar-cron pausa TODAS las tareas antes del commit, así ninguna
+#      llega a correr ni a llamar a nada. Los datos traen las filas de storage.buckets y
+#      storage.objects; los archivos se suben después con «respaldar-archivos.mjs restaurar» (upsert).
+#   4. Compara: version_esquema, filas por tabla, extras, las tareas de pg_cron (por nombre) e invariantes.
+#   5. Sin --pausar-cron (restauración de verdad): al final dice qué secretos de Vault crear a mano
+#      (solo nombres y de dónde sale cada valor: el respaldo nunca trae valores).
 # Solo imprime cifras: un error en los datos sale solo con su SQLSTATE (nunca el renglón).
 # Salidas: 0 bien; 1 error o destino con datos; 3 faltan columnas; 4 no cuadra con el inventario;
 # 5 las invariantes I1–I9 no salen vacías.
@@ -2294,25 +2585,29 @@ n=$(q -c "select count(*) from pg_catalog.pg_tables where schemaname = 'public'"
 # 3. Una sola transacción
 sed -E '/cli_login_postgres/ s/^/-- (restaurar-base) /' "$DIR/roles.sql" >"$T/roles.sql"
 sed -E 's/^(ALTER .* OWNER TO "supabase_admin";)$/-- (restaurar-base) \1/' "$DIR/schema.sql" >"$T/schema.sql"
-cat >"$T/cierre.sql" <<SQL
-set session_replication_role = origin;
-do \$cierre\$
+if [ "$PAUSAR" = true ]; then
+  cat >"$T/cierre.sql" <<'SQL'
+-- --pausar-cron: todas las tareas quedan inactivas antes del commit (ninguna llega a correr).
+do $cierre$
 begin
   if to_regclass('cron.job') is not null then
-    perform cron.alter_job(j.jobid, active := (case when ${PAUSAR} then false else j.active end))
-       from cron.job j;
+    perform cron.alter_job(j.jobid, active := false) from cron.job j;
   end if;
-end \$cierre\$;
+end $cierre$;
 SQL
+else
+  echo "-- Restauración de verdad: las tareas de pg_cron quedan como estaban en la tienda." >"$T/cierre.sql"
+fi
 if ! psql -X -q -v ON_ERROR_STOP=1 --single-transaction -P pager=off \
-    -f "$T/roles.sql" -f "$T/schema.sql" -f "$DIR/extras.sql" \
+    -f "$T/roles.sql" -f "$T/schema.sql" \
     -c '\set VERBOSITY sqlstate' -c '\set SHOW_CONTEXT never' \
     -c 'set session_replication_role = replica' -f "$T/data.sql" \
-    -c '\set VERBOSITY default' -f "$T/cierre.sql" >"$T/salida" 2>"$T/err"; then
+    -c '\set VERBOSITY default' -c 'set session_replication_role = origin' \
+    -f "$DIR/extras.sql" -f "$T/cierre.sql" >"$T/salida" 2>"$T/err"; then
   grep -E 'ERROR|FATAL' "$T/err" | head -3 >&2 || true
   falla "psql falló al restaurar; como era una sola transacción, el destino quedó como estaba."
 fi
-echo "Base restaurada en una sola transacción (roles, esquema, extras y datos)."
+echo "Base restaurada en una sola transacción (roles, esquema, datos y extras)."
 
 # 4. Comparar con el inventario
 cod=0
@@ -2340,10 +2635,14 @@ else
   echo "  ✗ extras: inventario ${ESP_P} políticas y ${ESP_D} disparadores; restaurada ${P} y ${D}"; cod=4
 fi
 if [ "$(q -c "select to_regclass('cron.job') is not null")" = t ]; then
-  echo "pg_cron: procesos $(q -c "select count(*) filter (where active) || ' activos de ' || count(*) from cron.job")."
+  q -F '|' -c "select coalesce(jobname, ''), active from cron.job order by 1" >"$T/cron.txt" 2>"$T/err" \
+    || { head -3 "$T/err" >&2; falla "no pude leer las tareas de pg_cron del destino."; }
 else
-  echo "pg_cron: el destino no tiene pg_cron."
+  : >"$T/cron.txt"
 fi
+rc=0
+node "$INVENTARIO" cron "$DIR/manifiesto.json" "$T/cron.txt" || rc=$?
+case "$rc" in 0) ;; 4) cod=4 ;; *) falla "no pude comparar las tareas de pg_cron con el inventario." ;; esac
 q -F '|' -f "$INVARIANTES" >"$T/inv.txt" 2>"$T/err" || { head -3 "$T/err" >&2; falla "no pude correr las invariantes."; }
 if [ -s "$T/inv.txt" ]; then
   echo "Invariantes: $(cut -d'|' -f1 "$T/inv.txt" | sort | uniq -c | awk '{printf "%s%s %s", (NR > 1 ? "; " : ""), $2, $1}')."
@@ -2352,21 +2651,28 @@ else
   echo "Invariantes I1–I9: vacías."
 fi
 if [ "$cod" = 0 ]; then echo "Restauración de la base: todo cuadra con el inventario."; fi
+
+# 5. Restauración de verdad: los secretos de Vault se crean a mano (el respaldo no trae valores).
+if [ "$PAUSAR" = false ]; then
+  echo
+  node "$INVENTARIO" vault "$DIR/manifiesto.json" \
+    || echo "Vault: no pude leer los nombres del inventario; mira docs/runbooks/respaldo.md («Después de restaurar»)."
+fi
 exit "$cod"
 ```
 
-Después: `chmod +x ../scripts/respaldo/restaurar-base.sh` y `bash -n ../scripts/respaldo/restaurar-base.sh`.
+Después: `chmod +x ../scripts/respaldo/restaurar-base.sh`, `bash -n ../scripts/respaldo/restaurar-base.sh` y `/bin/bash -n ../scripts/respaldo/restaurar-base.sh` (la Mac de la usuaria lo corre con bash 3.2 desde `restaurar-respaldo.sh`).
 
 - [ ] **Step 4: Correrlas y ver que pasan**
 
 Run: `PRUEBA_RESTAURACION=1 npx vitest run --project integracion --retry=0 tests/integracion/restaurar-respaldo.test.ts`
-Expected: PASS (7 pruebas). Si la transacción falla, mira la primera línea `ERROR` que imprime (en el esquema sale el mensaje completo; en los datos solo el SQLSTATE): `42501` en `schema.sql` → otro `ALTER … OWNER` que falta comentar; `42P07` → el destino no estaba vacío; `23505` en los datos → una tabla de auth o storage que la plataforma llena al arrancar (anótala en «Notas para quien ejecuta» y avísale al orquestador antes de excluirla).
+Expected: PASS (7 pruebas). Si la transacción falla, mira la primera línea `ERROR` que imprime (en el esquema y en los extras sale el mensaje completo; en los datos solo el SQLSTATE): `42501` en `schema.sql` → otro `ALTER … OWNER` que falta comentar; `42P07` → el destino no estaba vacío; `23505` en los datos → una tabla de auth o storage que la plataforma llena al arrancar (anótala en «Notas para quien ejecuta» y avísale al orquestador antes de excluirla); `job_name can not be NULL` o `schema "cron" does not exist` en los extras → el esquema no creó pg_cron o una tarea salió sin nombre (revisa `consulta-extras.sql`; no la quites de los extras sin avisar). Al terminar, en la pila de trabajo `cron.job` sigue con sus 5 tareas activas (la prueba solo la lee).
 
 - [ ] **Step 5: Commit**
 
 ```bash
 git add ../scripts/respaldo/restaurar-base.sh tests/integracion/restaurar-respaldo.test.ts
-git commit -m "feat(respaldo): restaurar la base en una transacción y compararla con el inventario
+git commit -m "feat(respaldo): restaurar la base en una transacción, con las tareas de pg_cron, y compararla con el inventario
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ```
@@ -2584,9 +2890,11 @@ describe("Unit · respaldo diario (respaldo-diario.yml)", () => {
     expect(VOLCAR).toContain('--remote="$DB_URL"');
     expect(VOLCAR).toContain("--role-only");
     expect(VOLCAR).toContain("--data-only --use-copy");
-    for (const t of ["storage.buckets_vectors", "storage.vector_indexes", "cron.job_run_details", "net._http_response", "net.http_request_queue"]) {
+    for (const t of ["storage.buckets_vectors", "storage.vector_indexes", "cron.job_run_details", "net._http_response", "net.http_request_queue", "vault.secrets"]) {
       expect(VOLCAR).toContain(`-x ${t}`);
     }
+    // Las tareas de pg_cron viajan en extras.sql (cron.schedule), nunca como filas de cron.job.
+    expect(VOLCAR).toMatch(/-x cron\.job\s/);
   });
 
   it("todo lo que escribe en el proyecto de respaldos pasa por subirAlRespaldo y lleva .gpg", () => {
@@ -2852,7 +3160,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 
 **Interfaces:**
 - Consumes: `respaldar-archivos.mjs bajar-base|restaurar` (T4, T9), `pila-temporal.sh` (T6), `restaurar-base.sh` (T8). Secretos: `BACKUP_PASS`, `RESPALDO_SUPABASE_URL`, `RESPALDO_SUPABASE_SERVICE_ROLE_KEY`.
-- Produces: el workflow «Probar restauración» (cron `0 11 * * 1` + `workflow_dispatch`, `contents: read`, concurrencia `probar-restauracion`). Falla (y GitHub manda el correo) si el último respaldo tiene más de 36 horas, si la base no cuadra (salida 3/4 de `restaurar-base.sh`), si las invariantes no salen vacías (salida 5) o si un archivo no se restaura o no se lee igual.
+- Produces: el workflow «Probar restauración» (cron `0 11 * * 1` + `workflow_dispatch`, `contents: read`, concurrencia `probar-restauracion`). Falla (y GitHub manda el correo) si el último respaldo tiene más de 36 horas, si la base no cuadra (salida 3/4 de `restaurar-base.sh`, también si falta una tarea de pg_cron), si las invariantes no salen vacías (salida 5) o si un archivo no se restaura o no se lee igual. Restaura con `--pausar-cron` (ninguna tarea de pg_cron corre en el runner) y pone en el resumen de la corrida (`$GITHUB_STEP_SUMMARY`) la línea `pg_cron: N tareas restauradas, …` (Enmienda R).
 
 - [ ] **Step 1: Escribir la prueba que falla**
 
@@ -2902,6 +3210,14 @@ describe("Unit · prueba semanal de restauración (probar-restauracion.yml)", ()
     expect(RESTAURAR_BASE).toContain("\\set VERBOSITY sqlstate");
     expect(RESTAURAR_BASE).toContain("\\set SHOW_CONTEXT never");
   });
+
+  it("pausa las tareas de pg_cron restauradas antes de que corran y reporta cuántas", () => {
+    // Dentro de la misma transacción: ninguna tarea restaurada llega a estar activa en el runner.
+    expect(RESTAURAR_BASE).toContain("perform cron.alter_job(j.jobid, active := false) from cron.job j;");
+    expect(RESTAURAR_BASE).toContain('node "$INVENTARIO" cron "$DIR/manifiesto.json"');
+    expect(PROBAR).toContain('bash scripts/respaldo/restaurar-base.sh "$TRABAJO/base" --pausar-cron | tee "$TRABAJO/base.log"');
+    expect(PROBAR).toContain(`grep '^pg_cron: ' "$TRABAJO/base.log" >>"$GITHUB_STEP_SUMMARY"`);
+  });
 });
 ```
 
@@ -2918,9 +3234,11 @@ Expected: FAIL al cargar: `ENOENT … .github/workflows/probar-restauracion.yml`
 # Baja el respaldo más reciente del proyecto de respaldos (falla si tiene más de 36 horas: el
 # respaldo diario no está corriendo), lo descifra, levanta en el runner una Supabase local VACÍA y
 # desechable (scripts/respaldo/pila-temporal.sh, con la misma CLI fija), restaura roles, esquema,
-# extras y datos (los datos con session_replication_role = replica) y compara filas por tabla,
-# version_esquema, extras e invariantes (deben salir vacías) contra el inventario; luego restaura
-# los archivos y los lee de vuelta. Solo imprime cifras. Si algo falla, GitHub manda un correo.
+# datos y extras (los datos con session_replication_role = replica; los extras traen las tareas de
+# pg_cron, que quedan PAUSADAS antes del commit: no corren en el runner) y compara filas por tabla,
+# version_esquema, extras, tareas de pg_cron e invariantes (deben salir vacías) contra el inventario;
+# luego restaura los archivos y los lee de vuelta. Solo imprime cifras. Si algo falla, GitHub manda
+# un correo.
 name: Probar restauración
 
 on:
@@ -3007,7 +3325,10 @@ jobs:
       - name: Restaurar la base y compararla con el inventario
         run: |
           set -a; . "$TRABAJO/pila/pila.env"; set +a
-          bash scripts/respaldo/restaurar-base.sh "$TRABAJO/base" --pausar-cron
+          # shell: bash corre con -eo pipefail: si restaurar-base.sh falla (1, 3, 4 o 5), el paso falla.
+          bash scripts/respaldo/restaurar-base.sh "$TRABAJO/base" --pausar-cron | tee "$TRABAJO/base.log"
+          # El resumen de la corrida dice cuántas tareas de pg_cron se restauraron (solo cifras).
+          grep '^pg_cron: ' "$TRABAJO/base.log" >>"$GITHUB_STEP_SUMMARY"
 
       - name: Restaurar los archivos y leerlos de vuelta
         env:
@@ -3030,7 +3351,7 @@ Luego: `python3 -c "import sys, yaml; yaml.safe_load(open(sys.argv[1])); print('
 - [ ] **Step 4: Correrla y ver que pasa**
 
 Run: `npx vitest run --project unit --retry=0 tests/unit/respaldo-workflow.test.ts`
-Expected: PASS (13 pruebas).
+Expected: PASS (14 pruebas: 9 de la Tarea 10 y 5 de esta).
 
 - [ ] **Step 5: Commit**
 
@@ -3047,6 +3368,8 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 
 Todo esto vive **fuera de git** (`.superpowers/` está en `.git/info/exclude`): no hay commit. Lo corre la usuaria en su Mac (con la clave del proyecto de respaldos, que Claude nunca usa); Claude solo lo prueba con `DESTINO=local` contra la pila local.
 
+> **Enmienda R (2026-12-23).** `revisar` sigue pasando `--pausar-cron` y `restaurar` no; los dos dicen cuántas tareas de pg_cron se restauraron (`restaurar_base`). `restaurar` muestra el aviso de Vault que imprime `restaurar-base.sh` y «Lo que el respaldo NO trae…» ya no pide recrear tareas (vuelven solas). El arnés crea un secreto de Vault de prueba para comprobar que viaja solo su nombre. `pila-temporal.sh` cambió en `bd00c68` e `inventario.mjs` cambia en la Tarea 7: como las copias fijadas se crean en el paso 5 de esta tarea (después de las Tareas 1–9), no hay nada que volver a fijar antes.
+
 **Files:**
 - Create: `/Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/scripts/pruebas/probar-restaurar-respaldo.sh`
 - Create: `/Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/scripts/fijar-respaldo.py`
@@ -3056,8 +3379,8 @@ Todo esto vive **fuera de git** (`.superpowers/` está en `.git/info/exclude`): 
 **Interfaces:**
 - Consumes: `lib-prod.sh` (`MODO`, `TMP`, `ERR`, `PROD`, `ESTADO`, `GANCHO_SALIDA`, `PROYECTO`, `SUPABASE_JS`, `alto`, `paso`, `bien`, `ojo`, `ocultar`, `pista`, `leer_oculto`, `leer_linea`, `preguntar_seguir`, `partir_uri` (pone `URI`, `CLAVE`, `PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE`, `PGSSLMODE`), `verificar_huella`, `marca`, `mostrar_marcas`, `node22`); de la rama (copias fijadas): `respaldar-archivos.mjs bajar-base|restaurar` (T4, T9), `restaurar-base.sh` (T8; salidas 0/1/3/4/5), `pila-temporal.sh levantar|bajar` (T6; `pila.env`), `inventario.mjs`, `consulta-extras.sql`, `pila-restaurar.toml`, `invariantes_pedido_confiable.sql`.
 - Produces:
-  - `bash restaurar-respaldo.sh revisar [AAAA-MM-DD-HHMM]` → baja (`ultimo` por omisión), descifra, levanta la pila temporal, `restaurar-base.sh --pausar-cron`, `respaldar-archivos.mjs restaurar`, baja la pila; marca `respaldo-revisado` (`paquete=NOMBRE`); última línea `✔ El respaldo NOMBRE se restauró completo en una Supabase de prueba y cuadra con su inventario. No se tocó la tienda web ni el respaldo.`
-  - `bash restaurar-respaldo.sh restaurar [AAAA-MM-DD-HHMM]` → destino nuevo y vacío (se niega si es el proyecto de respaldos, si `public` tiene tablas o, en local, si el puerto es 54321/54322/54331/54332/55321/55322), confirmación escribiendo `RESTAURAR`, restaura base (sin pausar pg_cron) y archivos; marca `respaldo-restaurado` (`paquete=…`, `api=…`); imprime «Lo que el respaldo NO trae…».
+  - `bash restaurar-respaldo.sh revisar [AAAA-MM-DD-HHMM]` → baja (`ultimo` por omisión), descifra, levanta la pila temporal, `restaurar-base.sh --pausar-cron` (las tareas de pg_cron quedan pausadas; dice cuántas se restauraron), `respaldar-archivos.mjs restaurar`, baja la pila; marca `respaldo-revisado` (`paquete=NOMBRE`); última línea `✔ El respaldo NOMBRE se restauró completo en una Supabase de prueba y cuadra con su inventario. No se tocó la tienda web ni el respaldo.`
+  - `bash restaurar-respaldo.sh restaurar [AAAA-MM-DD-HHMM]` → destino nuevo y vacío (se niega si es el proyecto de respaldos, si `public` tiene tablas o, en local, si el puerto es 54321/54322/54331/54332/55321/55322), confirmación escribiendo `RESTAURAR`, restaura base (sin pausar pg_cron: las tareas vuelven activas como en la tienda; dice cuántas) y archivos; marca `respaldo-restaurado` (`paquete=…`, `api=…`); muestra el aviso `Vault: …` de `restaurar-base.sh` (los comandos `vault.create_secret('<valor>', …)` y de dónde sale cada valor) e imprime «Lo que el respaldo NO trae…».
   - `estado` (marcas `respaldo-*`) y `ayuda`. Sin argumentos hace `revisar` (el modo por omisión del diseño).
   - `python3 fijar-respaldo.py fijar|revisar` → copia los 7 archivos desde `.worktrees/fase7a` (con todo en commit) y reescribe la línea `HUELLAS="…"   # lo llena fijar-respaldo.py`; `revisar` sale con 1 si algo no es igual a la rama.
 
@@ -3079,12 +3402,14 @@ Crear `/Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/scripts/prue
 #
 # Pruebas:
 #   0. Arma el respaldo con volcar-base, archivos, armar-paquete y subir-base.
-#   1. «revisar» lo restaura en la pila temporal, la base y los archivos cuadran, deja la marca y baja la pila;
-#      la salida no trae la clave ni la frase.
+#   1. «revisar» lo restaura en la pila temporal, la base y los archivos cuadran, las tareas de pg_cron quedan
+#      pausadas, no hay aviso de Vault, deja la marca y baja la pila; la salida no trae la clave ni la frase.
 #   2. Una copia fijada alterada (PROD_PRUEBA) da ALTO por la huella y no levanta nada.
 #   3. «restaurar» sin escribir RESTAURAR da ALTO y el destino sigue vacío.
 #   4. «restaurar» hacia la base 54332 (la pila de trabajo) da ALTO antes de conectarse.
-#   5. «restaurar» hacia otra pila temporal vacía restaura base y archivos, deja la marca y las cuentas cuadran.
+#   5. «restaurar» hacia otra pila temporal vacía restaura base y archivos, deja la marca y las cuentas cuadran;
+#      las tareas de pg_cron vuelven iguales y activas como en la pila local, y de Vault solo viaja el nombre del
+#      secreto de prueba (sale en el aviso, sin su valor; el Vault del destino queda vacío).
 #   6. Un segundo «restaurar» al mismo destino da ALTO: no está vacía.
 #   7. No queda la pila temporal ni el depósito de prueba.
 set -uo pipefail
@@ -3098,6 +3423,8 @@ WT="/Users/charlycn/Desktop/Proyectos/saskesitashop/.worktrees/fase7a"
 SK="${WT}/saskesita"
 T=$(mktemp -d "${TMPDIR:-/tmp}/probar-respaldo.XXXXXX")
 DEP="respaldos-arnes-$(date +%Y%m%d%H%M%S)"
+VAULT="arnes_vault_$(date +%Y%m%d%H%M%S)"   # un secreto de Vault de prueba en la pila local: viaja solo su nombre
+VALOR_VAULT="valor-del-arnes-no-es-secreto"
 FRASE="frase-del-arnes-no-es-secreta"
 NOMBRE=$(date -u +%Y-%m-%d-%H%M)
 API=""; KEY=""; DKEY=""
@@ -3126,6 +3453,8 @@ correr() {
 }
 limpiar() {
   bash "${WT}/scripts/respaldo/pila-temporal.sh" bajar "$T/destino" >/dev/null 2>&1 || true
+  psql "$DB" -X -q -c "delete from vault.secrets where name = '${VAULT}'" >/dev/null 2>&1 \
+    || echo "  (no pude borrar el secreto de prueba ${VAULT} del Vault de la pila local)"
   if [ -n "$KEY" ] && [ -f "$T/js/borrar-deposito.mjs" ]; then
     js borrar-deposito.mjs >/dev/null 2>&1 || echo "  (no pude borrar el depósito ${DEP} de la pila local)"
   fi
@@ -3166,6 +3495,8 @@ EOF
 
 # ── 0 ──────────────────────────────────────────────────────────────────────────
 prueba "0 · un respaldo de la pila local, con los scripts de la rama, en el depósito ${DEP}"
+psql "$DB" -X -q -A -t -v ON_ERROR_STOP=1 -c "select vault.create_secret('${VALOR_VAULT}', '${VAULT}')" >/dev/null \
+  || { mal "no pude crear el secreto de prueba ${VAULT} en el Vault de la pila local"; exit 1; }
 DB_URL="$DB" bash "${WT}/scripts/respaldo/volcar-base.sh" "$T/base" >"$T/o0" 2>&1 \
   && js respaldar-archivos.mjs archivos "$T/base" >>"$T/o0" 2>&1 \
   && BACKUP_PASS="$FRASE" bash "${WT}/scripts/respaldo/armar-paquete.sh" "$T/base" "$NOMBRE" >>"$T/o0" 2>&1 \
@@ -3184,6 +3515,9 @@ grep -q "^paquete=${NOMBRE}$" "$T/marcas/respaldo-revisado" 2>/dev/null \
   && ok "marca respaldo-revisado con el paquete" || mal "sin la marca respaldo-revisado"
 { libre 54341 && libre 54342; } && ok "la pila temporal quedó abajo" || mal "la pila temporal sigue arriba"
 if contiene "$T/o1" "$KEY" || contiene "$T/o1" "$FRASE"; then mal "la salida trae la clave o la frase"; else ok "la salida no trae la clave ni la frase"; fi
+contiene "$T/o1" "tareas restauradas, las mismas del inventario; 0 activas." \
+  && ok "revisar: las tareas de pg_cron se restauraron pausadas" || mal "revisar: sin «pg_cron: … 0 activas.»"
+if contiene "$T/o1" "vault.create_secret"; then mal "revisar trae el aviso de Vault (es solo para restaurar)"; else ok "revisar: sin aviso de Vault"; fi
 
 # ── 2 ──────────────────────────────────────────────────────────────────────────
 prueba "2 · una copia fijada alterada da ALTO por la huella"
@@ -3226,6 +3560,17 @@ done
 CUATRO="select count(*) from storage.objects where bucket_id in ('comprobantes', 'reembolsos', 'devoluciones', 'productos')"
 a=$(cuenta "$DB" "$CUATRO"); b=$(cuenta "$DB_DESTINO" "$CUATRO")
 [ "$a" = "$b" ] && ok "5 · storage.objects de los cuatro depósitos: ${a} en los dos" || mal "5 · storage.objects: origen ${a}, destino ${b}"
+ACT=$(cuenta "$DB" "select count(*) from cron.job where active")
+contiene "$T/o5" "tareas restauradas, las mismas del inventario; ${ACT} activas." \
+  && ok "5 · pg_cron: las tareas, activas como en la pila local (${ACT})" || mal "5 · sin «pg_cron: … ${ACT} activas.»"
+TAREAS="select string_agg(jobname || '|' || schedule || '|' || command || '|' || active, E'\n' order by jobname) from cron.job"
+[ "$(cuenta "$DB" "$TAREAS")" = "$(cuenta "$DB_DESTINO" "$TAREAS")" ] \
+  && ok "5 · pg_cron: mismas tareas (nombre, horario, comando y activa)" || mal "5 · pg_cron: las tareas del destino no son las de la pila local"
+contiene "$T/o5" "select vault.create_secret('<valor>', '${VAULT}');" \
+  && ok "5 · aviso de Vault con el nombre del secreto" || mal "5 · sin el aviso de Vault para ${VAULT}"
+if contiene "$T/o5" "$VALOR_VAULT"; then mal "5 · la salida trae el valor del secreto"; else ok "5 · la salida no trae el valor del secreto"; fi
+[ "$(cuenta "$DB_DESTINO" "select count(*) from vault.secrets")" = 0 ] \
+  && ok "5 · el Vault del destino quedó vacío (los valores no viajan)" || mal "5 · el Vault del destino tiene secretos"
 
 correr "$T/o6" "${DEST[@]}" CONFIRMAR_LOCAL=RESTAURAR -- restaurar; rc=$?
 [ "$rc" != 0 ] && contiene "$T/o6" "la base destino no está vacía" \
@@ -3496,7 +3841,7 @@ cargar_pila() {
   export PGHOST=127.0.0.1 PGPORT=54342 PGUSER=postgres PGPASSWORD=postgres PGDATABASE=postgres PGSSLMODE=disable
 }
 restaurar_base() {   # restaurar_base [--pausar-cron]
-  local rc=0
+  local rc=0 cron=""
   paso "Restaurar la base y compararla con el inventario"
   INVARIANTES="${COPIAS}/invariantes_pedido_confiable.sql" PATH="$(dirname "$NODO"):$PATH" \
     bash "${COPIAS}/restaurar-base.sh" "${TMP}/base" ${1+"$1"} >"${TMP}/base.log" 2>&1 || rc=$?
@@ -3508,6 +3853,8 @@ restaurar_base() {   # restaurar_base [--pausar-cron]
     4) alto "la base restaurada NO cuadra con el inventario (arriba dice qué). No sigas con los archivos: mándale a Claude lo de arriba." ;;
     *) alto "la restauración de la base falló (código ${rc}; arriba dice por qué)." ;;
   esac
+  cron=$(sed -n 's/^pg_cron: \([0-9]*\) tareas restauradas, las mismas del inventario; \([0-9]*\) activas\.$/\1 tareas de pg_cron restauradas (\2 activas)/p' "${TMP}/base.log")
+  if [ -n "$cron" ]; then bien "${cron}."; else ojo "no vi cuántas tareas de pg_cron se restauraron (arriba dice por qué)."; fi
 }
 restaurar_archivos() {
   paso "Restaurar los archivos y leerlos de vuelta"
@@ -3598,8 +3945,9 @@ despues_de_restaurar() {
   cat <<EOF
 
 Lo que el respaldo NO trae y hay que hacer a mano (docs/runbooks/respaldo.md, «Después de restaurar»):
- • Los secretos del Vault saskesita_url_avisos y saskesita_cron_secret (los usan los procesos de pg_cron;
-   hasta ponerlos, los avisos automáticos fallan).
+ • Los secretos de Vault (saskesita_url_avisos y saskesita_cron_secret): arriba, en «Vault: …», están los
+   comandos exactos para crearlos en el SQL Editor del proyecto nuevo y de dónde sale cada valor. Hasta
+   crearlos, los avisos automáticos no salen. Las tareas de pg_cron NO hay que tocarlas: ya se restauraron.
  • La configuración de Auth (URL del sitio, redirecciones, correo SMTP y plantillas).
  • En Vercel: NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY y SUPABASE_SERVICE_ROLE_KEY del
    proyecto nuevo, y volver a publicar.
@@ -3673,7 +4021,7 @@ Expected: `Fijé 7 copias en …/.superpowers/prod/respaldo y sus huellas en res
 - [ ] **Step 6: Correr el arnés y ver que pasa**
 
 Run (en segundo plano: levanta la pila temporal tres veces; hasta 20 minutos): `bash /Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/scripts/pruebas/probar-restaurar-respaldo.sh`
-Expected: todas las líneas con `✓` y al final `Resultado: N de N bien.` (sale con 0). Si la prueba 1 da salida 3 de `restaurar-base.sh` (faltan columnas de `auth`/`storage`), la CLI de la Mac (`/opt/homebrew/bin/supabase`) es más vieja que la que hizo el volcado: anota su versión y avísale al orquestador (no la actualices sin preguntar). Si Docker deja de responder (`docker info` no vuelve en 1 minuto), detén el arnés, no reinicies Docker por tu cuenta y avísale al orquestador.
+Expected: todas las líneas con `✓` y al final `Resultado: N de N bien.` (sale con 0). Al terminar, el secreto `arnes_vault_…` ya no está en el Vault de la pila local (`select count(*) from vault.secrets` → `0`) y `cron.job` sigue con sus 5 tareas activas. Si la prueba 1 da salida 3 de `restaurar-base.sh` (faltan columnas de `auth`/`storage`), la CLI de la Mac (`/opt/homebrew/bin/supabase`) es más vieja que la que hizo el volcado: anota su versión y avísale al orquestador (no la actualices sin preguntar). Si Docker deja de responder (`docker info` no vuelve en 1 minuto), detén el arnés, no reinicies Docker por tu cuenta y avísale al orquestador.
 
 - [ ] **Step 7: Sin commit**
 
@@ -3688,7 +4036,7 @@ Los cuatro archivos y `prod/respaldo/` están fuera de git (`.superpowers/` est�
 - Modify: `saskesita/tests/README.md` (tabla «Pruebas que corren solas (fase 3)»: una fila al final)
 
 **Interfaces:**
-- Consumes: los nombres exactos de las Tareas 1–12 (workflows, pasos, secretos, salidas 3/4/5, `restaurar-respaldo.sh revisar|restaurar`).
+- Consumes: los nombres exactos de las Tareas 1–12 (workflows, pasos, secretos, salidas 3/4/5, `restaurar-respaldo.sh revisar|restaurar`) y la Enmienda R: las tareas de pg_cron se restauran solas; los 2 secretos de Vault se crean a mano (comandos exactos, sin valores).
 - Produces: `docs/runbooks/respaldo.md` con las secciones `## Qué se respalda, dónde y cuándo`, `## Cómo te enteras si algo falla`, `## Los secretos`, `## Si «Respaldo diario» sale en rojo`, `## Si «Probar restauración» sale en rojo`, `## Revisar un respaldo en tu Mac`, `## Restaurar de verdad`, `## Después de restaurar`, `## Límites del plan gratis`, `## Riesgos aceptados`, `## Aviso de privacidad` (las cita `restaurar-respaldo.sh` y la matriz, Tarea 14).
 
 - [ ] **Step 1: Escribir la prueba que falla**
@@ -3723,13 +4071,21 @@ describe("Unit · runbook del respaldo (docs/runbooks/respaldo.md)", () => {
     }
     expect(RUNBOOK).not.toMatch(/eyJ[A-Za-z0-9_-]{20,}|sb_secret_[A-Za-z0-9]|postgres(ql)?:\/\/[^\s`]*@/);
   });
+
+  it("dice que las tareas de pg_cron vuelven solas y da los comandos de Vault, sin valores", () => {
+    expect(RUNBOOK).toContain("se restauran solas");
+    expect(RUNBOOK).toContain("select vault.create_secret('<valor>', 'saskesita_cron_secret');");
+    expect(RUNBOOK).toContain("select vault.create_secret('<valor>', 'saskesita_url_avisos');");
+    expect(RUNBOOK).toContain("`CRON_SECRET`");
+    expect(RUNBOOK).toContain("/api/avisos/procesar");
+  });
 });
 ```
 
 - [ ] **Step 2: Correrla y ver que falla**
 
 Run: `npx vitest run --project unit --retry=0 tests/unit/respaldo-workflow.test.ts`
-Expected: FAIL: `ENOENT … docs/runbooks/respaldo.md` (las 13 anteriores no llegan a correr porque el `describe` nuevo lee al cargarse; al crear el runbook, pasan las 15).
+Expected: FAIL: `ENOENT … docs/runbooks/respaldo.md` (las 14 anteriores no llegan a correr porque el `describe` nuevo lee al cargarse; al crear el runbook, pasan las 17).
 
 - [ ] **Step 3: Escribir `docs/runbooks/respaldo.md`**
 
@@ -3747,8 +4103,10 @@ Diseño: `docs/superpowers/specs/2026-12-23-buscador-correccion-respaldo-design.
   depósito privado `respaldos` del proyecto de Supabase **«saskesita-respaldos»** (un segundo proyecto gratis,
   aparte del de la tienda web):
   - `base/AAAA-MM-DD-HHMM.tar.gz.gpg`: la base completa (roles, esquema, políticas y disparadores de `auth` y
-    `storage`, y datos: también las cuentas de Auth y las filas de Storage) con su inventario (`manifiesto.json`:
-    filas por tabla, `version_esquema` y la lista de archivos con su sha256).
+    `storage`, las tareas de pg_cron, y datos: también las cuentas de Auth y las filas de Storage) con su
+    inventario (`manifiesto.json`: filas por tabla, `version_esquema`, las tareas de pg_cron, los nombres de los
+    secretos de Vault y la lista de archivos con su sha256). De Vault **solo** se guardan los nombres, nunca los
+    valores.
   - `indices/AAAA-MM-DD-HHMM.json.gpg`: el mismo inventario, aparte.
   - `archivos/<sha256>.gpg`: cada archivo de los depósitos `comprobantes`, `reembolsos`, `devoluciones` y
     `productos`, **una sola vez** (si no cambia, no se vuelve a subir).
@@ -3757,8 +4115,10 @@ Diseño: `docs/superpowers/specs/2026-12-23-buscador-correccion-respaldo-design.
 - Al final se borra lo de **más de 90 días** (el respaldo más reciente nunca se borra) y los archivos que ya no
   pide ningún respaldo vigente.
 - **Los lunes a las 11:00 UTC** corre **«Probar restauración»** (`.github/workflows/probar-restauracion.yml`): baja
-  el respaldo más reciente, lo restaura en una Supabase vacía dentro de GitHub, compara filas, `version_esquema`,
-  políticas, disparadores e invariantes, restaura los archivos y los lee de vuelta.
+  el respaldo más reciente, lo restaura en una Supabase vacía dentro de GitHub (las tareas de pg_cron quedan
+  pausadas: ahí no corren), compara filas, `version_esquema`, políticas, disparadores, tareas de pg_cron e
+  invariantes, restaura los archivos y los lee de vuelta. El resumen de la corrida dice cuántas tareas de pg_cron
+  se restauraron.
 - Cada corrida hace además una consulta mínima al proyecto de respaldos (el «pulso»): el plan gratis pausa un
   proyecto que pasa una semana sin uso de su base.
 
@@ -3807,8 +4167,8 @@ Mira qué paso quedó en rojo:
   actívalo (GitHub apaga los programados de un repositorio público tras 60 días sin actividad).
 - **Restaurar la base…** con **salida 3** («faltan columnas de auth o storage»): la Supabase de prueba es más
   vieja que la de producción; hay que subir la versión fija de la CLI (3.5.0) en los workflows. Avísale a Claude.
-- **Salida 4** («no cuadra con el inventario»): el respaldo está incompleto o la restauración perdió algo.
-  Avísale a Claude **ese mismo día**.
+- **Salida 4** («no cuadra con el inventario»): el respaldo está incompleto o la restauración perdió algo
+  (también si dice «✗ falta la tarea …» de pg_cron). Avísale a Claude **ese mismo día**.
 - **Salida 5** («Invariantes: …»): la restauración cuadra, pero los datos de la tienda web ya traían un pedido
   descuadrado. Avísale a Claude con las líneas «Invariantes».
 - **Restaurar los archivos…**: falta un archivo en el respaldo o no se lee igual. Avísale a Claude.
@@ -3822,8 +4182,8 @@ bash /Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/scripts/restau
 ```
 
 Te pide la Project URL y la clave `service_role` de «saskesita-respaldos» y la contraseña de los respaldos.
-Restaura el más reciente en una Supabase de prueba en tu Mac, imprime cifras, la baja y borra todo lo temporal.
-No toca la tienda web. Para uno anterior agrega su nombre (hora UTC): `… revisar 2026-12-23-0800`.
+Restaura el más reciente en una Supabase de prueba en tu Mac (con las tareas de pg_cron pausadas), imprime
+cifras, la baja y borra todo lo temporal. No toca la tienda web. Para uno anterior agrega su nombre (hora UTC): `… revisar 2026-12-23-0800`.
 
 ## Restaurar de verdad
 
@@ -3838,15 +4198,36 @@ Solo si la base de la tienda web se perdió o se dañó. **Antes, habla con Clau
 
    Pide los datos del proyecto de respaldos, el URI («Session pooler») y la contraseña de la base del proyecto
    nuevo, su Project URL y su clave `service_role`. Se niega si el destino tiene tablas o si es el proyecto de
-   respaldos. Escribe `RESTAURAR` para seguir. La base va en una sola transacción y luego se suben los archivos.
+   respaldos. Escribe `RESTAURAR` para seguir. La base va en una sola transacción (con las tareas de pg_cron,
+   activas como estaban en la tienda) y luego se suben los archivos. Al final imprime, en «Vault: …», los
+   comandos para crear los secretos de Vault.
 3. Haz lo de la sección siguiente.
 
 ## Después de restaurar
 
+Las **tareas de pg_cron** de la tienda (liberar reservas, recordatorios, resumen de retrasos, mantenimiento,
+vencer anticipos y las que haya) **se restauran solas**, activas como estaban: no hay que hacer nada con ellas.
+
 Lo que el respaldo **no** trae:
 
-- Los secretos del Vault `saskesita_url_avisos` y `saskesita_cron_secret` (los usan los procesos de pg_cron;
-  hasta ponerlos, los avisos automáticos fallan).
+- **Los dos secretos de Vault.** Vault guarda sus valores cifrados con una llave propia de cada proyecto: aunque
+  viajaran, el proyecto nuevo no los podría abrir, y el respaldo no guarda claves. En el SQL Editor del proyecto
+  nuevo, en una consulta nueva, pon cada valor en lugar de `<valor>` y ejecuta (son los mismos comandos que
+  imprime `restaurar-respaldo.sh restaurar` en «Vault: …»):
+
+  ```sql
+  select vault.create_secret('<valor>', 'saskesita_cron_secret');
+  select vault.create_secret('<valor>', 'saskesita_url_avisos');
+  ```
+
+  - `saskesita_cron_secret`: el mismo valor que `CRON_SECRET` en Vercel (Settings → Environment Variables,
+    Production; también está en tu gestor de contraseñas).
+  - `saskesita_url_avisos`: la dirección de los avisos de la tienda web,
+    `https://<dominio de la tienda web>/api/avisos/procesar`.
+
+  Después borra la consulta del editor (los valores no deben quedar guardados). Para revisar, sin ver valores:
+  `select name from vault.secrets order by name;` debe mostrar los dos nombres. Hasta crearlos, los avisos
+  automáticos no salen (el panel muestra la incidencia `FALTAN_SECRETOS_VAULT`).
 - La configuración de Auth (URL del sitio, redirecciones, correo SMTP y plantillas).
 - Las claves del proyecto nuevo en Vercel (`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` y
   `SUPABASE_SERVICE_ROLE_KEY`) y volver a publicar.
@@ -3881,13 +4262,13 @@ proveedor; se borran a los 90 días.»
 En `saskesita/tests/README.md`, debajo de la última fila de la tabla «Pruebas que corren solas (fase 3)» (la de `PRUEBA_SIMULACION=1 …`), agregar:
 
 ```markdown
-| `PRUEBA_RESTAURACION=1 npx vitest run --project integracion --retry=0 tests/integracion/restaurar-respaldo.test.ts` | El respaldo de punta a punta contra la pila local (Parte 3): vuelca la base (roles, esquema, extras y datos), arma y cifra el paquete, lo sube y lo baja de un depósito de prueba, levanta una Supabase desechable (`scripts/respaldo/pila-temporal.sh`, puertos 54340–54349) y restaura ahí la base en una transacción, la compara con el inventario (filas, `version_esquema`, extras e invariantes) y restaura los archivos. Necesita Docker con lugar para la segunda pila; la baja al terminar |
+| `PRUEBA_RESTAURACION=1 npx vitest run --project integracion --retry=0 tests/integracion/restaurar-respaldo.test.ts` | El respaldo de punta a punta contra la pila local (Parte 3): vuelca la base (roles, esquema, datos y extras: políticas y disparadores de auth y storage, tareas de pg_cron y solo los nombres de Vault), arma y cifra el paquete, lo sube y lo baja de un depósito de prueba, levanta una Supabase desechable (`scripts/respaldo/pila-temporal.sh`, puertos 54340–54349) y restaura ahí la base en una transacción con las tareas de pg_cron pausadas, la compara con el inventario (filas, `version_esquema`, extras, tareas de pg_cron e invariantes) y restaura los archivos. Necesita Docker con lugar para la segunda pila; la baja al terminar |
 ```
 
 - [ ] **Step 5: Correr la prueba y ver que pasa**
 
 Run: `npx vitest run --project unit --retry=0 tests/unit/respaldo-workflow.test.ts`
-Expected: PASS (15 pruebas).
+Expected: PASS (17 pruebas).
 
 - [ ] **Step 6: Commit**
 
@@ -3940,11 +4321,14 @@ RESTAURAR = {
                 (RR, 'si el destino no tiene una columna de auth que el respaldo llena'),
                 (RR, 'restaurar sube cada archivo con upsert sobre su fila'),
                 (RR, 'restaurar se detiene si el destino no tiene el depósito'),
+                (RI, 'cron compara las tareas de pg_cron del destino por nombre'),
+                (RI, 'vault da el comando para crear a mano cada secreto'),
                 (RW, 'compara filas, version_esquema, extras e invariantes')],
     'nota': 'restaurar-respaldo.sh (revisar en una Supabase de prueba en la Mac; restaurar hacia un proyecto nuevo, '
             'escribiendo RESTAURAR) lo prueba el arnés .superpowers/scripts/pruebas/probar-restaurar-respaldo.sh contra la '
-            'pila local. Lo que no viaja (Vault, Auth, claves, historial de migraciones) está en docs/runbooks/respaldo.md, '
-            '«Después de restaurar».',
+            'pila local. Las tareas de pg_cron viajan en extras.sql y se restauran solas; lo que no viaja (los valores de '
+            'Vault, que se crean a mano con los comandos del runbook, Auth, claves, historial de migraciones) está en '
+            'docs/runbooks/respaldo.md, «Después de restaurar».',
 }
 NUEVOS = [
     {'paso': 'Cada día se respaldan la base con datos y los archivos de comprobantes, reembolsos, devoluciones y productos, '
@@ -3968,7 +4352,8 @@ NUEVOS = [
                  (RR, 'la pila temporal queda en 54341/54342'),
                  (RR, 'restaura roles, esquema, extras y datos en la pila temporal'),
                  (RW, 'baja el respaldo más reciente y falla si tiene más de 36 horas'),
-                 (RW, 'restaura en una Supabase local desechable con la misma CLI fija')],
+                 (RW, 'restaura en una Supabase local desechable con la misma CLI fija'),
+                 (RW, 'pausa las tareas de pg_cron restauradas antes de que corran')],
      'nota': 'Si falla, GitHub manda un correo; qué hacer según la salida (3, 4 o 5) está en docs/runbooks/respaldo.md.'},
 ]
 
@@ -4042,7 +4427,7 @@ bash /Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/scripts/prueba
 git -C .. grep -nE 'eyJ[A-Za-z0-9_-]{20,}|sb_secret_[A-Za-z0-9]{8,}|hnhregqfoosabkworvgt' -- scripts/respaldo scripts/respaldar-archivos.mjs .github/workflows/respaldo-diario.yml .github/workflows/probar-restauracion.yml docs/runbooks/respaldo.md saskesita/tests/unit/respaldo-*.test.ts saskesita/tests/integracion/respaldar-archivos.test.ts saskesita/tests/integracion/respaldo-limpieza.test.ts saskesita/tests/integracion/restaurar-respaldo.test.ts; echo "grep $?"
 ```
 
-Expected: `tsc` y `lint` sin errores; `test:ci` en verde (incluye `respaldo-inventario`, `respaldo-paquete` y `respaldo-workflow`, 15 pruebas esta última, y `pruebas-sin-produccion`); las dos de integración en verde (10 + 3 pruebas); la de restauración en verde (10 pruebas); `yaml ok`; `bash ok`; `Copias y huellas iguales a la rama.`; el arnés `Resultado: N de N bien.`; y el `git grep` sin coincidencias (`grep 1`). La de restauración y el arnés levantan la pila temporal: córrelos uno después del otro, nunca a la vez (los dos usan 54341/54342).
+Expected: `tsc` y `lint` sin errores; `test:ci` en verde (incluye `respaldo-inventario` (9 pruebas), `respaldo-paquete`, `respaldo-pila-temporal` (2) y `respaldo-workflow` (17), y `pruebas-sin-produccion`); las dos de integración en verde (10 + 3 pruebas); la de restauración en verde (10 pruebas); `yaml ok`; `bash ok`; `Copias y huellas iguales a la rama.`; el arnés `Resultado: N de N bien.`; y el `git grep` sin coincidencias (`grep 1`). La de restauración y el arnés levantan la pila temporal: córrelos uno después del otro, nunca a la vez (los dos usan 54341/54342).
 
 - [ ] **Step 4: Sin commit**
 
@@ -4127,6 +4512,7 @@ Los mensajes de `restaurar-respaldo.sh` y del runbook son para la dueña, no par
 | Que el proyecto gratis no se pause (verificado en la documentación) | 4 (paso de lectura y `pulso`), 10 |
 | Primera corrida crea el depósito privado | 3 |
 | Prueba semanal: más de 36 h falla; misma CLI; roles, esquema y datos en `replica`; filas, `version_esquema`, invariantes vacías; archivos con `upsert` y lectura | 4, 6, 8, 9, 11 |
+| (Enmienda R) Tareas de pg_cron y secretos de Vault, que el volcado de datos no trae | 7 (`extras.sql`, inventario), 8 (restaura, pausa y compara; aviso de Vault), 11, 12, 13 |
 | `restaurar-respaldo.sh` bash 3.2, `revisar` (por omisión) y `restaurar` (URI, service role y frase sin eco; `RESTAURAR`), `lib-prod.sh`, probado solo en local | 12 |
 | `respaldo-workflow.test.ts` reescrita (sin `upload-artifact`, `.gpg`, cuatro depósitos, 90 días, CLI fija, 36 h) | 10, 11 |
 | Integración local de `respaldar-archivos.mjs` (solo lo nuevo, descifra igual, la limpieza respeta índices) | 3, 4, 5 |
@@ -4139,16 +4525,17 @@ Los mensajes de `restaurar-respaldo.sh` y del runbook son para la dueña, no par
 **Desvíos del diseño (con su razón):**
 - `version_esquema` se lee de `schema.sql`, no de `data.sql`: es una función (`select 36`), no una fila.
 - Se agrega `extras.sql` (políticas de `storage.objects` y el disparador `trg_crear_cliente` de `auth.users`): el volcado de esquema no trae `auth` ni `storage` y la guía de Supabase dice recrearlos aparte.
-- El volcado de datos excluye además `cron.job_run_details`, `net._http_response` y `net.http_request_queue` (bitácoras y la cola de `pg_net`, que puede traer la clave del cron).
+- (Enmienda R) `extras.sql` también trae las tareas de pg_cron (`cron.schedule`, citadas con `format('%L')`) y solo los nombres de Vault (comentarios): el volcado de datos (`pg_dump` con `--schema '*'`) no vuelca `cron.job` ni `vault.secrets`, y Vault va cifrado con una llave de cada proyecto. El inventario anota los dos; la restauración compara las tareas por nombre y, la de verdad, dice qué secretos crear a mano. `extras.sql` se aplica después de los datos.
+- El volcado de datos excluye además `cron.job`, `cron.job_run_details`, `net._http_response`, `net.http_request_queue` y `vault.secrets` (las tareas van en `extras.sql`; bitácoras y la cola de `pg_net`, que puede traer la clave del cron; Vault no viaja). `cron.job` y `vault.secrets` ya no venían por el `--schema '*'`: se excluyen a mano por si una CLI futura los trajera.
 - El destino de las pruebas de restauración no es un Postgres suelto sino una Supabase local desechable (project_id `saskesita-restaurar`, 54340–54349): la restauración necesita los esquemas `auth` y `storage` y la API de Storage para subir los archivos.
 - Los archivos se bajan con un caché por huella (`eTag|size|updated_at`) del índice anterior para no bajar de producción, cada día, lo que no cambió.
 - Si algunos archivos no se pudieron bajar, la base igual se sube y el workflow sale en rojo al final (`ARCHIVOS_INCOMPLETOS`).
-- `restaurar` no pausa pg_cron (la tienda restaurada debe seguir sus procesos); `revisar` y la prueba semanal sí (`--pausar-cron`).
+- `restaurar` no pausa pg_cron (la tienda restaurada debe seguir sus procesos); `revisar` y la prueba semanal sí (`--pausar-cron`, dentro de la misma transacción: ninguna tarea restaurada llega a correr).
 - `scripts/respaldar-comprobantes.mjs` no se borra: `lib-prod.sh` y las copias fijadas de `prod/0036` y `prod/0037` lo usan.
 
 **Marcadores:** revisado: ningún «TBD», «TODO», «similar a la tarea N» ni prueba sin código. Las URLs con `<referencia>` de la Tarea 15 y del runbook son instrucciones para el usuario (la referencia la ve en su navegador), no huecos del plan.
 
-**Nombres:** `subirAlRespaldo`, `asegurarDeposito`, `DEPOSITO`/`RESPALDO_DEPOSITO`, `RESTAURAR_URL`/`RESTAURAR_KEY`, `pila.env`, `paquete.tar.gz.gpg`, `nombre.txt`, `manifiesto.json`, `archivos.json`, salidas 3/4/5 y los textos `Filas por tabla: … iguales al inventario.`, `Archivos: …`, `Pulso: …` se usan igual en las Tareas 1–14. El orden de salida de `restaurar-base.sh` (Tarea 8) es `Datos: quité…` y luego `Columnas: …`.
+**Nombres:** `subirAlRespaldo`, `asegurarDeposito`, `DEPOSITO`/`RESPALDO_DEPOSITO`, `RESTAURAR_URL`/`RESTAURAR_KEY`, `pila.env`, `paquete.tar.gz.gpg`, `nombre.txt`, `manifiesto.json`, `archivos.json`, salidas 3/4/5 y los textos `Filas por tabla: … iguales al inventario.`, `pg_cron: N tareas restauradas, las mismas del inventario; A activas.`, `Vault: …`, `Archivos: …`, `Pulso: …` se usan igual en las Tareas 1–14. El orden de salida de `restaurar-base.sh` (Tarea 8) es `Datos: quité…` y luego `Columnas: …`.
 
 ## Notas para quien ejecuta
 
@@ -4156,7 +4543,8 @@ Los mensajes de `restaurar-respaldo.sh` y del runbook son para la dueña, no par
 - **No se editan** las menciones viejas a `backup-db.yml` en `docs/runbooks/antes-de-encender.md` (≈ línea 2367), `docs/runbooks/0036-pedido-confiable.md` (≈ líneas 33–35) ni el comentario de `pruebas-bd.yml` (≈ línea 75): hay pruebas que leen esos runbooks y #120 toca `pruebas-bd.yml`. Quedan como pendiente menor para después de fusionar.
 - **El worktree `fase7a` estaba en `test/huecos-e2e`** cuando se escribió este plan: antes de la Tarea 1, `git -C /Users/charlycn/Desktop/Proyectos/saskesitashop/.worktrees/fase7a status` y cambiar a `feat/panel-y-respaldo` solo si no hay cambios sin commit (si los hay, avisar al orquestador).
 - **Docker:** al escribir el plan, un `supabase db dump` de solo lectura contra la pila local no terminó y Docker Desktop dejó de responder. Antes de las Tareas 6–9 y 12 revisa `docker info` (si no vuelve en un minuto, avisa al orquestador; no reinicies Docker por tu cuenta: hay otra pila, mushimushi2). Si un comando de Docker o de la CLI pasa de 10 minutos, detenlo y avisa.
-- **Pila temporal:** solo una a la vez (54341/54342 fijos). Nunca `supabase stop --all`; para bajarla, `bash ../scripts/respaldo/pila-temporal.sh bajar <su carpeta>` o, si se borró la carpeta, `supabase stop --project-id saskesita-restaurar --no-backup`.
-- **Copias fijadas:** cada vez que cambie en la rama uno de los 7 archivos que usa `restaurar-respaldo.sh` (`respaldar-archivos.mjs`, `inventario.mjs`, `restaurar-base.sh`, `consulta-extras.sql`, `pila-temporal.sh`, `pila-restaurar.toml`, `invariantes_pedido_confiable.sql`): commit, `python3 /Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/scripts/fijar-respaldo.py fijar` y volver a correr el arnés.
+- **Pila temporal:** solo una a la vez (54341/54342 fijos). Nunca `supabase stop --all`; para bajarla, `bash ../scripts/respaldo/pila-temporal.sh bajar <su carpeta>` o, si se borró la carpeta, `supabase stop --project-id saskesita-restaurar --no-backup`. La CLI 3.5.0 toma `SUPABASE_PROJECT_ID` antes que el `config.toml`: `pila-temporal.sh` la borra al empezar (Enmienda R), pero si corres la CLI a mano revisa antes que `echo "${SUPABASE_PROJECT_ID-}"` salga vacío.
+- **Copias fijadas:** cada vez que cambie en la rama uno de los 7 archivos que usa `restaurar-respaldo.sh` (`respaldar-archivos.mjs`, `inventario.mjs`, `restaurar-base.sh`, `consulta-extras.sql`, `pila-temporal.sh`, `pila-restaurar.toml`, `invariantes_pedido_confiable.sql`): commit, `python3 /Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/scripts/fijar-respaldo.py fijar` y volver a correr el arnés. La Enmienda R cambió `pila-temporal.sh` (`bd00c68`) y la Tarea 7 cambia `inventario.mjs`: no hay que volver a fijar nada porque las copias se fijan por primera vez en la Tarea 12 (paso 5), cuando ya están en commit.
+- **pg_cron en la restauración de verdad (riesgo aceptado, Enmienda R):** sin `--pausar-cron` las tareas quedan activas al hacer commit y la comparación con el inventario corre unos segundos después. Si en ese hueco pasa una hora en punto (`liberar-reservas-saskesita`) o el minuto 15 (`recordatorios-saskesita`), una tarea podría cambiar filas (reservas, avisos) y la restauración salir con 4 aunque esté bien. Si eso pasa, mira la hora y qué tablas no cuadran antes de concluir que el respaldo está mal. `revisar` y la prueba semanal no tienen este hueco (pausan dentro de la transacción).
 - **Riesgos que solo se ven en producción:** (1) si GoTrue o Storage de producción tienen columnas que la CLI 3.5.0 no crea, la prueba semanal sale con la salida 3: hay que subir la versión fija de la CLI en los dos workflows (y en `pruebas-bd.yml`); (2) si las invariantes de producción no salen vacías, la prueba semanal sale con la salida 5 aunque la restauración esté bien; (3) GitHub desactiva los workflows programados de un repositorio público tras 60 días sin actividad (el runbook lo dice); (4) el usuario puede no tener lugar para un segundo proyecto gratis (la Tarea 15 lo detiene).
 - **Claude nunca** usa las claves del proyecto de respaldos ni de producción, nunca corre `restaurar-respaldo.sh` sin `DESTINO=local` y nunca lanza los workflows: eso es la Tarea 15, del usuario.
