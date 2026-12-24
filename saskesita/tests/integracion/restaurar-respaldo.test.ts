@@ -11,6 +11,7 @@ import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, w
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createClient } from "@supabase/supabase-js";
 import { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { admin } from "../helpers/clientes";
@@ -383,4 +384,46 @@ describe.skipIf(!conRestauracion)("Restauración del respaldo en una Supabase lo
     }
     expect(filas).toBeGreaterThan(0);
   }, 900_000);
+
+  it("la base restaurada trae las filas de storage.objects, pero todavía no el contenido", async () => {
+    const env = pilaEnv();
+    const [fila] = await consultar(DESTINO_URL, "select count(*)::int as n from storage.objects where bucket_id = 'comprobantes' and name = $1", [ARCHIVOS[0].ruta]);
+    expect(fila.n).toBe(1);
+    const objetivo = createClient(env.RESTAURAR_URL, env.RESTAURAR_KEY, { auth: { persistSession: false } });
+    const { error } = await objetivo.storage.from("comprobantes").download(ARCHIVOS[0].ruta);
+    expect(error).not.toBeNull();
+  }, 60_000);
+
+  it("restaurar sube cada archivo con upsert sobre su fila y lo lee de vuelta con su sha256", async () => {
+    const env = pilaEnv();
+    const r = correr(
+      process.execPath,
+      [js(), "restaurar", join(base(), "manifiesto.json")],
+      { ...entornoRespaldo(), RESTAURAR_URL: env.RESTAURAR_URL, RESTAURAR_KEY: env.RESTAURAR_KEY },
+      300_000,
+    );
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout.trim()).toBe(
+      `Archivos: 2 del inventario (2 contenidos distintos, ${PNG.length + PDF.length} bytes) restaurados; 2 leídos de vuelta con su sha256.`,
+    );
+    const objetivo = createClient(env.RESTAURAR_URL, env.RESTAURAR_KEY, { auth: { persistSession: false } });
+    for (const f of ARCHIVOS) {
+      const { data, error } = await objetivo.storage.from(f.dep).download(f.ruta);
+      expect(error).toBeNull();
+      expect(Buffer.from(await (data as Blob).arrayBuffer())).toEqual(f.buf);
+    }
+    expect(r.stdout + r.stderr).not.toContain("/restaurar/");
+  }, 300_000);
+
+  it("restaurar se detiene si el destino no tiene el depósito o si el destino es el proyecto de respaldos", () => {
+    const env = pilaEnv();
+    const man = join(trabajo, "manifiesto-sin-deposito.json");
+    writeFileSync(man, JSON.stringify({ formato: 1, tablas: {}, archivos: { "no-existe/x.png": { sha256: "f".repeat(64), bytes: 1, tipo: "image/png", huella: "" } } }));
+    const sinDep = correr(process.execPath, [js(), "restaurar", man], { ...entornoRespaldo(), RESTAURAR_URL: env.RESTAURAR_URL, RESTAURAR_KEY: env.RESTAURAR_KEY });
+    expect(sinDep.status).toBe(1);
+    expect(sinDep.stderr).toContain("el depósito «no-existe» no existe en el destino: restaura primero la base");
+    const alRespaldo = correr(process.execPath, [js(), "restaurar", man], { ...entornoRespaldo(), RESTAURAR_URL: entorno.url, RESTAURAR_KEY: entorno.serviceKey });
+    expect(alRespaldo.status).toBe(1);
+    expect(alRespaldo.stderr).toContain("el destino de la restauración es el proyecto de respaldos: ahí no se restaura");
+  }, 120_000);
 });

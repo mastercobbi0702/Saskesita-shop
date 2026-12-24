@@ -375,6 +375,54 @@ async function limpiar(...args) {
   }
 }
 
+async function restaurar(manifiesto) {
+  if (!manifiesto) throw new Falla("uso: respaldar-archivos.mjs restaurar MANIFIESTO");
+  const m = leerManifiesto(manifiesto);
+  exigir("BACKUP_PASS", "RESTAURAR_URL", "RESTAURAR_KEY");
+  if (process.env.RESTAURAR_URL === process.env.RESPALDO_URL) {
+    throw new Falla("el destino de la restauración es el proyecto de respaldos: ahí no se restaura");
+  }
+  const respaldo = await cliente("RESPALDO_URL", "RESPALDO_KEY");
+  // El destino de una restauración (un proyecto nuevo o la pila temporal), nunca el respaldo.
+  const objetivo = await cliente("RESTAURAR_URL", "RESTAURAR_KEY");
+  const porSha = new Map();
+  for (const [clave, a] of Object.entries(m.archivos)) {
+    const i = clave.indexOf("/");
+    if (i < 1) throw new Falla("el inventario trae un archivo sin depósito");
+    if (!porSha.has(a.sha256)) porSha.set(a.sha256, []);
+    porSha.get(a.sha256).push({ deposito: clave.slice(0, i), ruta: clave.slice(i + 1), tipo: a.tipo || "application/octet-stream" });
+  }
+  for (const dep of new Set([...porSha.values()].flat().map((x) => x.deposito))) {
+    const { error } = await objetivo.storage.getBucket(dep);
+    if (error) throw new Falla(`el depósito «${dep}» no existe en el destino: restaura primero la base (trae storage.buckets)`);
+  }
+  let restaurados = 0;
+  let bytes = 0;
+  let leidos = 0;
+  for (const [sha, items] of porSha) {
+    const buf = await descifrar(await bajar(respaldo, DEPOSITO, `archivos/${sha}.gpg`));
+    if (sha256(buf) !== sha) throw new Falla("un archivo del respaldo no coincide con su sha256 al descifrarlo");
+    for (const x of items) {
+      // upsert: la fila de storage.objects ya llegó con la base; sin upsert la subida dice «ya existe».
+      const { error } = await objetivo.storage.from(x.deposito).upload(x.ruta, buf, { contentType: x.tipo, upsert: true });
+      if (error) throw new Falla(`no pude subir un archivo a «${x.deposito}» del destino (${error.message})`);
+      restaurados++;
+      bytes += buf.length;
+    }
+  }
+  for (const [sha, items] of porSha) {
+    for (const x of items) {
+      if (sha256(await bajar(objetivo, x.deposito, x.ruta)) !== sha) {
+        throw new Falla(`un archivo de «${x.deposito}» no se lee igual en el destino`);
+      }
+      leidos++;
+    }
+  }
+  console.log(
+    `Archivos: ${restaurados} del inventario (${porSha.size} contenidos distintos, ${bytes} bytes) restaurados; ${leidos} leídos de vuelta con su sha256.`,
+  );
+}
+
 // ── Órdenes disponibles ──
 const ORDENES = {
   archivos,
@@ -383,6 +431,7 @@ const ORDENES = {
   "bajar-base": bajarBase,
   pulso,
   limpiar,
+  restaurar,
 };
 
 const [orden, ...args] = process.argv.slice(2);
