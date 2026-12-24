@@ -201,6 +201,7 @@ describe.skipIf(!ACTIVA)("reversa-0051.sql", () => {
       expect(await errorSql(c, MIGRACION)).toBeNull(); // por si la pila no la tiene
       const h1 = await huellaD3(c);
       expect(Object.values(h1).every(Boolean)).toBe(true);
+      expect(await puede(c, "anon", "_enviados_sin_entregar()")).toBe(false);
       expect(await puede(c, "authenticated", "_enviados_sin_entregar()")).toBe(false);
       expect(await puede(c, "service_role", "_enviados_sin_entregar()")).toBe(false);
       expect(await puede(c, "anon", "enviados_sin_entregar_panel()")).toBe(false);
