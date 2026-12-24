@@ -412,6 +412,13 @@ describe.skipIf(!conRestauracion)("Restauración del respaldo en una Supabase lo
       expect(error).toBeNull();
       expect(Buffer.from(await (data as Blob).arrayBuffer())).toEqual(f.buf);
     }
+    // Cada archivo vuelve con su tipo (contentType: x.tipo); sin él, supabase-js lo subiría como text/plain.
+    const tipos = await consultar(
+      DESTINO_URL,
+      "select bucket_id || '/' || name as clave, metadata->>'mimetype' as tipo from storage.objects where name = any($1) order by 1",
+      [ARCHIVOS.map((f) => f.ruta)],
+    );
+    expect(tipos).toEqual(ARCHIVOS.map((f) => ({ clave: `${f.dep}/${f.ruta}`, tipo: f.tipo })).sort((a, b) => (a.clave < b.clave ? -1 : 1)));
     expect(r.stdout + r.stderr).not.toContain("/restaurar/");
   }, 300_000);
 
@@ -425,5 +432,41 @@ describe.skipIf(!conRestauracion)("Restauración del respaldo en una Supabase lo
     const alRespaldo = correr(process.execPath, [js(), "restaurar", man], { ...entornoRespaldo(), RESTAURAR_URL: entorno.url, RESTAURAR_KEY: entorno.serviceKey });
     expect(alRespaldo.status).toBe(1);
     expect(alRespaldo.stderr).toContain("el destino de la restauración es el proyecto de respaldos: ahí no se restaura");
+  }, 120_000);
+
+  it("restaurar no culpa a la base si la clave del destino no sirve: dice que no pudo revisar el depósito", () => {
+    const env = pilaEnv();
+    const mala = env.RESTAURAR_KEY.slice(0, -4) + (env.RESTAURAR_KEY.endsWith("AAAA") ? "BBBB" : "AAAA");
+    const man = join(trabajo, "manifiesto-clave-mala.json");
+    writeFileSync(man, JSON.stringify({ formato: 1, tablas: {}, archivos: { "comprobantes/x.png": { sha256: "f".repeat(64), bytes: 1, tipo: "image/png", huella: "" } } }));
+    const r = correr(process.execPath, [js(), "restaurar", man], { ...entornoRespaldo(), RESTAURAR_URL: env.RESTAURAR_URL, RESTAURAR_KEY: mala });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("no pude revisar el depósito «comprobantes» del destino (");
+    expect(r.stderr).not.toContain("restaura primero la base");
+    expect(r.stderr).not.toContain(mala);
+  }, 120_000);
+
+  it("restaurar se detiene si un archivo del respaldo no coincide con su sha256 al descifrarlo, sin subir nada", async () => {
+    const env = pilaEnv();
+    const sha = "e".repeat(64);
+    const ruta = `${MARCA}/restaurar/sha-que-no-cuadra.png`;
+    const claro = join(trabajo, "sha-que-no-cuadra.bin");
+    const cifrado = `${claro}.gpg`;
+    writeFileSync(claro, Buffer.concat([PNG, Buffer.from("otro contenido")]));
+    const g = correr(
+      "bash",
+      ["-c", 'printf "%s" "$FRASE" | gpg --batch --quiet --no-symkey-cache --pinentry-mode loopback --passphrase-fd 0 --symmetric --cipher-algo AES256 -o "$2" "$1"', "_", claro, cifrado],
+      { FRASE },
+    );
+    expect(g.status, g.stderr).toBe(0);
+    const { error: subir } = await admin().storage.from(DEP).upload(`archivos/${sha}.gpg`, readFileSync(cifrado), { contentType: "application/octet-stream", upsert: true });
+    expect(subir, subir?.message).toBeNull();
+    const man = join(trabajo, "manifiesto-sha-malo.json");
+    writeFileSync(man, JSON.stringify({ formato: 1, tablas: {}, archivos: { [`comprobantes/${ruta}`]: { sha256: sha, bytes: 24, tipo: "image/png", huella: "" } } }));
+    const r = correr(process.execPath, [js(), "restaurar", man], { ...entornoRespaldo(), RESTAURAR_URL: env.RESTAURAR_URL, RESTAURAR_KEY: env.RESTAURAR_KEY });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("un archivo del respaldo no coincide con su sha256 al descifrarlo");
+    const [fila] = await consultar(DESTINO_URL, "select count(*)::int as n from storage.objects where name = $1", [ruta]);
+    expect(fila.n).toBe(0);
   }, 120_000);
 });

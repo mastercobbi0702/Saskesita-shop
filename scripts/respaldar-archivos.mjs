@@ -394,7 +394,11 @@ async function restaurar(manifiesto) {
   }
   for (const dep of new Set([...porSha.values()].flat().map((x) => x.deposito))) {
     const { error } = await objetivo.storage.getBucket(dep);
-    if (error) throw new Falla(`el depósito «${dep}» no existe en el destino: restaura primero la base (trae storage.buckets)`);
+    if (error) {
+      // Solo «no existe» manda a restaurar la base; una clave mal pegada o una falla de red se dicen tal cual.
+      if (!/not found/i.test(error.message)) throw new Falla(`no pude revisar el depósito «${dep}» del destino (${error.message})`);
+      throw new Falla(`el depósito «${dep}» no existe en el destino: restaura primero la base (trae storage.buckets)`);
+    }
   }
   let restaurados = 0;
   let bytes = 0;
