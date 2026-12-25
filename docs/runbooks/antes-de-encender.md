@@ -2379,7 +2379,7 @@ select public.pendientes_aviso_privacidad() as pendientes;
 
 **Orden:** primero se revierte el código, si ya se fusionó, y después la base. Si solo se revierte la base con el código nuevo publicado, pasa lo de «Los dos órdenes» de arriba (la lista del boletín, la página de baja y la revisión del aviso fallan).
 
-- La corre el script de la cadena (`antes-de-encender.sh`, modo reversa), de la 0050 hacia atrás: es la primera. `reversa-0049.sql` no corre mientras la 0050 siga aplicada.
+- La corre el script de la cadena (`antes-de-encender.sh`, modo reversa), de la 0050 hacia atrás: es la primera de esa cadena. Si la 0051 está aplicada, su reversa va primero (`aplicar-0051.sh reversa`, §0051): `aplicar-0050.sh` no corre mientras la 0051 tenga su marca o siga en el historial de migraciones. `reversa-0049.sql` no corre mientras la 0050 siga aplicada.
 - **Nada la detiene:** la 0050 no deja datos que las funciones de antes cuenten mal.
 - Regresa `suscribir_boletin` a su definición de la 0024, copiada literal, con sus permisos de antes (`anon`, `authenticated` y `service_role`): el pie viejo vuelve a suscribir como anónimo, sin origen ni límite.
 - Borra `pendientes_aviso_privacidad`, `baja_boletin`, el índice `suscriptores_baja_token_key` y la columna `baja_token`. Sin la 0050, `0036_activar.sql` bloquea el encendido con «aviso_privacidad: falta aplicar la migración 0050».
