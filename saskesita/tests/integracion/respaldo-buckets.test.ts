@@ -107,11 +107,12 @@ describe.skipIf(!credencialesPresentes())("scripts/respaldar-comprobantes.mjs", 
   it("con BUCKETS baja los depósitos que se le piden (la cadena «mejoras del panel» pide los 4)", async () => {
     const a = admin();
     const extra = { devoluciones: `${MARCA}/respaldo/d.png`, productos: `${MARCA}/respaldo/p.png` };
-    for (const [bucket, ruta] of Object.entries(extra)) {
-      const r = await a.storage.from(bucket).upload(ruta, PNG, { contentType: "image/png", upsert: true });
-      expect(r.error, r.error?.message).toBeNull();
-    }
     try {
+      // Dentro del try: si falla la segunda subida, el finally borra también la primera.
+      for (const [bucket, ruta] of Object.entries(extra)) {
+        const r = await a.storage.from(bucket).upload(ruta, PNG, { contentType: "image/png", upsert: true });
+        expect(r.error, r.error?.message).toBeNull();
+      }
       const destino = join(trabajo, "salida-cuatro");
       const salida = execFileSync(process.execPath, [copiaDelScript()], {
         env: {
