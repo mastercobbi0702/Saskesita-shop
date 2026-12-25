@@ -137,6 +137,22 @@ export interface Render {
    * no caduca). Solo en «Cancelaste tu compra», «Cancelamos tu pedido» y «Recibimos tu devolución».
    */
   saldos_devueltos?: SaldoDevuelto[];
+  /**
+   * Parte 2 (0052): los datos de entrega corregidos del aviso `envio_corregido`. No los congela la BD
+   * (el render no lleva la dirección): los agrega el trabajador al enviar, desde la fila CORREGIR_ENVIO
+   * de la bitácora (`src/lib/avisos/entrega-corregida.ts`). Del teléfono, solo los últimos 4 dígitos.
+   */
+  entrega_corregida?: EntregaCorregida;
+}
+export interface EntregaCorregida {
+  nombre_destinatario: string;
+  calle: string;
+  ciudad: string;
+  estado: string | null;
+  cp: string;
+  punto_entrega: string | null;
+  /** Los últimos 4 dígitos; el teléfono completo nunca llega a la plantilla. */
+  telefono_final: string | null;
 }
 export interface SaldoDevuelto {
   monto: number;

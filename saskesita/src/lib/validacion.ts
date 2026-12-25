@@ -42,6 +42,14 @@ export function telefonoMx(crudo: unknown): string | null {
 }
 
 /**
+ * CP de Acapulco (zonas 393xx a 399xx): la contra entrega solo es ahí (T&C E). El mismo
+ * criterio que `crear_pedido` (0046) y `corregir_envio_pedido` (0052): `'^39[3-9]\d{2}$'`.
+ */
+export function esCpAcapulco(cp: string): boolean {
+  return /^39[3-9]\d{2}$/.test(cp.trim());
+}
+
+/**
  * CLABE interbancaria: 18 dígitos (3 de banco, 3 de plaza, 11 de cuenta y 1
  * verificador). El verificador sigue el algoritmo de Banxico: cada uno de los
  * 17 primeros dígitos se multiplica por los pesos 3, 7, 1 (cíclicos), se suma

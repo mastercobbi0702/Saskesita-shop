@@ -171,7 +171,8 @@ export async function faltaEnrolarSegundoFactor(
 /**
  * ¿La sesión es de alguien del personal activo? Usa `soy_personal()` (0045
  * §2), que no mira el nivel aal. Ante un error responde que no: así nadie es
- * empujado a la página de Seguridad por un fallo.
+ * empujado a la página de Seguridad por un fallo, y /login o /registro lo
+ * mandan a /cuenta como a una clienta.
  */
 async function soyPersonal(supabase: SupabaseClient): Promise<boolean> {
   try {

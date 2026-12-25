@@ -26,9 +26,11 @@ import {
 } from "@/lib/datos/acciones-cancelacion";
 import {
   corregirCorreoAction,
+  corregirEnvioAction,
   marcarAvisoRebotadoAction,
   reenviarEnlaceAction,
 } from "@/lib/datos/acciones-enlaces-panel";
+import { FUERA_DE_ZONA_PANEL } from "@/lib/panel/correccion-envio";
 import {
   cancelarPreventaAction,
   enviarLoDeExistenciaAction,
@@ -340,6 +342,94 @@ describe("correo y avisos", () => {
   });
 });
 
+/** Parte 2 (0052): «Corregir» en «Dirección de envío». */
+describe("datos de entrega", () => {
+  const DATOS = {
+    nombre_destinatario: " Ana Corregida ",
+    calle: "Av. Nueva 22",
+    ciudad: "Chilpancingo",
+    estado: "Guerrero",
+    cp: "39000",
+    telefono: "744 555 1234",
+    punto_entrega: "",
+  };
+  const MOTIVO = "La clienta se mudó";
+
+  it("normaliza, llama a corregir_envio_pedido y al terminar procesa los avisos", async () => {
+    const sb = clienteFalso({ corregir_envio_pedido: { data: { ok: true, auditoria_id: 9 }, error: null } });
+    m.createClient.mockResolvedValue(sb);
+    const r = await corregirEnvioAction(PEDIDO, DATOS, `  ${MOTIVO}  `);
+    expect(r).toMatchObject({ ok: true });
+    expect(sb.rpc).toHaveBeenCalledWith("corregir_envio_pedido", {
+      p_pedido_id: PEDIDO,
+      p_datos: {
+        nombre_destinatario: "Ana Corregida",
+        calle: "Av. Nueva 22",
+        ciudad: "Chilpancingo",
+        estado: "Guerrero",
+        cp: "39000",
+        telefono: "7445551234",
+        punto_entrega: "",
+      },
+      p_motivo: MOTIVO,
+    });
+    expect(m.after).toHaveBeenCalledTimes(1);
+  });
+
+  it("lo que falta o está mal no llega a la BD, con el texto del panel", async () => {
+    const sb = clienteFalso();
+    m.createClient.mockResolvedValue(sb);
+    expect(await corregirEnvioAction(PEDIDO, { ...DATOS, calle: " " }, MOTIVO)).toEqual({
+      ok: false,
+      codigo: "DIRECCION_REQUERIDA",
+      error: "Completa quién recibe, la calle y número, la ciudad y el código postal.",
+    });
+    expect(await corregirEnvioAction(PEDIDO, { ...DATOS, telefono: "12345" }, MOTIVO)).toEqual({
+      ok: false,
+      codigo: "TELEFONO_INVALIDO",
+      error: "El teléfono debe tener 10 dígitos.",
+    });
+    expect(await corregirEnvioAction(PEDIDO, DATOS, "abc")).toEqual({
+      ok: false,
+      codigo: "MOTIVO_CORRECCION_INVALIDO",
+      error: "Escribe el motivo (de 5 a 500 caracteres).",
+    });
+    expect(sb.rpc).not.toHaveBeenCalled();
+    expect(m.after).not.toHaveBeenCalled();
+  });
+
+  it("fuera de Acapulco en contra entrega da el texto del panel; ya enviado, el suyo; sin avisos", async () => {
+    m.createClient.mockResolvedValue(
+      clienteFalso({ corregir_envio_pedido: { data: { ok: false, error: "CONTRA_ENTREGA_FUERA_ZONA" }, error: null } }),
+    );
+    expect(await corregirEnvioAction(PEDIDO, DATOS, MOTIVO)).toEqual({
+      ok: false,
+      codigo: "CONTRA_ENTREGA_FUERA_ZONA",
+      error: FUERA_DE_ZONA_PANEL,
+    });
+    m.createClient.mockResolvedValue(
+      clienteFalso({ corregir_envio_pedido: { data: { ok: false, error: "ENTREGA_YA_NO_EDITABLE" }, error: null } }),
+    );
+    expect(await corregirEnvioAction(PEDIDO, DATOS, MOTIVO)).toEqual({
+      ok: false,
+      codigo: "ENTREGA_YA_NO_EDITABLE",
+      error: "Este pedido ya salió o está cerrado: sus datos de entrega ya no se pueden cambiar.",
+    });
+    m.createClient.mockResolvedValue(
+      clienteFalso({ corregir_envio_pedido: { data: null, error: { message: "ROL_INSUFICIENTE" } } }),
+    );
+    expect(await corregirEnvioAction(PEDIDO, DATOS, MOTIVO)).toMatchObject({ ok: false, codigo: "ROL_INSUFICIENTE" });
+    expect(m.after).not.toHaveBeenCalled();
+  });
+
+  it("con los mismos datos la BD responde sin_cambio: la acción lo da por bueno, sin error", async () => {
+    const sb = clienteFalso({ corregir_envio_pedido: { data: { ok: true, sin_cambio: true }, error: null } });
+    m.createClient.mockResolvedValue(sb);
+    expect(await corregirEnvioAction(PEDIDO, DATOS, MOTIVO)).toEqual({ ok: true, datos: { ok: true, sin_cambio: true } });
+    expect(sb.rpc).toHaveBeenCalledTimes(1);
+  });
+});
+
 /** 3k · Tarea 17 (3i n.º 6): toda acción del detalle exige el mismo origen ANTES de tocar la BD. */
 describe("exigirMismoOrigen", () => {
   const llamadas: [string, () => Promise<unknown>][] = [
@@ -360,6 +450,15 @@ describe("exigirMismoOrigen", () => {
     ["marcarExistenciaEntregadaAction", () => marcarExistenciaEntregadaAction(PEDIDO)],
     ["reenviarEnlaceAction", () => reenviarEnlaceAction(PEDIDO, false)],
     ["corregirCorreoAction", () => corregirCorreoAction(PEDIDO, "bien@ejemplo.mx", "Se equivocó")],
+    [
+      "corregirEnvioAction",
+      () =>
+        corregirEnvioAction(
+          PEDIDO,
+          { nombre_destinatario: "Ana", calle: "Av. Nueva 22", ciudad: "Chilpancingo", estado: "Guerrero", cp: "39000", telefono: "", punto_entrega: "" },
+          "La clienta se mudó",
+        ),
+    ],
     ["marcarAvisoRebotadoAction", () => marcarAvisoRebotadoAction(42, "El buzón no existe")],
   ];
 

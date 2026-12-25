@@ -237,6 +237,11 @@ const MENSAJES = {
   FECHA_ANTERIOR_AL_PEDIDO: "La fecha no puede ser anterior a la compra.",
   // B7-ter T3 (0048 §14.4): el mismo texto que ya da la acción de envíos (acciones-envios.ts).
   SALDO_PREVENTA_PENDIENTE: "No se puede enviar: hay saldo de preventa pendiente de liquidar.",
+  // Parte 2 (0052): corregir los datos de entrega desde el panel (solo la administradora).
+  ENTREGA_YA_NO_EDITABLE:
+    "Este pedido ya salió o está cerrado: sus datos de entrega ya no se pueden cambiar.",
+  TELEFONO_INVALIDO: "El teléfono debe tener 10 dígitos.",
+  MOTIVO_CORRECCION_INVALIDO: "Escribe el motivo (de 5 a 500 caracteres).",
 } as const satisfies Record<string, string>;
 
 export type CodigoError = keyof typeof MENSAJES;

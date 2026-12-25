@@ -119,6 +119,18 @@ describe("armarTarjetas", () => {
     expect(t).toMatchObject({ clave: "contra_entrega", semaforo: "rojo", href: "/panel/envios?estado=contra_entrega" });
   });
 
+  // D3 (decisión del usuario, 2026-12-23): «Ver» abre solo los atorados, no toda la bandeja de Envíos. El
+  // filtro lee la misma regla que la cola (_enviados_sin_entregar, 0051 §4).
+  it("«Enviados sin entregar» lleva al filtro de los atorados de Envíos", () => {
+    const [t] = armarTarjetas([cola("enviados_sin_entregar", 2, { ambar: 2 })], "auxiliar", AHORA);
+    expect(t).toMatchObject({
+      clave: "enviados",
+      semaforo: "ambar",
+      detalle: "2 con más de 20 días hábiles",
+      href: "/panel/envios?estado=sin_entregar",
+    });
+  });
+
   it("«Revisar» abre la revisión rápida", () => {
     const [t] = armarTarjetas([cola("comprobantes", 1)], "auxiliar", AHORA);
     expect(t.href).toBe("/panel/validacion-pagos/rapida");

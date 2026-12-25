@@ -2379,7 +2379,7 @@ select public.pendientes_aviso_privacidad() as pendientes;
 
 **Orden:** primero se revierte el código, si ya se fusionó, y después la base. Si solo se revierte la base con el código nuevo publicado, pasa lo de «Los dos órdenes» de arriba (la lista del boletín, la página de baja y la revisión del aviso fallan).
 
-- La corre el script de la cadena (`antes-de-encender.sh`, modo reversa), de la 0050 hacia atrás: es la primera. `reversa-0049.sql` no corre mientras la 0050 siga aplicada.
+- La corre el script de la cadena (`antes-de-encender.sh`, modo reversa), de la 0050 hacia atrás: es la primera de esa cadena. Si la 0051 está aplicada, su reversa va primero (`aplicar-0051.sh reversa`, §0051): `aplicar-0050.sh` no corre mientras la 0051 tenga su marca o siga en el historial de migraciones. `reversa-0049.sql` no corre mientras la 0050 siga aplicada.
 - **Nada la detiene:** la 0050 no deja datos que las funciones de antes cuenten mal.
 - Regresa `suscribir_boletin` a su definición de la 0024, copiada literal, con sus permisos de antes (`anon`, `authenticated` y `service_role`): el pie viejo vuelve a suscribir como anónimo, sin origen ni límite.
 - Borra `pendientes_aviso_privacidad`, `baja_boletin`, el índice `suscriptores_baja_token_key` y la columna `baja_token`. Sin la 0050, `0036_activar.sql` bloquea el encendido con «aviso_privacidad: falta aplicar la migración 0050».
@@ -2443,6 +2443,397 @@ Pila local desde cero con `supabase db reset` (0001 a 0050), con `pg_net`. Al ce
 - Las pruebas de las reversas de la 0049 a la 0045 corren antes `reversa-0050.sql` en su transacción (`sin0050`, `tests/helpers/reversas.ts`): con la 0050 en la pila, `reversa-0049.sql` se niega a correr.
 - B7 T0 (20-12-2026; los detalles de la revisión de B6): la 0050 con `pendientes_aviso_privacidad` comparando sin el formato del editor y con los pendientes en palabras para la dueña se aplicó dos veces con `psql -v ON_ERROR_STOP=1` encima de la 0049 (también corregida en B7 T0), y la reversa sigue igual (no copia esa función: la borra). La huella de la 3 cambia en `pendientes_aviso_privacidad`. `aviso-privacidad-0050.test.ts` prueba el aviso escrito con el formato del editor (negritas, títulos y listas) y la cita de los Términos en negritas, y que ningún pendiente trae referencias internas.
 - La regresión completa del cierre del bloque quedó en verde (20-12-2026): unit, contract, integración, RLS, todos los proyectos de Playwright, la tienda encendida (también en el iPhone), la compilación y el presupuesto de rendimiento. Las cifras están en `saskesita/tests/MATRIZ-DE-PRUEBAS.md` y en el PR.
+
+---
+
+## §0051 · Buscador del panel y ficha de clienta, y «Enviados sin entregar» con una sola regla
+
+Archivos: `saskesita/supabase/migrations/0051_buscador_panel.sql` y su reversa, `saskesita/supabase/reversa/reversa-0051.sql`. Rama: `feat/panel-y-respaldo` (Parte 1 del diseño `docs/superpowers/specs/2026-12-23-buscador-correccion-respaldo-design.md`, y D3, la decisión del usuario del 2026-12-23 sobre «Enviados sin entregar»).
+
+### Qué hace
+
+Cuando una clienta escribe por WhatsApp, la dueña ya no pasa páginas de `/panel/pedidos` para dar con su pedido (inventario R15: FX-04/0, FX-04/1 y FX-04/3). Para eso la 0051 agrega tres funciones de lectura:
+
+- **`buscar_pedidos_panel(p_q, p_limite)`.** Pedidos por número (las mismas formas que `_pedido_por_numero`: «SK-00042», «sk42», «#42» o «42»), por teléfono (7 o más dígitos con espacios, guiones, paréntesis, punto o `+52`; compara los últimos 10) o por texto: cada palabra, sin acentos ni mayúsculas, debe ser el principio de una palabra del número, el correo o el nombre de quien recibe. Si eso no da nada, una segunda pasada tolera un error de dedo (`word_similarity` de 0.6 o más, en palabras de 4 letras o más, como `buscar_catalogo`). Sin los pedidos eliminados, los más recientes primero, 30 por omisión (de 1 a 100). La usan la administradora y la auxiliar.
+- **`buscar_clientas_panel(p_q, p_limite)`.** Clientas por teléfono o por texto (nombre y correo), con su número de pedidos (los de su cuenta, sin los eliminados). Solo la administradora.
+- **`pedidos_de_clienta_panel(p_cliente_id)`.** Para la ficha `/panel/clientes/<id>`: los pedidos de su cuenta y los de invitada (sin cuenta) con su mismo correo (sin importar mayúsculas) o los mismos últimos 10 dígitos de teléfono, marcados `como_invitada`. No se juntan en la base: solo se muestran juntos. Solo la administradora.
+
+Las tres son `SECURITY INVOKER` (la RLS de la 0045 decide qué filas lee cada quien) y además revisan el rol adentro: sin el rol regresan 0 filas (la RLS sola dejaría a la clienta ver sus propios pedidos). El anónimo no puede llamarlas.
+
+Además (D3), el botón «Ver» de la tarjeta «Enviados sin entregar» de «Hoy», que abría toda la bandeja de `/panel/envios`, abre solo los atorados (`/panel/envios?estado=sin_entregar`). Para que la lista y la tarjeta cuenten lo mismo, la regla sale de `tareas_hoy()` a una función que las dos leen:
+
+- **`_enviados_sin_entregar()`.** Enviados o en reparto cuya última entrada «→ enviado» de la bitácora es de hace más de 20 días hábiles: la misma consulta que tenía la cola, sin cambios. Es interna: no la ejecutan ni el panel (`authenticated`) ni el servidor (`service_role`).
+- **`enviados_sin_entregar_panel()`.** La lista del filtro «Sin entregar» de Envíos (el pedido y cuándo salió), del envío más viejo al más reciente. `SECURITY DEFINER` con la puerta de Envíos: la administradora (con su 2FA) o la auxiliar; si no, `ROL_INSUFICIENTE`.
+- **`tareas_hoy()`.** Se reemplaza por la de la 0049 con su cola «Enviados sin entregar» leyendo la regla. Nada más cambia: «Hoy» cuenta lo mismo que antes.
+
+**Funciones.** Crea 5 y redefine 1 (`tareas_hoy`, la de la 0049). Usa sin redefinir `es_personal` (0036), `es_administradora` (0034), `word_similarity` (pg_trgm, 0018), `extensions.unaccent` (0038) y `_mas_dias_habiles` (0036). No toca tablas, índices ni políticas. `version_esquema()` sigue en 36. Sin índices nuevos: `tests/integracion/buscador-panel-costo.test.ts` pide 150 ms o menos por búsqueda con 5,000 pedidos y 2,000 clientas.
+
+**Los dos órdenes.**
+
+- Con el código nuevo y el SQL viejo, la caja «Buscar pedido o clienta» aparece pero `/panel/buscar`, la ficha y el filtro «Sin entregar» de Envíos muestran la página de error (las funciones no existen). Por eso el SQL va primero.
+- Con el SQL nuevo y el código viejo no cambia nada: nadie llama a las funciones nuevas y «Hoy» cuenta lo mismo.
+
+**Datos.** No hay datos que migrar.
+
+### Previas (solo lectura)
+
+**a) Lo que la 0051 necesita.** Esperado: **ninguna fila**. Cada fila dice qué falta; si sale alguna, **detente**: falta una migración anterior.
+
+```sql
+select falta from (
+  select f as falta from unnest(array[
+    'public.pendientes_aviso_privacidad(boolean)', 'public.es_personal(public.rol_admin[])',
+    'public.es_administradora()', 'public.word_similarity(text,text)', 'extensions.unaccent(regdictionary,text)',
+    'public.tareas_hoy()', 'public._mas_dias_habiles(timestamptz,integer,boolean)'
+  ]) as f where to_regprocedure(f) is null
+  union all
+  select 'diccionario extensions.unaccent'
+   where not exists (select 1 from pg_ts_dict d
+                      where d.dictname = 'unaccent' and d.dictnamespace = 'extensions'::regnamespace)
+  union all
+  select 'columna pedidos.eliminado_en'
+   where not exists (select 1 from pg_attribute
+                      where attrelid = 'public.pedidos'::regclass and attname = 'eliminado_en' and not attisdropped)
+  union all
+  select 'version_esquema() >= 36' where public.version_esquema() < 36
+) x order by 1;
+```
+
+**b) Todavía no se aplicó.** Esperado: `true | false | 0050 | 20261003004736`.
+
+```sql
+select to_regprocedure('public.buscar_pedidos_panel(text,integer)') is null
+         and to_regprocedure('public.buscar_clientas_panel(text,integer)') is null
+         and to_regprocedure('public.pedidos_de_clienta_panel(uuid)') is null
+         and to_regprocedure('public._enviados_sin_entregar()') is null
+         and to_regprocedure('public.enviados_sin_entregar_panel()') is null as sin_funciones,
+       coalesce((public._config('pedido_confiable')->>'activo')::boolean, false) as tienda_encendida,
+       (select max(version) from supabase_migrations.schema_migrations where version ~ '^\d{4}$') as ultima,
+       (select max(version) from supabase_migrations.schema_migrations where version !~ '^\d{4}$') as ultima_larga;
+```
+
+Regla «max de 4 dígitos | max de las largas», como en la previa b de la §0045: si `ultima_larga` no es `20261003004736`, **detente** y avisa.
+
+- Si sale `false | false | 0051 | 20261003004736`, la 0051 ya está aplicada: pasa a la verificación.
+- Si `tienda_encendida` sale en `true`, **detente**: la 0051 se aplica con la tienda apagada, como la cadena.
+
+**c) tareas_hoy es la de la 0049.** Esperado: `true`. La 0051 la reemplaza completa: si sale `false` con la 0051 sin aplicar (previa b en `true`), alguien la cambió después de la 0049; **detente** y avisa. Con la 0051 ya aplicada sale `false`: pasa a la verificación.
+
+```sql
+select md5(p.prosrc) = '2a7c51ce84a3b989343b0b94195b5a1c' as tareas_hoy_de_la_0049
+  from pg_proc p
+ where p.oid = to_regprocedure('public.tareas_hoy()');
+```
+
+### Aplicar
+
+Lo hace `aplicar-0051.sh` (fuera del repositorio, en `.superpowers/scripts/`; lo corre la cadena de las mejoras del panel y también sirve suelto, con los subcomandos `respaldo`, `previas`, `aplicar`, `verificar`, `reversa` y `estado`). Candado: la marca `0050-verificada`, la tienda apagada y el PR de `feat/panel-y-respaldo` sin fusionar (primero el SQL, después el merge). Respaldo del día (roles, esquema y datos, cifrado), las previas de arriba y `psql --single-transaction -v ON_ERROR_STOP=1` sobre la copia fijada en `.superpowers/prod/0051/` (con su huella SHA-256). Registra la versión `0051` en `supabase_migrations.schema_migrations` y termina con la verificación. La migración es re-ejecutable: si se corre dos veces, el resultado es el mismo. No toca tablas, así que no espera candados de las tablas. `GUARDA_0051` o «Falta la 0050»: falta una migración anterior, o `tareas_hoy` no es la de la 0049 (previa c); **detente**.
+
+### Verificación (solo lectura)
+
+**1. Las funciones nuevas.** Esperado: **ninguna fila**; cada fila dice cuál falta.
+
+```sql
+select 'función ' || f as falta
+  from unnest(array['public.buscar_pedidos_panel(text,integer)', 'public.buscar_clientas_panel(text,integer)',
+                    'public.pedidos_de_clienta_panel(uuid)', 'public._enviados_sin_entregar()',
+                    'public.enviados_sin_entregar_panel()']) as f
+ where to_regprocedure(f) is null
+ order by 1;
+```
+
+**2. Permisos de las funciones.** Solo el panel (`authenticated`, con la sesión de la dueña o de la auxiliar) ejecuta las cuatro que llama; `_enviados_sin_entregar` (la regla) no la ejecuta nadie de fuera. Ni el anónimo (`anon`) ni el servidor (`service_role`) ejecutan ninguna. Esperado: **ninguna fila**. Cada fila dice qué permiso sobra o falta.
+
+```sql
+with esperadas(firma, panel) as (values
+  ('public._enviados_sin_entregar()', false),
+  ('public.buscar_clientas_panel(text,integer)', true),
+  ('public.buscar_pedidos_panel(text,integer)', true),
+  ('public.enviados_sin_entregar_panel()', true),
+  ('public.pedidos_de_clienta_panel(uuid)', true)
+)
+select e.firma, x.problema
+  from esperadas e
+  cross join lateral (select to_regprocedure(e.firma) as oid) p
+  cross join lateral (values
+    (case when p.oid is null then 'falta' end),
+    (case when has_function_privilege('anon', p.oid, 'execute') then 'anon la ejecuta' end),
+    (case when e.panel and not has_function_privilege('authenticated', p.oid, 'execute') then 'authenticated ya no la ejecuta' end),
+    (case when not e.panel and has_function_privilege('authenticated', p.oid, 'execute') then 'authenticated la ejecuta' end),
+    (case when has_function_privilege('service_role', p.oid, 'execute') then 'service_role la ejecuta' end)
+  ) as x(problema)
+ where x.problema is not null
+ order by 1, 2;
+```
+
+**3. Huella por función.** El md5 del cuerpo de cada función, el mismo que da el archivo de la 0051, y sus atributos (como en la §0045): las cinco nuevas y `tareas_hoy`. Esperado: **ninguna fila**.
+
+```sql
+with esperadas(firma, md5, atributos) as (values
+  ('public._enviados_sin_entregar()', 'd75c7d39c383d6319f146c120d0cd172', 'invoker stable search_path="" lenguaje=sql strict=false devuelve=TABLE(pedido_id uuid, numero text, telefono text, enviado_en timestamp with time zone) argumentos='),
+  ('public.buscar_clientas_panel(text,integer)', '9c7d4fcad52505f4e6e5feac20a7f73b', 'invoker stable search_path="" lenguaje=sql strict=false devuelve=TABLE(id uuid, nombre text, email text, telefono text, creado_en timestamp with time zone, pedidos bigint) argumentos=p_q text, p_limite integer DEFAULT 30'),
+  ('public.buscar_pedidos_panel(text,integer)', '0dba058a847296bab940abb47160fdb1', 'invoker stable search_path="" lenguaje=sql strict=false devuelve=TABLE(id uuid, numero text, nombre_destinatario text, email text, telefono text, estado estado_pedido, metodo_pago metodo_pago, total numeric, creado_en timestamp with time zone) argumentos=p_q text, p_limite integer DEFAULT 30'),
+  ('public.enviados_sin_entregar_panel()', '19efaaa79377fa59b823a192b99b0b20', 'definer stable search_path="" lenguaje=plpgsql strict=false devuelve=TABLE(pedido_id uuid, enviado_en timestamp with time zone) argumentos='),
+  ('public.pedidos_de_clienta_panel(uuid)', '0872978a93d4d7ea950d101d46939c69', 'invoker stable search_path="" lenguaje=sql strict=false devuelve=TABLE(id uuid, numero text, nombre_destinatario text, email text, telefono text, estado estado_pedido, metodo_pago metodo_pago, total numeric, creado_en timestamp with time zone, como_invitada boolean) argumentos=p_cliente_id uuid'),
+  ('public.tareas_hoy()', 'cbc2fd2f26a5c01cc76e0f0d350ef5ae', 'definer stable search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=')
+), reales as (
+  select e.*, p.oid, md5(p.prosrc) as md5_real,
+         concat_ws(' ', case when p.prosecdef then 'definer' else 'invoker' end,
+                   case p.provolatile when 'i' then 'immutable' when 's' then 'stable' else 'volatile' end,
+                   array_to_string(p.proconfig, ' '),
+                   'lenguaje=' || (select l.lanname from pg_language l where l.oid = p.prolang),
+                   'strict=' || p.proisstrict::text,
+                   'devuelve=' || pg_get_function_result(p.oid),
+                   'argumentos=' || pg_get_function_arguments(p.oid)) as atributos_reales
+    from esperadas e
+    left join pg_proc p on p.oid = to_regprocedure(e.firma)
+)
+select firma, case when oid is null then 'falta'
+                   when md5_real <> md5 then 'otra definición'
+                   else 'otros atributos: ' || atributos_reales end as problema
+  from reales
+ where oid is null or md5_real <> md5 or atributos_reales <> atributos
+ order by 1;
+```
+
+**4. Nada se encendió.** Esperado: `36 | false`.
+
+```sql
+select public.version_esquema() as version_esquema,
+       coalesce((public._config('pedido_confiable')->>'activo')::boolean, false) as tienda_encendida;
+```
+
+**5. La tienda web responde.** Después de fusionar y del despliegue de Vercel, `/api/health` está en `ok`. Además, a mano, con la sesión de la dueña:
+
+- En «Hoy», si sale la tarjeta «Enviados sin entregar», su «Ver» abre Envíos con el filtro «Sin entregar» y el texto «Enviados sin entregar hace más de 20 días hábiles, …», con tantos pedidos como dice la tarjeta.
+- La cabecera del panel muestra «Buscar pedido o clienta». Con el número de un pedido lleva directo a su detalle; con un nombre, a `/panel/buscar` con «Pedidos (n)» y «Clientas (n)».
+- En `/panel/clientes`, el nombre de cada clienta abre su ficha, con «Datos», «Saldo a favor y puntos», «Direcciones guardadas» y «Pedidos (n)».
+- No hay variables nuevas en Vercel.
+
+### Textos nuevos
+
+- **Para la clienta:** ninguno (nada va al abogado).
+- **Para la dueña (panel):** en Envíos, el filtro «Sin entregar» y «Enviados sin entregar hace más de 20 días hábiles, del envío más viejo al más reciente.» (D3); la caja («Buscar pedido o clienta», «Número de pedido, correo, nombre o teléfono», «Buscar»); `/panel/buscar` («Buscar», «Escribe el número de pedido, el correo, el nombre o el teléfono (al menos 2 letras o números).», «Resultados para «…»», «Pedidos (n)», «Clientas (n)», «Mostramos los 30 más recientes. Escribe algo más para afinar la búsqueda.», «Ningún pedido coincide.», «Ninguna clienta coincide.», «No encontramos nada con "…".», las columnas «Recibe» y «Cliente», «Sin teléfono», «como invitada» y el enlace «Ver» de cada pedido); la ficha («← Volver a Clientes», «Clienta desde el …», «Datos», «Correo», «Teléfono», «Cómo se registró», «Correo y contraseña», «Google», «Alta», «Saldo a favor y puntos», «Saldo a favor vigente», «Puntos», «Vence el …», «No caduca», «Sin saldo a favor vigente.», «Direcciones guardadas», «Principal», «No tiene direcciones guardadas.», «Pedidos (n)», «Los marcados «como invitada» los hizo sin entrar a su cuenta, con su mismo correo o teléfono.» y «Todavía no tiene pedidos.»).
+
+### Reversa
+
+**Orden:** primero se revierte el código, si ya se fusionó, y después la base. Si solo se revierte la base con el código nuevo publicado, pasa lo de «Los dos órdenes» de arriba (`/panel/buscar`, la ficha y el filtro «Sin entregar» muestran la página de error).
+
+- La corre `aplicar-0051.sh reversa`. Si después de la 0051 se aplicó otra migración que la necesite, la reversa de esa va primero (el script lo revisa con su marca).
+- **Nada la detiene:** la 0051 no deja datos.
+- Devuelve `tareas_hoy` a la de la 0049 (copia literal, con sus permisos) y borra las cinco funciones nuevas. No toca tablas, índices, políticas ni otras funciones.
+- Es re-ejecutable.
+
+**Verificación tras la reversa.** Una consulta.
+
+**i) Lo nuevo ya no está.** Esperado: `true | true` (sin las cinco funciones y con la `tareas_hoy` de la 0049).
+
+```sql
+select to_regprocedure('public.buscar_pedidos_panel(text,integer)') is null
+       and to_regprocedure('public.buscar_clientas_panel(text,integer)') is null
+       and to_regprocedure('public.pedidos_de_clienta_panel(uuid)') is null
+       and to_regprocedure('public._enviados_sin_entregar()') is null
+       and to_regprocedure('public.enviados_sin_entregar_panel()') is null as sin_funciones_nuevas,
+       (select md5(p.prosrc) = '2a7c51ce84a3b989343b0b94195b5a1c'
+          from pg_proc p where p.oid = to_regprocedure('public.tareas_hoy()')) as tareas_hoy_de_la_0049;
+```
+
+### Ensayo en local
+
+Pila local saskesita (BD 54332), con la 0051 en `saskesita/supabase/migrations/`:
+
+- La 0051 dos veces seguidas con `psql -v ON_ERROR_STOP=1` (re-ejecutable) y `reversa-0051.sql` dos veces: sin las cinco funciones y con la `tareas_hoy` de la 0049; la 0051 otras dos veces: otra vez las cinco.
+- `tests/integracion/reversa-0051.test.ts`: la 0051 crea las tres funciones del buscador y las dos de «Enviados sin entregar», y redefine `tareas_hoy` (la de la 0049 con esa cola leyendo la regla, que es la consulta de antes, línea por línea); la reversa quita las cinco y trae la `tareas_hoy` de la 0049 literal (sin políticas, con `begin;` y `commit;` en su propia línea); con `PRUEBA_ENCENDIDO=1`, en una transacción que se deshace, la reversa da H0, otra vez H0, la 0051 da H1, otra vez H1 y la reversa vuelve a H0 (funciones, permisos, políticas de `pedidos` y `clientes`, `version_esquema()` y `tareas_hoy`), y la 0051 no aplica sin la 0050, sin lo que usa ni sobre otra `tareas_hoy`.
+- `tests/integracion/runbook-0051.test.ts` corre las previas a, b y c, la verificación 1 a 4 y la verificación tras la reversa tal como están escritas aquí, y ve lo que falta, un permiso de más o de menos y una función con otra definición u otros atributos. La previa b da `0050` con el historial como el de producción.
+- `tests/integracion/enviados-sin-entregar.test.ts`: la lista trae lo que cuenta la cola de «Hoy» en la misma foto de la base, solo la leen la administradora (con su 2FA) y la auxiliar, y la regla cuenta los días hábiles que dicen los textos (`DIAS_HABILES_SIN_ENTREGAR`).
+- `tests/integracion/buscador-panel.test.ts` (las formas del número, el correo, el nombre sin acentos, el teléfono, el error de dedo, los eliminados, el tope y la ficha con los pedidos de invitada), `tests/rls/buscador-panel.test.ts` (lo que recibe cada rol por la API) y `tests/integracion/buscador-panel-costo.test.ts` (150 ms o menos con 5,000 pedidos y 2,000 clientas).
+- `aplicar-0051.sh` se ensaya contra la pila local con `.superpowers/scripts/pruebas/probar-aplicar-0051.sh` (fuera del repositorio), desde `npx supabase db reset --version 0050` y con el historial como el de producción: sus candados, el camino completo, la reversa y la vuelta hacia adelante.
+
+---
+
+## §0052 · Corregir los datos de entrega de un pedido
+
+Archivos: `saskesita/supabase/migrations/0052_corregir_envio.sql` y su reversa, `saskesita/supabase/reversa/reversa-0052.sql`. Diseño: `docs/superpowers/specs/2026-12-23-buscador-correccion-respaldo-design.md`, Parte 2.
+
+### Qué hace
+
+- **`corregir_envio_pedido(p_pedido_id, p_datos, p_motivo)`, nueva (inventario FX-05/0).** Solo la administradora (la ejecuta `authenticated` y revisa el rol adentro). Corrige quién recibe, la calle, la ciudad, el estado, el código postal, el teléfono y, en contra entrega, el punto de entrega de un pedido que todavía no sale: `pendiente_pago`, `por_validar`, `pagado`, `preventa_anticipo` o `en_preparacion`, y sin lo de existencia enviado (un mixto). El teléfono cambia en `pedidos.telefono` y en `direccion_envio`; las demás claves de `direccion_envio` se quedan. No cambia el costo de envío, el total, «Mis direcciones» ni los topes de pedidos abiertos.
+- **Revisa en la base** (y el panel antes): quién recibe, la calle, la ciudad y el CP no vacíos (`DIRECCION_REQUERIDA`); el teléfono de México de 10 dígitos, obligatorio en contra entrega (`TELEFONO_INVALIDO`); en contra entrega, CP de Acapulco (`CONTRA_ENTREGA_FUERA_ZONA`) y uno de los 4 puntos (`PUNTO_INVALIDO`); el motivo de 5 a 500 caracteres (`MOTIVO_CORRECCION_INVALIDO`); un pedido que ya salió o está cerrado (`ENTREGA_YA_NO_EDITABLE`). Con los mismos datos responde `{ok: true, sin_cambio: true}` y no toca nada (el teléfono de hoy es el de la dirección o, si no trae, el del pedido; vacío vale igual que `null` o que no estar).
+- **Constancia y aviso.** Deja el antes y el después, con el motivo, en `auditoria_pedidos` (`CORREGIR_ENVIO`, «Corrigió los datos de entrega» en la bitácora del panel); borra el `render` de los avisos pendientes del pedido (se vuelven a armar con lo nuevo); descarta el `envio_corregido` que siguiera pendiente (`reemplazado`) y encola uno nuevo a la clienta con el `auditoria_id`. Con la tienda apagada nace descartado (`inactivo`), como todos. El correo lo arma el trabajador: lee la dirección de la bitácora al enviar y del teléfono solo pone los últimos 4 dígitos.
+- **El comentario de `pedidos.direccion_envio`** ya no dice «inmutable».
+
+**Funciones.** Crea 1: `corregir_envio_pedido(uuid, jsonb, text)`. Usa sin redefinir `es_personal` y `_encolar_aviso` (0036). No toca políticas ni tablas. `version_esquema()` sigue en 36.
+
+**Los dos órdenes.**
+
+- Con el código nuevo y el SQL viejo, «Guardar datos de entrega» falla con «No pudimos completar la acción. Inténtalo de nuevo.» (falta la función); lo demás del panel sigue igual. Por eso el SQL va primero.
+- Con el SQL nuevo y el código viejo no cambia nada: nadie llama a la función.
+
+**Datos.** No hay datos que migrar.
+
+### Previas (solo lectura)
+
+**a) Lo que la 0052 necesita.** Esperado: **ninguna fila**. Cada fila dice qué falta; si sale alguna, **detente**: falta una migración anterior (la 0017, la 0036 o la 0051).
+
+```sql
+select falta from (
+  select f as falta from unnest(array[
+    'public.es_personal(public.rol_admin[])',
+    'public._encolar_aviso(uuid,text,text,jsonb,text,timestamptz,timestamptz)',
+    'public.buscar_pedidos_panel(text,integer)'
+  ]) as f where to_regprocedure(f) is null
+  union all
+  select t from unnest(array['public.auditoria_pedidos', 'public.avisos']) as t where to_regclass(t) is null
+  union all
+  select 'columna pedidos.' || c
+    from unnest(array['direccion_envio', 'telefono', 'existencia_enviada_en', 'eliminado_en']) as c
+   where not exists (select 1 from pg_attribute
+                      where attrelid = 'public.pedidos'::regclass and attname = c and not attisdropped)
+  union all
+  select 'version_esquema() >= 36' where public.version_esquema() < 36
+) x order by 1;
+```
+
+**b) Todavía no se aplicó.** Esperado: `true | false | 0051 | 20261003004736`.
+
+```sql
+select to_regprocedure('public.corregir_envio_pedido(uuid,jsonb,text)') is null as sin_corregir_envio,
+       coalesce((public._config('pedido_confiable')->>'activo')::boolean, false) as tienda_encendida,
+       (select max(version) from supabase_migrations.schema_migrations where version ~ '^\d{4}$') as ultima,
+       (select max(version) from supabase_migrations.schema_migrations where version !~ '^\d{4}$') as ultima_larga;
+```
+
+Regla «max de 4 dígitos | max de las largas», como en la previa b de la §0045: si `ultima_larga` no es `20261003004736`, **detente** y avisa.
+
+- Si sale `false | false | 0052 | 20261003004736`, la 0052 ya está aplicada: pasa a la verificación.
+- Si `tienda_encendida` sale en `true`, **detente**: esta cadena se aplica con la tienda apagada.
+
+**c) El comentario de la dirección, como lo dejó la 0001.** Esperado: `true`. Con la 0052 ya aplicada sale `false`.
+
+```sql
+select col_description('public.pedidos'::regclass,
+         (select attnum from pg_attribute
+           where attrelid = 'public.pedidos'::regclass and attname = 'direccion_envio')::int)
+       = 'Snapshot JSON de la dirección de envío (inmutable).' as comentario_de_antes;
+```
+
+### Aplicar
+
+Lo hace `mejoras-panel.sh` (o `aplicar-0052.sh` suelto): respaldo del día, previas y `psql --single-transaction -v ON_ERROR_STOP=1` sobre la copia fijada de la 0052. Registra la versión `0052` en `supabase_migrations.schema_migrations` y termina con la verificación. La migración es re-ejecutable. Espera hasta 5 segundos por los candados; si no los consigue, se cae sin dejar nada a medias y se vuelve a correr. `GUARDA_0052` o «Falta la 0051»: falta una migración anterior; **detente**.
+
+### Verificación (solo lectura)
+
+**1. La función nueva y el comentario.** Esperado: **ninguna fila**; cada fila dice qué falta.
+
+```sql
+select falta from (
+  select 'función public.corregir_envio_pedido(uuid,jsonb,text)' as falta
+   where to_regprocedure('public.corregir_envio_pedido(uuid,jsonb,text)') is null
+  union all
+  select 'comentario nuevo de pedidos.direccion_envio'
+   where coalesce(col_description('public.pedidos'::regclass,
+           (select attnum from pg_attribute
+             where attrelid = 'public.pedidos'::regclass and attname = 'direccion_envio')::int), '')
+         not like 'Snapshot JSON de la dirección de envío. Solo cambia con corregir_envio_pedido (0052)%'
+) x order by 1;
+```
+
+**2. Permisos de la función.** Nadie de fuera (`anon`) ni el servidor (`service_role`) la ejecuta; el panel sí (`authenticated`, con la sesión de la administradora: el rol se revisa adentro). Esperado: **ninguna fila**. Cada fila dice qué permiso sobra o falta.
+
+```sql
+with esperadas(firma, panel, servidor) as (values
+  ('public.corregir_envio_pedido(uuid,jsonb,text)', true, false)
+)
+select e.firma, x.problema
+  from esperadas e
+  cross join lateral (select to_regprocedure(e.firma) as oid) p
+  cross join lateral (values
+    (case when p.oid is null then 'falta' end),
+    (case when has_function_privilege('anon', p.oid, 'execute') then 'anon la ejecuta' end),
+    (case when has_function_privilege('authenticated', p.oid, 'execute') <> e.panel
+          then case when e.panel then 'authenticated ya no la ejecuta' else 'authenticated la ejecuta' end end),
+    (case when has_function_privilege('service_role', p.oid, 'execute') <> e.servidor
+          then case when e.servidor then 'service_role ya no la ejecuta' else 'service_role la ejecuta' end end)
+  ) as x(problema)
+ where x.problema is not null
+ order by 1, 2;
+```
+
+**3. Huella por función.** El md5 del cuerpo, el mismo que da el archivo de la 0052, y sus atributos (como en la §0045). Esperado: **ninguna fila**.
+
+```sql
+with esperadas(firma, md5, atributos) as (values
+  ('public.corregir_envio_pedido(uuid,jsonb,text)', '63cf4ae3351bebe9676f10495755ff60', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_pedido_id uuid, p_datos jsonb, p_motivo text')
+), reales as (
+  select e.*, p.oid, md5(p.prosrc) as md5_real,
+         concat_ws(' ', case when p.prosecdef then 'definer' else 'invoker' end,
+                   case p.provolatile when 'i' then 'immutable' when 's' then 'stable' else 'volatile' end,
+                   array_to_string(p.proconfig, ' '),
+                   'lenguaje=' || (select l.lanname from pg_language l where l.oid = p.prolang),
+                   'strict=' || p.proisstrict::text,
+                   'devuelve=' || pg_get_function_result(p.oid),
+                   'argumentos=' || pg_get_function_arguments(p.oid)) as atributos_reales
+    from esperadas e
+    left join pg_proc p on p.oid = to_regprocedure(e.firma)
+)
+select firma, case when oid is null then 'falta'
+                   when md5_real <> md5 then 'otra definición'
+                   else 'otros atributos: ' || atributos_reales end as problema
+  from reales
+ where oid is null or md5_real <> md5 or atributos_reales <> atributos
+ order by 1;
+```
+
+**4. Nada se encendió.** Esperado: `36 | false`.
+
+```sql
+select public.version_esquema() as version_esquema,
+       coalesce((public._config('pedido_confiable')->>'activo')::boolean, false) as tienda_encendida;
+```
+
+**5. La tienda web responde.** Después de fusionar y del despliegue de Vercel, `/api/health` está en `ok` (lo revisa `mejoras-panel.sh`). A mano, con la sesión de la administradora: en `/panel/pedidos/<un pedido que no ha salido>` la sección «Dirección de envío» tiene el botón «Corregir»; en uno enviado, no.
+
+### Reversa
+
+**Orden:** primero se revierte el código, si ya se fusionó, y después la base. Si solo se revierte la base con el código nuevo publicado, pasa lo de «Los dos órdenes» de arriba («Guardar datos de entrega» falla con el mensaje genérico).
+
+- La corre `mejoras-panel.sh reversa` (o `aplicar-0052.sh reversa`): es la primera, antes que la de la 0051.
+- **Nada la detiene:** la 0052 no deja datos que las funciones de antes cuenten mal.
+- Quita `corregir_envio_pedido` y regresa el comentario de `pedidos.direccion_envio` al de la 0001.
+- **Los datos se quedan:** las direcciones y los teléfonos ya corregidos (así se entregan esos pedidos), sus filas `CORREGIR_ENVIO` de la bitácora y los avisos `envio_corregido`. Con el código revertido, un `envio_corregido` pendiente se descarta solo (`sin_plantilla`).
+- Es re-ejecutable.
+
+**i) Lo nuevo ya no está.** Esperado: `true | true`.
+
+```sql
+select to_regprocedure('public.corregir_envio_pedido(uuid,jsonb,text)') is null as sin_corregir_envio,
+       col_description('public.pedidos'::regclass,
+         (select attnum from pg_attribute
+           where attrelid = 'public.pedidos'::regclass and attname = 'direccion_envio')::int)
+       = 'Snapshot JSON de la dirección de envío (inmutable).' as comentario_de_antes;
+```
+
+### Ensayo en local
+
+- La 0052 dos veces con `psql -v ON_ERROR_STOP=1`, `reversa-0052.sql` dos veces y la 0052 dos veces más, sin errores; `npx supabase db reset` desde cero (0001 a 0052) deja la misma función.
+- `tests/integracion/corregir-envio.test.ts`: roles (auxiliar, almacén y clienta: `ROL_INSUFICIENTE`), cada estado permitido y cada uno que no, el mixto con lo de existencia enviado, el pedido eliminado, cada validación, contra entrega (fuera de Acapulco, punto inválido, sin teléfono), el teléfono en los dos lugares y las demás claves intactas, `sin_cambio` (también con la dirección sin teléfono como la deja el checkout), la bitácora, el `render` borrado, el aviso encolado y el anterior reemplazado, y el dinero sin cambios.
+- `tests/integracion/reversa-0052.test.ts`, en una transacción que se deshace: reversa → H0 dos veces, 0052 → H1 dos veces, reversa → H0; y la 0052 no aplica sin la 0051 («Falta la 0051»).
+- `tests/integracion/runbook-0052.test.ts` corre aquí las previas a, b y c, la verificación 1 a 4 y la i tras la reversa tal como están escritas; la 1 ve la función que falta, la 2 un permiso de más y la 3 otra definición u otros atributos; el md5 de la 3 es el del archivo de la 0052.
+- `aplicar-0052.sh` (respaldo, previas, aplicar, reversa y otra vez aplicar) y `mejoras-panel.sh` (plan, la cadena completa, una segunda corrida que no hace nada, el PR cambiado desde la revisión y la reversa) se ensayaron con `DESTINO=local` y gh y curl falsos (`.superpowers/scripts/pruebas/probar-mejoras-panel.sh`).
+
+### Textos nuevos para el abogado
+
+Para la clienta (correo «envio_corregido»):
+
+- Asunto: «Actualizamos los datos de entrega de tu pedido {número}».
+- Título: «Actualizamos los datos de entrega de tu pedido».
+- «Cambiamos los datos de entrega del pedido {número}. Así quedaron:»
+- Las filas «Quién recibe», «Calle y número», «Ciudad», «Estado», «Código postal», «Punto de entrega» (solo contra entrega) y «Teléfono: termina en {4 dígitos}».
+- «Si tú no pediste este cambio, escríbenos por WhatsApp o desde Contacto.»
+
+Para la dueña (panel; no van a la clienta): «Corregir», «Nombre de quien recibe», «Calle y número», «Ciudad», «Estado», «Código postal», «Teléfono (WhatsApp)», «Punto de entrega», «Elige un punto», «Motivo de la corrección», «La clienta recibe un correo con los datos nuevos. El costo de envío y el total no cambian.», «Guardar datos de entrega», «Volver», «La contra entrega solo es en Acapulco: para mandarlo a otra ciudad, cancela este pedido y que la clienta haga uno nuevo.», «Completa quién recibe, la calle y número, la ciudad y el código postal.», «Este pedido ya salió o está cerrado: sus datos de entrega ya no se pueden cambiar.», «El teléfono debe tener 10 dígitos.», «Escribe el motivo (de 5 a 500 caracteres).» y, en la bitácora, «Corrigió los datos de entrega».
+
+Pregunta para el abogado: ¿basta con avisar por correo a la clienta cuando la tienda corrige sus datos de entrega a petición suya, o hace falta guardar algo más que el motivo escrito por la dueña?
 
 ---
 

@@ -1,0 +1,176 @@
+# Respaldo diario de la tienda web (Parte 3; docs/runbooks/respaldo.md). Reemplaza a backup-db.yml.
+#
+# Base (roles, esquema, extras y datos) y archivos de los depósitos comprobantes, reembolsos,
+# devoluciones y productos, CIFRADOS en el runner (GPG AES256 con BACKUP_PASS) y guardados en el
+# depósito privado «respaldos» del proyecto «saskesita-respaldos» (un segundo proyecto gratis de
+# Supabase). En GitHub no se guarda NINGÚN dato: no hay artefactos ni caché, y los registros solo
+# muestran cifras y tamaños (el repositorio es público). Cada archivo se guarda una sola vez
+# (archivos/<sha256>.gpg) y la limpieza borra lo de más de 90 días.
+#
+# Secretos (los pone el usuario; ver el runbook): SUPABASE_DB_URL, BACKUP_PASS, PROD_SUPABASE_URL,
+# PROD_SUPABASE_SERVICE_ROLE_KEY, RESPALDO_SUPABASE_URL y RESPALDO_SUPABASE_SERVICE_ROLE_KEY.
+# Si falla, GitHub manda un correo; el runbook dice qué hacer en cada paso.
+name: Respaldo diario
+
+on:
+  schedule:
+    - cron: "0 8 * * *" # ≈02:00 CDMX
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: respaldo-diario
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  respaldo:
+    name: Base y archivos al proyecto de respaldos (cifrados)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      SUPABASE_JS: "2.120.0" # la del saskesita/package-lock.json (lo revisa tests/unit/respaldo-workflow.test.ts)
+
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@v7
+
+      - name: Configurar Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Instalar Supabase CLI
+        uses: supabase/setup-cli@v3
+        with:
+          # Versión FIJA, la misma de pruebas-bd.yml y probar-restauracion.yml.
+          version: 3.5.0
+
+      - name: Revisar los secretos y preparar la carpeta de trabajo
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          BACKUP_PASS: ${{ secrets.BACKUP_PASS }}
+          PROD_SUPABASE_URL: ${{ secrets.PROD_SUPABASE_URL }}
+          PROD_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.PROD_SUPABASE_SERVICE_ROLE_KEY }}
+          RESPALDO_SUPABASE_URL: ${{ secrets.RESPALDO_SUPABASE_URL }}
+          RESPALDO_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.RESPALDO_SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          falta=""
+          for v in SUPABASE_DB_URL BACKUP_PASS PROD_SUPABASE_URL PROD_SUPABASE_SERVICE_ROLE_KEY RESPALDO_SUPABASE_URL RESPALDO_SUPABASE_SERVICE_ROLE_KEY; do
+            [ -n "${!v}" ] || falta="$falta $v"
+          done
+          if [ -n "$falta" ]; then echo "Faltan secretos en GitHub:$falta (ver docs/runbooks/respaldo.md)." >&2; exit 1; fi
+          if [ ${#BACKUP_PASS} -lt 12 ]; then echo "BACKUP_PASS tiene menos de 12 caracteres." >&2; exit 1; fi
+          if [ "$PROD_SUPABASE_URL" = "$RESPALDO_SUPABASE_URL" ]; then
+            echo "PROD_SUPABASE_URL y RESPALDO_SUPABASE_URL son el mismo proyecto: los respaldos van a otro." >&2; exit 1
+          fi
+          # Lo que se deriva de un secreto no se enmascara solo: servidores, referencias y la contraseña.
+          for u in "$PROD_SUPABASE_URL" "$RESPALDO_SUPABASE_URL"; do
+            h=${u#*://}; h=${h%%/*}
+            echo "::add-mask::$h"
+            echo "::add-mask::${h%%.*}"
+          done
+          resto=${SUPABASE_DB_URL#*://}
+          usuario=${resto%%@*}
+          servidor=${resto#*@}; servidor=${servidor%%[:/?]*}
+          echo "::add-mask::$servidor"
+          if [ "${usuario#*:}" != "$usuario" ]; then echo "::add-mask::${usuario#*:}"; fi
+          # volcar-base.sh necesita que sus «set» sigan en la misma sesión: el «Transaction pooler» (6543) puede
+          # mandar cada -c de psql a otra conexión. Cierre, tarea M.
+          puerto=${resto#*@}; puerto=${puerto#*:}; puerto=${puerto%%[/?]*}
+          if [ "$puerto" = 6543 ]; then
+            echo "SUPABASE_DB_URL es el de «Transaction pooler» (puerto 6543): pon el de «Session pooler» (puerto 5432; ver docs/runbooks/respaldo.md)." >&2; exit 1
+          fi
+          echo "TRABAJO=$RUNNER_TEMP/respaldo" >> "$GITHUB_ENV"
+          echo "NOMBRE=$(date -u +%Y-%m-%d-%H%M)" >> "$GITHUB_ENV"
+
+      - name: Preparar los scripts con @supabase/supabase-js (fuera del repositorio)
+        run: |
+          mkdir -p "$TRABAJO/js" "$TRABAJO/base"
+          chmod 700 "$TRABAJO"
+          cp scripts/respaldar-archivos.mjs "$TRABAJO/js/"
+          cd "$TRABAJO/js"
+          echo '{"private": true}' > package.json
+          npm install --ignore-scripts --no-save --no-audit --no-fund --silent "@supabase/supabase-js@${SUPABASE_JS}"
+
+      # El plan gratis pausa un proyecto sin actividad de base de datos en una semana
+      # (https://supabase.com/docs/guides/platform/free-project-pausing): una consulta mínima.
+      - name: Pulso al proyecto de respaldos (para que el plan gratis no lo pause)
+        env:
+          RESPALDO_URL: ${{ secrets.RESPALDO_SUPABASE_URL }}
+          RESPALDO_KEY: ${{ secrets.RESPALDO_SUPABASE_SERVICE_ROLE_KEY }}
+        run: node "$TRABAJO/js/respaldar-archivos.mjs" pulso || echo "::warning::El pulso al proyecto de respaldos falló; el respaldo sigue."
+
+      - name: Volcar la base de producción (roles, esquema, extras y datos; solo lectura)
+        env:
+          DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: bash scripts/respaldo/volcar-base.sh "$TRABAJO/base"
+
+      - name: Archivos de los cuatro depósitos (cifrados; solo sube lo nuevo)
+        env:
+          ORIGEN_URL: ${{ secrets.PROD_SUPABASE_URL }}
+          ORIGEN_KEY: ${{ secrets.PROD_SUPABASE_SERVICE_ROLE_KEY }}
+          RESPALDO_URL: ${{ secrets.RESPALDO_SUPABASE_URL }}
+          RESPALDO_KEY: ${{ secrets.RESPALDO_SUPABASE_SERVICE_ROLE_KEY }}
+          BACKUP_PASS: ${{ secrets.BACKUP_PASS }}
+        run: |
+          rc=0
+          node "$TRABAJO/js/respaldar-archivos.mjs" archivos "$TRABAJO/base" || rc=$?
+          if [ "$rc" = 2 ]; then
+            echo "ARCHIVOS_INCOMPLETOS=1" >> "$GITHUB_ENV"
+            echo "::warning::Algunos archivos no se pudieron bajar; sigo con la base y al final el respaldo sale en rojo."
+          elif [ "$rc" != 0 ]; then
+            exit "$rc"
+          fi
+
+      - name: Armar y cifrar el paquete de la base
+        env:
+          BACKUP_PASS: ${{ secrets.BACKUP_PASS }}
+        run: bash scripts/respaldo/armar-paquete.sh "$TRABAJO/base" "$NOMBRE"
+
+      - name: Subir el paquete y su índice
+        env:
+          RESPALDO_URL: ${{ secrets.RESPALDO_SUPABASE_URL }}
+          RESPALDO_KEY: ${{ secrets.RESPALDO_SUPABASE_SERVICE_ROLE_KEY }}
+        run: node "$TRABAJO/js/respaldar-archivos.mjs" subir-base "$TRABAJO/base" "$NOMBRE"
+
+      - name: Comprobar lo subido (bajarlo, descifrarlo, listarlo y buscar cada archivo)
+        env:
+          RESPALDO_URL: ${{ secrets.RESPALDO_SUPABASE_URL }}
+          RESPALDO_KEY: ${{ secrets.RESPALDO_SUPABASE_SERVICE_ROLE_KEY }}
+          BACKUP_PASS: ${{ secrets.BACKUP_PASS }}
+        run: |
+          mkdir -p "$TRABAJO/comprobar"
+          node "$TRABAJO/js/respaldar-archivos.mjs" bajar-base "$NOMBRE" "$TRABAJO/comprobar"
+          cmp -s "$TRABAJO/base/paquete.tar.gz.gpg" "$TRABAJO/comprobar/paquete.tar.gz.gpg" \
+            || { echo "El paquete bajado no es igual al que se subió." >&2; exit 1; }
+          printf '%s' "$BACKUP_PASS" | gpg --batch --quiet --no-symkey-cache --pinentry-mode loopback --passphrase-fd 0 \
+            -d "$TRABAJO/comprobar/paquete.tar.gz.gpg" > "$TRABAJO/comprobar/paquete.tar.gz"
+          lista=$(tar tzf "$TRABAJO/comprobar/paquete.tar.gz" | sort | tr '\n' ' ')
+          [ "$lista" = "data.sql extras.sql manifiesto.json roles.sql schema.sql " ] \
+            || { echo "El paquete no trae lo esperado: $lista" >&2; exit 1; }
+          tar xzf "$TRABAJO/comprobar/paquete.tar.gz" -C "$TRABAJO/comprobar" manifiesto.json
+          node "$TRABAJO/js/respaldar-archivos.mjs" comprobar "$TRABAJO/comprobar/manifiesto.json"
+          echo "Paquete $NOMBRE comprobado: se descifra y trae $lista"
+
+      - name: Limpiar lo de más de 90 días
+        env:
+          RESPALDO_URL: ${{ secrets.RESPALDO_SUPABASE_URL }}
+          RESPALDO_KEY: ${{ secrets.RESPALDO_SUPABASE_SERVICE_ROLE_KEY }}
+          BACKUP_PASS: ${{ secrets.BACKUP_PASS }}
+        run: node "$TRABAJO/js/respaldar-archivos.mjs" limpiar --dias 90
+
+      - name: ¿Faltaron archivos?
+        if: env.ARCHIVOS_INCOMPLETOS == '1'
+        run: |
+          echo "Algunos archivos de los depósitos no se pudieron bajar hoy (ver el paso «Archivos»). La base sí quedó respaldada." >&2
+          exit 1
+
+      - name: Borrar la carpeta de trabajo
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/respaldo"

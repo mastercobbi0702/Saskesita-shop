@@ -37,6 +37,7 @@ const RUTAS_PANEL = [
   "/panel/legales",
   "/panel/reembolsos",
   "/panel/preventas",
+  "/panel/buscar",
 ];
 
 const RUTAS_CUENTA = [
@@ -54,6 +55,8 @@ const RUTAS_CON_DETALLE = [
   `/panel/pedidos/${ID}`,
   `/panel/productos/${ID}/editar`,
   `/panel/preventas/${ID}`,
+  `/panel/clientes/${ID}`,
+  "/panel/buscar?q=SK-00001",
   "/panel/pedidos?estado=pagado",
   "/panel/inventario?pagina=2",
   "/cuenta/pedidos/SK-00001",

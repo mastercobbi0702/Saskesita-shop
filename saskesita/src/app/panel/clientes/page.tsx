@@ -1,4 +1,5 @@
 import { formatearInstante } from "@/lib/fechas";
+import Link from "next/link";
 import { requiereRol } from "@/lib/auth/roles";
 import { listarClientes } from "@/lib/datos/reportes-admin";
 import Paginacion from "@/components/ui/Paginacion";
@@ -73,9 +74,12 @@ export default async function PaginaClientes({
                         <span className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-rosa-palo text-sm text-white">
                           {inicial(c.nombre, c.email)}
                         </span>
-                        <span className="text-tinta">
+                        <Link
+                          href={`/panel/clientes/${c.id}`}
+                          className="text-tinta hover:text-dorado-osc hover:underline"
+                        >
                           {c.nombre?.trim() || "Sin nombre"}
-                        </span>
+                        </Link>
                       </div>
                     </td>
                     <td className="px-4 py-3">

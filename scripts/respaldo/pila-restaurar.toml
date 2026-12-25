@@ -1,0 +1,54 @@
+# Supabase local DESECHABLE para probar la restauración del respaldo (scripts/respaldo/pila-temporal.sh).
+# Puertos 54340–54349: nunca los de la pila de trabajo (54321–54329 en el repositorio, 54331–54334 en
+# fase7a) ni los de otro proyecto (55321/55322). Sin migraciones ni semilla: la base empieza vacía y
+# se llena con el respaldo. La versión de Postgres es la de producción.
+project_id = "saskesita-restaurar"
+
+[api]
+enabled = true
+port = 54341
+schemas = ["public", "graphql_public"]
+extra_search_path = ["public", "extensions"]
+max_rows = 1000
+
+[db]
+port = 54342
+shadow_port = 54340
+major_version = 17
+
+[db.pooler]
+enabled = false
+port = 54349
+
+[db.migrations]
+enabled = false
+
+[db.seed]
+enabled = false
+
+[realtime]
+enabled = false
+
+[studio]
+enabled = false
+port = 54343
+
+[local_smtp]
+enabled = false
+port = 54344
+
+[storage]
+enabled = true
+file_size_limit = "50MiB"
+
+[auth]
+enabled = true
+site_url = "http://127.0.0.1:3000"
+
+[edge_runtime]
+enabled = false
+inspector_port = 54346
+
+[analytics]
+enabled = false
+port = 54347

@@ -1,0 +1,115 @@
+# Prueba semanal de restauración (Parte 3; docs/runbooks/respaldo.md).
+#
+# Baja el respaldo más reciente del proyecto de respaldos (falla si tiene más de 36 horas: el
+# respaldo diario no está corriendo), lo descifra, levanta en el runner una Supabase local VACÍA y
+# desechable (scripts/respaldo/pila-temporal.sh, con la misma CLI fija), restaura roles, esquema,
+# datos y extras (los datos con session_replication_role = replica; los extras traen las tareas de
+# pg_cron, que quedan PAUSADAS antes del commit: no corren en el runner) y compara filas por tabla,
+# version_esquema, extras, tareas de pg_cron e invariantes (deben salir vacías) contra el inventario;
+# luego restaura los archivos y los lee de vuelta. Solo imprime cifras. Si algo falla, GitHub manda
+# un correo.
+name: Probar restauración
+
+on:
+  schedule:
+    - cron: "0 11 * * 1" # lunes ≈05:00 CDMX, después del respaldo de las 08:00 UTC
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: probar-restauracion
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  restaurar:
+    name: Restaurar el último respaldo en una Supabase local y compararlo
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      SUPABASE_JS: "2.120.0"
+
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@v7
+
+      - name: Configurar Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Instalar Supabase CLI
+        uses: supabase/setup-cli@v3
+        with:
+          # Versión FIJA, la misma de respaldo-diario.yml y pruebas-bd.yml.
+          version: 3.5.0
+
+      - name: Revisar los secretos y preparar la carpeta de trabajo
+        env:
+          BACKUP_PASS: ${{ secrets.BACKUP_PASS }}
+          RESPALDO_SUPABASE_URL: ${{ secrets.RESPALDO_SUPABASE_URL }}
+          RESPALDO_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.RESPALDO_SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          falta=""
+          for v in BACKUP_PASS RESPALDO_SUPABASE_URL RESPALDO_SUPABASE_SERVICE_ROLE_KEY; do
+            [ -n "${!v}" ] || falta="$falta $v"
+          done
+          if [ -n "$falta" ]; then echo "Faltan secretos en GitHub:$falta (ver docs/runbooks/respaldo.md)." >&2; exit 1; fi
+          h=${RESPALDO_SUPABASE_URL#*://}; h=${h%%/*}
+          echo "::add-mask::$h"
+          echo "::add-mask::${h%%.*}"
+          echo "TRABAJO=$RUNNER_TEMP/restaurar" >> "$GITHUB_ENV"
+
+      - name: Preparar los scripts con @supabase/supabase-js (fuera del repositorio)
+        run: |
+          mkdir -p "$TRABAJO/js" "$TRABAJO/base"
+          chmod 700 "$TRABAJO"
+          cp scripts/respaldar-archivos.mjs "$TRABAJO/js/"
+          cd "$TRABAJO/js"
+          echo '{"private": true}' > package.json
+          npm install --ignore-scripts --no-save --no-audit --no-fund --silent "@supabase/supabase-js@${SUPABASE_JS}"
+
+      - name: Bajar el respaldo más reciente (falla si tiene más de 36 horas)
+        env:
+          RESPALDO_URL: ${{ secrets.RESPALDO_SUPABASE_URL }}
+          RESPALDO_KEY: ${{ secrets.RESPALDO_SUPABASE_SERVICE_ROLE_KEY }}
+        run: node "$TRABAJO/js/respaldar-archivos.mjs" bajar-base ultimo "$TRABAJO/paquete" --max-horas 36
+
+      - name: Descifrar y abrir el paquete
+        env:
+          BACKUP_PASS: ${{ secrets.BACKUP_PASS }}
+        run: |
+          printf '%s' "$BACKUP_PASS" | gpg --batch --quiet --no-symkey-cache --pinentry-mode loopback --passphrase-fd 0 \
+            -d "$TRABAJO/paquete/paquete.tar.gz.gpg" | tar xzf - -C "$TRABAJO/base"
+          echo "Paquete $(cat "$TRABAJO/paquete/nombre.txt") abierto: $(ls "$TRABAJO/base" | sort | tr '\n' ' ')"
+
+      - name: Levantar una Supabase local vacía (puertos 54340–54349)
+        run: bash scripts/respaldo/pila-temporal.sh levantar "$TRABAJO/pila"
+
+      - name: Restaurar la base y compararla con el inventario
+        run: |
+          set -a; . "$TRABAJO/pila/pila.env"; set +a
+          # shell: bash corre con -eo pipefail: si restaurar-base.sh falla (1, 3, 4 o 5), el paso falla.
+          bash scripts/respaldo/restaurar-base.sh "$TRABAJO/base" --pausar-cron | tee "$TRABAJO/base.log"
+          # El resumen de la corrida dice cuántas tareas de pg_cron se restauraron (solo cifras).
+          grep '^pg_cron: ' "$TRABAJO/base.log" >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Restaurar los archivos y leerlos de vuelta
+        env:
+          RESPALDO_URL: ${{ secrets.RESPALDO_SUPABASE_URL }}
+          RESPALDO_KEY: ${{ secrets.RESPALDO_SUPABASE_SERVICE_ROLE_KEY }}
+          BACKUP_PASS: ${{ secrets.BACKUP_PASS }}
+        run: |
+          set -a; . "$TRABAJO/pila/pila.env"; set +a
+          node "$TRABAJO/js/respaldar-archivos.mjs" restaurar "$TRABAJO/base/manifiesto.json"
+
+      - name: Bajar la Supabase local y borrar la carpeta de trabajo
+        if: always()
+        run: |
+          bash scripts/respaldo/pila-temporal.sh bajar "${TRABAJO:-$RUNNER_TEMP/restaurar}/pila" || true
+          rm -rf "${TRABAJO:-$RUNNER_TEMP/restaurar}"

@@ -3,7 +3,7 @@
  * de origen). `hoy` = 2026-11-28 en hora del Centro.
  */
 import { describe, expect, it } from "vitest";
-import { validarProducto, type DatosProductoValidar } from "@/lib/productos/validar";
+import { validarProducto, varianteRepetida, type DatosProductoValidar } from "@/lib/productos/validar";
 
 const HOY = "2026-11-28";
 const BASE: DatosProductoValidar = {
@@ -15,7 +15,7 @@ const BASE: DatosProductoValidar = {
   anticipoMinimoMonto: null,
   fechaEstimadaLlegada: null,
   paisOrigen: "Japón",
-  variantes: [{ stock: 3, precioOverride: null, sku: "KUR-1", detallesEmpaque: null }],
+  variantes: [{ talla: null, color: null, stock: 3, precioOverride: null, sku: "KUR-1", detallesEmpaque: null }],
 };
 const PREVENTA: DatosProductoValidar = {
   ...BASE,
@@ -175,5 +175,45 @@ describe("B5 T3 · B/PV-02: fecha bloqueada por pedidos por llegar (T&C 6.1, D5)
     expect(validarProducto(vencida, HOY, { fechaBloqueada: false })).toBe(
       "Una preventa activa necesita una fecha estimada de llegada futura.",
     );
+  });
+});
+
+// D2 (decisión del usuario, 2026-12-23): dos variantes del mismo producto no pueden tener la misma talla y
+// el mismo color. Se compara sin mayúsculas, sin acentos y sin espacios de sobra; el vacío cuenta como un
+// valor. Aplica al guardar (no hay índice único: los productos que ya los tengan siguen como están).
+describe("D2 · variantes con la misma talla y el mismo color", () => {
+  const REPETIDA = "Ya hay una variante con esa talla y ese color.";
+  const v = (talla: string | null, color: string | null, sku: string) => ({ ...BASE.variantes[0], talla, color, sku });
+  const con = (...variantes: ReturnType<typeof v>[]) => ({ ...BASE, variantes });
+
+  it("no se guardan, aunque cambien las mayúsculas, los acentos o los espacios", () => {
+    expect(validarProducto(con(v("Chica", "Rosa", "A"), v("Chica", "Rosa", "B")), HOY)).toBe(REPETIDA);
+    expect(validarProducto(con(v("Única", "Azul cielo", "A"), v("  unica ", "AZUL   CIELO", "B")), HOY)).toBe(REPETIDA);
+    // También en una preventa y aunque haya otras variantes en medio.
+    expect(
+      validarProducto({ ...PREVENTA, variantes: [v("S", "Rosa", "A"), v("M", "Rosa", "B"), v("s", "rosá", "C")] }, HOY),
+    ).toBe(REPETIDA);
+  });
+
+  it("el vacío cuenta como un valor", () => {
+    expect(validarProducto(con(v(null, null, "A"), v(null, null, "B")), HOY)).toBe(REPETIDA);
+    expect(validarProducto(con(v("M", null, "A"), v("m", "   ", "B")), HOY)).toBe(REPETIDA);
+    // Vacío y con algo escrito son distintos.
+    expect(validarProducto(con(v("M", null, "A"), v("M", "Rosa", "B")), HOY)).toBeNull();
+    expect(validarProducto(con(v(null, "Rosa", "A"), v("M", "Rosa", "B")), HOY)).toBeNull();
+  });
+
+  it("con otra talla o con otro color sí se guardan", () => {
+    expect(validarProducto(con(v("Chica", "Rosa", "A"), v("Grande", "Rosa", "B")), HOY)).toBeNull();
+    expect(validarProducto(con(v("Chica", "Rosa", "A"), v("Chica", "Negro", "B")), HOY)).toBeNull();
+    // La talla de una no se confunde con el color de la otra.
+    expect(validarProducto(con(v("a b", null, "A"), v("a", "b", "B")), HOY)).toBeNull();
+  });
+
+  it("señala la fila que repite a una anterior (la primera que lo hace), o -1 si ninguna", () => {
+    expect(varianteRepetida([v("S", "Rosa", "A"), v("M", "Rosa", "B"), v(" s", "ROSA", "C"), v("M", "rosa", "D")])).toBe(2);
+    expect(varianteRepetida([{ talla: "", color: "" }, { talla: null, color: null }])).toBe(1);
+    expect(varianteRepetida([v("S", "Rosa", "A"), v("M", "Rosa", "B")])).toBe(-1);
+    expect(varianteRepetida([])).toBe(-1);
   });
 });

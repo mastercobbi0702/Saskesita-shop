@@ -25,6 +25,7 @@ import {
   type CausaCompensacion,
   type EstadoCompensacion,
 } from "@/lib/reembolsos/presentacion";
+import { entregaEditable } from "@/lib/panel/correccion-envio";
 import { crearClienteAdmin } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import type { EstadoPago, Paqueteria } from "@/types/database";
@@ -32,6 +33,7 @@ import { AvisoTrasRecarga } from "../../_componentes/aviso-tras-recarga";
 import { BadgeEstado, etiquetaMetodo } from "../../_componentes/etiquetas";
 import { seOfreceAlVolver } from "./_componentes/al-volver";
 import { CancelarPedido } from "./_componentes/cancelar-pedido";
+import { CorregirEnvio } from "./_componentes/corregir-envio";
 import { EnlaceYCorreo } from "./_componentes/enlace-y-correo";
 import { HistorialPedido } from "./_componentes/historial-pedido";
 import { PanelAccionesPedido } from "./_componentes/panel-acciones-pedido";
@@ -378,8 +380,10 @@ export default async function PaginaPedidoDetalle({
             )}
           </section>
 
-          <section className={SECCION}>
-            <h2 className={TITULO}>Dirección de envío</h2>
+          <section aria-labelledby="titulo-direccion" className={SECCION}>
+            <h2 id="titulo-direccion" className={TITULO}>
+              Dirección de envío
+            </h2>
             {dir ? (
               <address className="not-italic text-sm leading-relaxed text-gris">
                 <span className="text-tinta">{dir.nombre_destinatario}</span>
@@ -405,6 +409,14 @@ export default async function PaginaPedidoDetalle({
             ) : (
               <p className="text-sm text-gris">Sin dirección registrada.</p>
             )}
+            {esAdministradora && entregaEditable(pedido) ? (
+              <CorregirEnvio
+                pedidoId={pedido.id}
+                direccion={dir}
+                telefono={pedido.telefono}
+                metodoPago={pedido.metodo_pago}
+              />
+            ) : null}
           </section>
         </div>
 
