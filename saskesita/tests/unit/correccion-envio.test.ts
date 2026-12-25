@@ -82,6 +82,14 @@ describe("Parte 2 · revisarEntrega", () => {
     expect(revisarEntrega({ ...BASE, cp: "39000", punto_entrega: "" }, MOTIVO, null).ok).toBe(true);
   });
 
+  it("si los datos no son un objeto (la Server Action llamada a mano) responde DIRECCION_REQUERIDA, como la BD", () => {
+    for (const datos of [null, undefined, "Av. Nueva 22", 39000])
+      expect(revisarEntrega(datos as unknown as DatosEntrega, MOTIVO, null), String(datos)).toEqual({
+        ok: false,
+        codigo: "DIRECCION_REQUERIDA",
+      });
+  });
+
   it("el motivo va de 5 a 500 caracteres", () => {
     expect(revisarEntrega(BASE, "abcd", false)).toEqual({ ok: false, codigo: "MOTIVO_CORRECCION_INVALIDO" });
     expect(revisarEntrega(BASE, "x".repeat(501), false)).toEqual({ ok: false, codigo: "MOTIVO_CORRECCION_INVALIDO" });

@@ -55,6 +55,8 @@ const recortado = (v: unknown) => (typeof v === "string" ? v.trim() : "");
  * (la Server Action: lo de contra entrega lo revisa la BD con el método real).
  */
 export function revisarEntrega(datos: DatosEntrega, motivo: string, contraEntrega: boolean | null): EntregaRevisada {
+  // Como la BD (jsonb_typeof <> 'object'): la Server Action se puede llamar a mano con cualquier cosa.
+  if (!datos || typeof datos !== "object") return { ok: false, codigo: "DIRECCION_REQUERIDA" };
   const limpio: DatosEntrega = {
     nombre_destinatario: recortado(datos.nombre_destinatario),
     calle: recortado(datos.calle),
