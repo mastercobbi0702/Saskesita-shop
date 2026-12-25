@@ -2651,6 +2651,192 @@ Pila local saskesita (BD 54332), con la 0051 en `saskesita/supabase/migrations/`
 
 ---
 
+## §0052 · Corregir los datos de entrega de un pedido
+
+Archivos: `saskesita/supabase/migrations/0052_corregir_envio.sql` y su reversa, `saskesita/supabase/reversa/reversa-0052.sql`. Diseño: `docs/superpowers/specs/2026-12-23-buscador-correccion-respaldo-design.md`, Parte 2.
+
+### Qué hace
+
+- **`corregir_envio_pedido(p_pedido_id, p_datos, p_motivo)`, nueva (inventario FX-05/0).** Solo la administradora (la ejecuta `authenticated` y revisa el rol adentro). Corrige quién recibe, la calle, la ciudad, el estado, el código postal, el teléfono y, en contra entrega, el punto de entrega de un pedido que todavía no sale: `pendiente_pago`, `por_validar`, `pagado`, `preventa_anticipo` o `en_preparacion`, y sin lo de existencia enviado (un mixto). El teléfono cambia en `pedidos.telefono` y en `direccion_envio`; las demás claves de `direccion_envio` se quedan. No cambia el costo de envío, el total, «Mis direcciones» ni los topes de pedidos abiertos.
+- **Revisa en la base** (y el panel antes): quién recibe, la calle, la ciudad y el CP no vacíos (`DIRECCION_REQUERIDA`); el teléfono de México de 10 dígitos, obligatorio en contra entrega (`TELEFONO_INVALIDO`); en contra entrega, CP de Acapulco (`CONTRA_ENTREGA_FUERA_ZONA`) y uno de los 4 puntos (`PUNTO_INVALIDO`); el motivo de 5 a 500 caracteres (`MOTIVO_CORRECCION_INVALIDO`); un pedido que ya salió o está cerrado (`ENTREGA_YA_NO_EDITABLE`). Con los mismos datos responde `{ok: true, sin_cambio: true}` y no toca nada.
+- **Constancia y aviso.** Deja el antes y el después, con el motivo, en `auditoria_pedidos` (`CORREGIR_ENVIO`, «Corrigió los datos de entrega» en la bitácora del panel); borra el `render` de los avisos pendientes del pedido (se vuelven a armar con lo nuevo); descarta el `envio_corregido` que siguiera pendiente (`reemplazado`) y encola uno nuevo a la clienta con el `auditoria_id`. Con la tienda apagada nace descartado (`inactivo`), como todos. El correo lo arma el trabajador: lee la dirección de la bitácora al enviar y del teléfono solo pone los últimos 4 dígitos.
+- **El comentario de `pedidos.direccion_envio`** ya no dice «inmutable».
+
+**Funciones.** Crea 1: `corregir_envio_pedido(uuid, jsonb, text)`. Usa sin redefinir `es_personal` y `_encolar_aviso` (0036). No toca políticas ni tablas. `version_esquema()` sigue en 36.
+
+**Los dos órdenes.**
+
+- Con el código nuevo y el SQL viejo, «Guardar datos de entrega» falla con «No pudimos completar la acción. Inténtalo de nuevo.» (falta la función); lo demás del panel sigue igual. Por eso el SQL va primero.
+- Con el SQL nuevo y el código viejo no cambia nada: nadie llama a la función.
+
+**Datos.** No hay datos que migrar.
+
+### Previas (solo lectura)
+
+**a) Lo que la 0052 necesita.** Esperado: **ninguna fila**. Cada fila dice qué falta; si sale alguna, **detente**: falta una migración anterior (la 0017, la 0036 o la 0051).
+
+```sql
+select falta from (
+  select f as falta from unnest(array[
+    'public.es_personal(public.rol_admin[])',
+    'public._encolar_aviso(uuid,text,text,jsonb,text,timestamptz,timestamptz)',
+    'public.buscar_pedidos_panel(text,integer)'
+  ]) as f where to_regprocedure(f) is null
+  union all
+  select t from unnest(array['public.auditoria_pedidos', 'public.avisos']) as t where to_regclass(t) is null
+  union all
+  select 'columna pedidos.' || c
+    from unnest(array['direccion_envio', 'telefono', 'existencia_enviada_en', 'eliminado_en']) as c
+   where not exists (select 1 from pg_attribute
+                      where attrelid = 'public.pedidos'::regclass and attname = c and not attisdropped)
+  union all
+  select 'version_esquema() >= 36' where public.version_esquema() < 36
+) x order by 1;
+```
+
+**b) Todavía no se aplicó.** Esperado: `true | false | 0051 | 20261003004736`.
+
+```sql
+select to_regprocedure('public.corregir_envio_pedido(uuid,jsonb,text)') is null as sin_corregir_envio,
+       coalesce((public._config('pedido_confiable')->>'activo')::boolean, false) as tienda_encendida,
+       (select max(version) from supabase_migrations.schema_migrations where version ~ '^\d{4}$') as ultima,
+       (select max(version) from supabase_migrations.schema_migrations where version !~ '^\d{4}$') as ultima_larga;
+```
+
+Regla «max de 4 dígitos | max de las largas», como en la previa b de la §0045: si `ultima_larga` no es `20261003004736`, **detente** y avisa.
+
+- Si sale `false | false | 0052 | 20261003004736`, la 0052 ya está aplicada: pasa a la verificación.
+- Si `tienda_encendida` sale en `true`, **detente**: esta cadena se aplica con la tienda apagada.
+
+**c) El comentario de la dirección, como lo dejó la 0001.** Esperado: `true`. Con la 0052 ya aplicada sale `false`.
+
+```sql
+select col_description('public.pedidos'::regclass,
+         (select attnum from pg_attribute
+           where attrelid = 'public.pedidos'::regclass and attname = 'direccion_envio')::int)
+       = 'Snapshot JSON de la dirección de envío (inmutable).' as comentario_de_antes;
+```
+
+### Aplicar
+
+Lo hace `mejoras-panel.sh` (o `aplicar-0052.sh` suelto): respaldo del día, previas y `psql --single-transaction -v ON_ERROR_STOP=1` sobre la copia fijada de la 0052. Registra la versión `0052` en `supabase_migrations.schema_migrations` y termina con la verificación. La migración es re-ejecutable. Espera hasta 5 segundos por los candados; si no los consigue, se cae sin dejar nada a medias y se vuelve a correr. `GUARDA_0052` o «Falta la 0051»: falta una migración anterior; **detente**.
+
+### Verificación (solo lectura)
+
+**1. La función nueva y el comentario.** Esperado: **ninguna fila**; cada fila dice qué falta.
+
+```sql
+select falta from (
+  select 'función public.corregir_envio_pedido(uuid,jsonb,text)' as falta
+   where to_regprocedure('public.corregir_envio_pedido(uuid,jsonb,text)') is null
+  union all
+  select 'comentario nuevo de pedidos.direccion_envio'
+   where coalesce(col_description('public.pedidos'::regclass,
+           (select attnum from pg_attribute
+             where attrelid = 'public.pedidos'::regclass and attname = 'direccion_envio')::int), '')
+         not like 'Snapshot JSON de la dirección de envío. Solo cambia con corregir_envio_pedido (0052)%'
+) x order by 1;
+```
+
+**2. Permisos de la función.** Nadie de fuera (`anon`) ni el servidor (`service_role`) la ejecuta; el panel sí (`authenticated`, con la sesión de la administradora: el rol se revisa adentro). Esperado: **ninguna fila**. Cada fila dice qué permiso sobra o falta.
+
+```sql
+with esperadas(firma, panel, servidor) as (values
+  ('public.corregir_envio_pedido(uuid,jsonb,text)', true, false)
+)
+select e.firma, x.problema
+  from esperadas e
+  cross join lateral (select to_regprocedure(e.firma) as oid) p
+  cross join lateral (values
+    (case when p.oid is null then 'falta' end),
+    (case when has_function_privilege('anon', p.oid, 'execute') then 'anon la ejecuta' end),
+    (case when has_function_privilege('authenticated', p.oid, 'execute') <> e.panel
+          then case when e.panel then 'authenticated ya no la ejecuta' else 'authenticated la ejecuta' end end),
+    (case when has_function_privilege('service_role', p.oid, 'execute') <> e.servidor
+          then case when e.servidor then 'service_role ya no la ejecuta' else 'service_role la ejecuta' end end)
+  ) as x(problema)
+ where x.problema is not null
+ order by 1, 2;
+```
+
+**3. Huella por función.** El md5 del cuerpo, el mismo que da el archivo de la 0052, y sus atributos (como en la §0045). Esperado: **ninguna fila**.
+
+```sql
+with esperadas(firma, md5, atributos) as (values
+  ('public.corregir_envio_pedido(uuid,jsonb,text)', 'fdaab636c4455674335dc30671d7aad5', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_pedido_id uuid, p_datos jsonb, p_motivo text')
+), reales as (
+  select e.*, p.oid, md5(p.prosrc) as md5_real,
+         concat_ws(' ', case when p.prosecdef then 'definer' else 'invoker' end,
+                   case p.provolatile when 'i' then 'immutable' when 's' then 'stable' else 'volatile' end,
+                   array_to_string(p.proconfig, ' '),
+                   'lenguaje=' || (select l.lanname from pg_language l where l.oid = p.prolang),
+                   'strict=' || p.proisstrict::text,
+                   'devuelve=' || pg_get_function_result(p.oid),
+                   'argumentos=' || pg_get_function_arguments(p.oid)) as atributos_reales
+    from esperadas e
+    left join pg_proc p on p.oid = to_regprocedure(e.firma)
+)
+select firma, case when oid is null then 'falta'
+                   when md5_real <> md5 then 'otra definición'
+                   else 'otros atributos: ' || atributos_reales end as problema
+  from reales
+ where oid is null or md5_real <> md5 or atributos_reales <> atributos
+ order by 1;
+```
+
+**4. Nada se encendió.** Esperado: `36 | false`.
+
+```sql
+select public.version_esquema() as version_esquema,
+       coalesce((public._config('pedido_confiable')->>'activo')::boolean, false) as tienda_encendida;
+```
+
+**5. La tienda web responde.** Después de fusionar y del despliegue de Vercel, `/api/health` está en `ok` (lo revisa `mejoras-panel.sh`). A mano, con la sesión de la administradora: en `/panel/pedidos/<un pedido que no ha salido>` la sección «Dirección de envío» tiene el botón «Corregir»; en uno enviado, no.
+
+### Reversa
+
+**Orden:** primero se revierte el código, si ya se fusionó, y después la base. Si solo se revierte la base con el código nuevo publicado, pasa lo de «Los dos órdenes» de arriba («Guardar datos de entrega» falla con el mensaje genérico).
+
+- La corre `mejoras-panel.sh reversa` (o `aplicar-0052.sh reversa`): es la primera, antes que la de la 0051.
+- **Nada la detiene:** la 0052 no deja datos que las funciones de antes cuenten mal.
+- Quita `corregir_envio_pedido` y regresa el comentario de `pedidos.direccion_envio` al de la 0001.
+- **Los datos se quedan:** las direcciones y los teléfonos ya corregidos (así se entregan esos pedidos), sus filas `CORREGIR_ENVIO` de la bitácora y los avisos `envio_corregido`. Con el código revertido, un `envio_corregido` pendiente se descarta solo (`sin_plantilla`).
+- Es re-ejecutable.
+
+**i) Lo nuevo ya no está.** Esperado: `true | true`.
+
+```sql
+select to_regprocedure('public.corregir_envio_pedido(uuid,jsonb,text)') is null as sin_corregir_envio,
+       col_description('public.pedidos'::regclass,
+         (select attnum from pg_attribute
+           where attrelid = 'public.pedidos'::regclass and attname = 'direccion_envio')::int)
+       = 'Snapshot JSON de la dirección de envío (inmutable).' as comentario_de_antes;
+```
+
+### Ensayo en local
+
+- La 0052 dos veces con `psql -v ON_ERROR_STOP=1`, `reversa-0052.sql` dos veces y la 0052 dos veces más, sin errores; `npx supabase db reset` desde cero (0001 a 0052) deja la misma función.
+- `tests/integracion/corregir-envio.test.ts`: roles (auxiliar, almacén y clienta: `ROL_INSUFICIENTE`), cada estado permitido y cada uno que no, el mixto con lo de existencia enviado, el pedido eliminado, cada validación, contra entrega (fuera de Acapulco, punto inválido, sin teléfono), el teléfono en los dos lugares y las demás claves intactas, `sin_cambio`, la bitácora, el `render` borrado, el aviso encolado y el anterior reemplazado, y el dinero sin cambios.
+- `tests/integracion/reversa-0052.test.ts`, en una transacción que se deshace: reversa → H0 dos veces, 0052 → H1 dos veces, reversa → H0; y la 0052 no aplica sin la 0051 («Falta la 0051»).
+- `tests/integracion/runbook-0052.test.ts` corre aquí las previas a, b y c, la verificación 1 a 4 y la i tras la reversa tal como están escritas; la 1 ve la función que falta, la 2 un permiso de más y la 3 otra definición u otros atributos; el md5 de la 3 es el del archivo de la 0052.
+- `aplicar-0052.sh` (respaldo, previas, aplicar, reversa y otra vez aplicar) y `mejoras-panel.sh` (plan, la cadena completa, una segunda corrida que no hace nada, el PR cambiado desde la revisión y la reversa) se ensayaron con `DESTINO=local` y gh y curl falsos (`.superpowers/scripts/pruebas/probar-mejoras-panel.sh`).
+
+### Textos nuevos para el abogado
+
+Para la clienta (correo «envio_corregido»):
+
+- Asunto: «Actualizamos los datos de entrega de tu pedido {número}».
+- Título: «Actualizamos los datos de entrega de tu pedido».
+- «Cambiamos los datos de entrega del pedido {número}. Así quedaron:»
+- Las filas «Quién recibe», «Calle y número», «Ciudad», «Estado», «Código postal», «Punto de entrega» (solo contra entrega) y «Teléfono: termina en {4 dígitos}».
+- «Si tú no pediste este cambio, escríbenos por WhatsApp o desde Contacto.»
+
+Para la dueña (panel; no van a la clienta): «Corregir», «Nombre de quien recibe», «Calle y número», «Ciudad», «Estado», «Código postal», «Teléfono (WhatsApp)», «Punto de entrega», «Elige un punto», «Motivo de la corrección», «La clienta recibe un correo con los datos nuevos. El costo de envío y el total no cambian.», «Guardar datos de entrega», «Volver», «La contra entrega solo es en Acapulco: para mandarlo a otra ciudad, cancela este pedido y que la clienta haga uno nuevo.», «Completa quién recibe, la calle y número, la ciudad y el código postal.», «Este pedido ya salió o está cerrado: sus datos de entrega ya no se pueden cambiar.», «El teléfono debe tener 10 dígitos.», «Escribe el motivo (de 5 a 500 caracteres).» y, en la bitácora, «Corrigió los datos de entrega».
+
+Pregunta para el abogado: ¿basta con avisar por correo a la clienta cuando la tienda corrige sus datos de entrega a petición suya, o hace falta guardar algo más que el motivo escrito por la dueña?
+
+---
+
 ## Etapa B · lo que falta para encender
 
 La cadena deja la tienda apagada. Esto va después, en este orden. Claude pasa en el chat las direcciones exactas, paso a paso.
