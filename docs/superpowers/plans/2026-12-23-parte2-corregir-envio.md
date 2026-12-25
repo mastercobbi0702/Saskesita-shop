@@ -422,6 +422,80 @@ describe.skipIf(!HAY_DB)("0052 · corregir los datos de entrega de un pedido", (
     expect(await correcciones(p.id)).toBe(1);
     expect((await tiposDeAviso(p.id)).filter((t) => t === "envio_corregido")).toHaveLength(1);
   }, 60_000);
+
+  /** Los datos de entrega de hoy, como los pinta el formulario (el teléfono aparte). */
+  const mismosDatos = async (pedidoId: string, telefono: string) => {
+    const [{ d }] = await consultaPg<{ d: Record<string, string> }>(
+      "select direccion_envio as d from public.pedidos where id = $1",
+      [pedidoId],
+    );
+    return {
+      nombre_destinatario: d.nombre_destinatario,
+      calle: d.calle,
+      ciudad: d.ciudad,
+      estado: d.estado,
+      cp: d.cp,
+      telefono,
+      punto_entrega: "",
+    };
+  };
+
+  it("sin teléfono, con la dirección como la deja el checkout («telefono»: null): los mismos datos son sin_cambio", async () => {
+    const p = await pedidoConToken();
+    await consultaPg(
+      `update public.pedidos set direccion_envio = direccion_envio || '{"telefono": null}'::jsonb, telefono = null
+        where id = $1`,
+      [p.id],
+    );
+    const [antes] = await consultaPg<{ d: unknown }>("select direccion_envio as d from public.pedidos where id = $1", [
+      p.id,
+    ]);
+    const r = await corregir(jefa, p.id, await mismosDatos(p.id, ""));
+    expect(r.error, r.error?.message).toBeNull();
+    expect(r.data).toEqual({ ok: true, sin_cambio: true });
+    expect(await correcciones(p.id)).toBe(0);
+    expect(await tiposDeAviso(p.id)).not.toContain("envio_corregido");
+    const [despues] = await consultaPg<{ d: unknown }>(
+      "select direccion_envio as d from public.pedidos where id = $1",
+      [p.id],
+    );
+    expect(despues.d).toEqual(antes.d);
+  }, 60_000);
+
+  it("una dirección sin la clave del teléfono y el teléfono en el pedido: el mismo es sin_cambio; quitarlo sí cambia", async () => {
+    const p = await pedidoConToken();
+    await consultaPg(
+      "update public.pedidos set direccion_envio = direccion_envio - 'telefono', telefono = '7445551234' where id = $1",
+      [p.id],
+    );
+    const mismos = await mismosDatos(p.id, "744 555 1234");
+    expect((await corregir(jefa, p.id, mismos)).data).toEqual({ ok: true, sin_cambio: true });
+    expect(await correcciones(p.id)).toBe(0);
+    expect(await tiposDeAviso(p.id)).not.toContain("envio_corregido");
+    expect((await corregir(jefa, p.id, { ...mismos, telefono: "" })).data).toMatchObject({ ok: true });
+    expect(await correcciones(p.id)).toBe(1);
+    const [d] = await consultaPg<{ telefono: string | null }>("select telefono from public.pedidos where id = $1", [
+      p.id,
+    ]);
+    expect(d.telefono).toBeNull();
+  }, 60_000);
+
+  it("con un teléfono en la dirección y otro en el pedido, guardar el del pedido sí cambia: los empareja", async () => {
+    const p = await pedidoConToken();
+    await consultaPg(
+      `update public.pedidos set direccion_envio = direccion_envio || '{"telefono": "7445550000"}'::jsonb,
+              telefono = '7445551234' where id = $1`,
+      [p.id],
+    );
+    const r = await corregir(jefa, p.id, await mismosDatos(p.id, "7445551234"));
+    expect(r.data).toMatchObject({ ok: true });
+    expect(r.data).not.toHaveProperty("sin_cambio");
+    const [d] = await consultaPg<{ telefono: string | null; dir_tel: string | null }>(
+      "select telefono, direccion_envio->>'telefono' as dir_tel from public.pedidos where id = $1",
+      [p.id],
+    );
+    expect(d).toEqual({ telefono: "7445551234", dir_tel: "7445551234" });
+  }, 60_000);
 });
 ```
 
@@ -596,7 +670,11 @@ begin
     v_dir := v_dir || jsonb_build_object('telefono', v_telefono);
   end if;
 
-  if v_dir = v_antes and v_telefono is not distinct from v_pe.telefono then
+  -- El teléfono va aparte: el checkout deja "telefono": null en la dirección y una vieja puede no traer
+  -- la clave. El de hoy es el de la dirección o, si no tiene, el del pedido (como lo pinta el panel).
+  if (v_dir - 'telefono') = (v_antes - 'telefono')
+     and v_telefono is not distinct from v_pe.telefono
+     and v_telefono is not distinct from coalesce(v_antes ->> 'telefono', v_pe.telefono) then
     return jsonb_build_object('ok', true, 'sin_cambio', true);
   end if;
 
@@ -1091,7 +1169,7 @@ Archivos: `saskesita/supabase/migrations/0052_corregir_envio.sql` y su reversa, 
 ### Qué hace
 
 - **`corregir_envio_pedido(p_pedido_id, p_datos, p_motivo)`, nueva (inventario FX-05/0).** Solo la administradora (la ejecuta `authenticated` y revisa el rol adentro). Corrige quién recibe, la calle, la ciudad, el estado, el código postal, el teléfono y, en contra entrega, el punto de entrega de un pedido que todavía no sale: `pendiente_pago`, `por_validar`, `pagado`, `preventa_anticipo` o `en_preparacion`, y sin lo de existencia enviado (un mixto). El teléfono cambia en `pedidos.telefono` y en `direccion_envio`; las demás claves de `direccion_envio` se quedan. No cambia el costo de envío, el total, «Mis direcciones» ni los topes de pedidos abiertos.
-- **Revisa en la base** (y el panel antes): quién recibe, la calle, la ciudad y el CP no vacíos (`DIRECCION_REQUERIDA`); el teléfono de México de 10 dígitos, obligatorio en contra entrega (`TELEFONO_INVALIDO`); en contra entrega, CP de Acapulco (`CONTRA_ENTREGA_FUERA_ZONA`) y uno de los 4 puntos (`PUNTO_INVALIDO`); el motivo de 5 a 500 caracteres (`MOTIVO_CORRECCION_INVALIDO`); un pedido que ya salió o está cerrado (`ENTREGA_YA_NO_EDITABLE`). Con los mismos datos responde `{ok: true, sin_cambio: true}` y no toca nada.
+- **Revisa en la base** (y el panel antes): quién recibe, la calle, la ciudad y el CP no vacíos (`DIRECCION_REQUERIDA`); el teléfono de México de 10 dígitos, obligatorio en contra entrega (`TELEFONO_INVALIDO`); en contra entrega, CP de Acapulco (`CONTRA_ENTREGA_FUERA_ZONA`) y uno de los 4 puntos (`PUNTO_INVALIDO`); el motivo de 5 a 500 caracteres (`MOTIVO_CORRECCION_INVALIDO`); un pedido que ya salió o está cerrado (`ENTREGA_YA_NO_EDITABLE`). Con los mismos datos responde `{ok: true, sin_cambio: true}` y no toca nada (el teléfono de hoy es el de la dirección o, si no trae, el del pedido; vacío vale igual que `null` o que no estar).
 - **Constancia y aviso.** Deja el antes y el después, con el motivo, en `auditoria_pedidos` (`CORREGIR_ENVIO`, «Corrigió los datos de entrega» en la bitácora del panel); borra el `render` de los avisos pendientes del pedido (se vuelven a armar con lo nuevo); descarta el `envio_corregido` que siguiera pendiente (`reemplazado`) y encola uno nuevo a la clienta con el `auditoria_id`. Con la tienda apagada nace descartado (`inactivo`), como todos. El correo lo arma el trabajador: lee la dirección de la bitácora al enviar y del teléfono solo pone los últimos 4 dígitos.
 - **El comentario de `pedidos.direccion_envio`** ya no dice «inmutable».
 
@@ -1249,7 +1327,7 @@ select to_regprocedure('public.corregir_envio_pedido(uuid,jsonb,text)') is null 
 ### Ensayo en local
 
 - La 0052 dos veces con `psql -v ON_ERROR_STOP=1`, `reversa-0052.sql` dos veces y la 0052 dos veces más, sin errores; `npx supabase db reset` desde cero (0001 a 0052) deja la misma función.
-- `tests/integracion/corregir-envio.test.ts`: roles (auxiliar, almacén y clienta: `ROL_INSUFICIENTE`), cada estado permitido y cada uno que no, el mixto con lo de existencia enviado, el pedido eliminado, cada validación, contra entrega (fuera de Acapulco, punto inválido, sin teléfono), el teléfono en los dos lugares y las demás claves intactas, `sin_cambio`, la bitácora, el `render` borrado, el aviso encolado y el anterior reemplazado, y el dinero sin cambios.
+- `tests/integracion/corregir-envio.test.ts`: roles (auxiliar, almacén y clienta: `ROL_INSUFICIENTE`), cada estado permitido y cada uno que no, el mixto con lo de existencia enviado, el pedido eliminado, cada validación, contra entrega (fuera de Acapulco, punto inválido, sin teléfono), el teléfono en los dos lugares y las demás claves intactas, `sin_cambio` (también con la dirección sin teléfono como la deja el checkout), la bitácora, el `render` borrado, el aviso encolado y el anterior reemplazado, y el dinero sin cambios.
 - `tests/integracion/reversa-0052.test.ts`, en una transacción que se deshace: reversa → H0 dos veces, 0052 → H1 dos veces, reversa → H0; y la 0052 no aplica sin la 0051 («Falta la 0051»).
 - `tests/integracion/runbook-0052.test.ts` corre aquí las previas a, b y c, la verificación 1 a 4 y la i tras la reversa tal como están escritas; la 1 ve la función que falta, la 2 un permiso de más y la 3 otra definición u otros atributos; el md5 de la 3 es el del archivo de la 0052.
 - `aplicar-0052.sh` (respaldo, previas, aplicar, reversa y otra vez aplicar) y `mejoras-panel.sh` (plan, la cadena completa, una segunda corrida que no hace nada, el PR cambiado desde la revisión y la reversa) se ensayaron con `DESTINO=local` y gh y curl falsos (`.superpowers/scripts/pruebas/probar-mejoras-panel.sh`).
@@ -1411,6 +1489,14 @@ describe("Parte 2 · revisarEntrega", () => {
     expect(revisarEntrega({ ...BASE, cp: "39000", punto_entrega: "" }, MOTIVO, null).ok).toBe(true);
   });
 
+  it("si los datos no son un objeto (la Server Action llamada a mano) responde DIRECCION_REQUERIDA, como la BD", () => {
+    for (const datos of [null, undefined, "Av. Nueva 22", 39000])
+      expect(revisarEntrega(datos as unknown as DatosEntrega, MOTIVO, null), String(datos)).toEqual({
+        ok: false,
+        codigo: "DIRECCION_REQUERIDA",
+      });
+  });
+
   it("el motivo va de 5 a 500 caracteres", () => {
     expect(revisarEntrega(BASE, "abcd", false)).toEqual({ ok: false, codigo: "MOTIVO_CORRECCION_INVALIDO" });
     expect(revisarEntrega(BASE, "x".repeat(501), false)).toEqual({ ok: false, codigo: "MOTIVO_CORRECCION_INVALIDO" });
@@ -1550,6 +1636,8 @@ const recortado = (v: unknown) => (typeof v === "string" ? v.trim() : "");
  * (la Server Action: lo de contra entrega lo revisa la BD con el método real).
  */
 export function revisarEntrega(datos: DatosEntrega, motivo: string, contraEntrega: boolean | null): EntregaRevisada {
+  // Como la BD (jsonb_typeof <> 'object'): la Server Action se puede llamar a mano con cualquier cosa.
+  if (!datos || typeof datos !== "object") return { ok: false, codigo: "DIRECCION_REQUERIDA" };
   const limpio: DatosEntrega = {
     nombre_destinatario: recortado(datos.nombre_destinatario),
     calle: recortado(datos.calle),
