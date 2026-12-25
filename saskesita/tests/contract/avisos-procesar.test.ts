@@ -1,7 +1,7 @@
 /**
  * Contrato del trabajador de avisos y de /api/avisos/procesar (§12 Contract):
  * 503/401, reintento con el mismo cuerpo e Idempotency-Key, 409 (solo invalid_idempotent_request = enviado),
- * caducidad, sin token para la tienda ni para correo_corregido, y nunca se
+ * caducidad, sin token para la tienda ni para correo_corregido ni envio_corregido, y nunca se
  * registra el HTML ni el token. No toca la BD: simula el cliente admin y Resend.
  */
 import { createHash, createHmac } from "node:crypto";
@@ -240,8 +240,15 @@ describe("procesarAvisos · contrato", () => {
     }
   });
 
-  /** Parte 2 (0052): el cliente admin con la fila CORREGIR_ENVIO de la bitácora (y nada en las demás tablas). */
-  function adminConBitacora(avisos: unknown[], fila: Record<string, unknown> | null) {
+  /**
+   * Parte 2 (0052): el cliente admin con la fila CORREGIR_ENVIO de la bitácora (y nada en las demás tablas).
+   * `fila` en null: la bitácora no la tiene; con `falla`, leer la bitácora responde ese error.
+   */
+  function adminConBitacora(
+    avisos: unknown[],
+    fila: Record<string, unknown> | null,
+    falla: { code: string; message: string } | null = null,
+  ) {
     const lecturas: [string, string, unknown][] = [];
     return {
       lecturas,
@@ -252,6 +259,7 @@ describe("procesarAvisos · contrato", () => {
         select: (_columnas: string) => ({
           eq: async (columna: string, valor: unknown) => {
             lecturas.push([tabla, columna, valor]);
+            if (tabla === "auditoria_pedidos" && falla) return { data: null, error: falla };
             return { data: tabla === "auditoria_pedidos" && fila ? [fila] : [], error: null };
           },
         }),
@@ -308,6 +316,36 @@ describe("procesarAvisos · contrato", () => {
       expect.objectContaining({ p_id: 71, p_resultado: "error" }),
     );
   });
+
+  const sinSuFila: [string, Record<string, unknown> | null, { code: string; message: string } | null, string][] = [
+    ["es de ese pedido pero de otra acción", { ...FILA_0052, accion: "CORREGIR_CORREO" }, null, "entrega_corregida otra_fila"],
+    ["no existe", null, null, "entrega_corregida otra_fila"],
+    [
+      "no se puede leer",
+      FILA_0052,
+      { code: "42501", message: "permission denied for table auditoria_pedidos" },
+      "entrega_corregida 42501",
+    ],
+  ];
+  it.each(sinSuFila)(
+    "envio_corregido no sale si la fila de la bitácora %s: queda con error y se reintenta",
+    async (_caso, fila, falla, motivo) => {
+      const sb = adminConBitacora(
+        [aviso({ id: 72, pedido_id: PEDIDO_0052, tipo: "envio_corregido", render: renderEnvio() })],
+        fila,
+        falla,
+      );
+      crearClienteAdminMock.mockReturnValue(sb);
+      const f = resend(200);
+      await procesarAvisos();
+      expect(sb.lecturas).toContainEqual(["auditoria_pedidos", "id", 77]);
+      expect(f).not.toHaveBeenCalled();
+      expect(sb.rpc.mock.calls.filter((c) => c[0] === "registrar_acceso_aviso")).toHaveLength(0);
+      expect(sb.rpc.mock.calls.filter((c) => c[0] === "marcar_aviso").map((c) => c[1])).toEqual([
+        { p_id: 72, p_resultado: "error", p_error: motivo },
+      ]);
+    },
+  );
 
   it("si registrar_acceso_aviso responde {ok:false}, no envía un enlace muerto", async () => {
     const sb = {

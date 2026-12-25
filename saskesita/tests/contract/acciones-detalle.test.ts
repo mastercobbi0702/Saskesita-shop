@@ -421,6 +421,13 @@ describe("datos de entrega", () => {
     expect(await corregirEnvioAction(PEDIDO, DATOS, MOTIVO)).toMatchObject({ ok: false, codigo: "ROL_INSUFICIENTE" });
     expect(m.after).not.toHaveBeenCalled();
   });
+
+  it("con los mismos datos la BD responde sin_cambio: la acción lo da por bueno, sin error", async () => {
+    const sb = clienteFalso({ corregir_envio_pedido: { data: { ok: true, sin_cambio: true }, error: null } });
+    m.createClient.mockResolvedValue(sb);
+    expect(await corregirEnvioAction(PEDIDO, DATOS, MOTIVO)).toEqual({ ok: true, datos: { ok: true, sin_cambio: true } });
+    expect(sb.rpc).toHaveBeenCalledTimes(1);
+  });
 });
 
 /** 3k · Tarea 17 (3i n.º 6): toda acción del detalle exige el mismo origen ANTES de tocar la BD. */
