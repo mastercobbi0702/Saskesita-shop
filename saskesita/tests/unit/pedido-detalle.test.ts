@@ -49,6 +49,7 @@ describe("resumenBitacora", () => {
       resumenBitacora({ ...e, tabla: "pagos", accion: "UPDATE", datos_antes: { estado: "pendiente" }, datos_despues: { estado: "aprobado" } }),
     ).toBe("Pago: pendiente → aprobado");
     expect(resumenBitacora({ ...e, tabla: "pedidos", accion: "CORREGIR_CORREO" })).toBe("Se corrigió el correo");
+    expect(resumenBitacora({ ...e, tabla: "pedidos", accion: "CORREGIR_ENVIO" })).toBe("Corrigió los datos de entrega");
     expect(resumenBitacora({ ...e, tabla: "pagos", accion: "UPDATE" })).toBe("pagos · UPDATE");
   });
 
