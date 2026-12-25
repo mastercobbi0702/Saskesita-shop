@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 
 import { conFaltante } from "@/lib/avisos/faltante";
 import { conSinPena } from "@/lib/avisos/sin-pena";
+import { conEntregaCorregida } from "@/lib/avisos/entrega-corregida";
 import { PLANTILLAS, type TipoAviso } from "@/lib/avisos/plantillas";
 import { componer, type Render } from "@/lib/avisos/plantillas/componer";
 import { tokenDeAviso } from "@/lib/avisos/token-aviso";
@@ -23,7 +24,8 @@ type Resultado = "ok" | "error" | "descartado" | "reintento";
 
 const CORTE_MS = 45_000;
 // Va al correo ANTERIOR (3c): un enlace ahí abriría el pedido a quien ya no es su dueña.
-const SIN_ENLACE = new Set(["correo_corregido"]);
+// envio_corregido (0052) solo avisa del cambio: como correo_corregido, sin enlace a «Mi pedido».
+const SIN_ENLACE = new Set(["correo_corregido", "envio_corregido"]);
 
 const sitio = () => process.env.NEXT_PUBLIC_SITE_URL ?? "https://saskesitashop.com.mx";
 
@@ -79,7 +81,8 @@ async function enviarUno(sb: Cliente, aviso: Aviso): Promise<Resultado> {
     // B3-bis T23: con dinero de menos, el rechazo y los recordatorios piden solo lo que falta.
     // Antes de registrar el enlace: si no se puede leer, no queda nada a medias.
     // B5 T8: el recordatorio de lo devuelto «sin pena» (0049) lo dice igual que el primer ofrecimiento.
-    const conLoQueFalta = await conSinPena(sb, await conFaltante(sb, render));
+    // Parte 2 (0052): la dirección corregida se lee de la bitácora al enviar (el render no la lleva).
+    const conLoQueFalta = await conEntregaCorregida(sb, await conSinPena(sb, await conFaltante(sb, render)));
     // B4 T5: igual con las fotos del daño (si falta una, se reintenta sin registrar el enlace).
     const adjuntos = await fotosDelDano(sb, aviso, render);
     let enlace: string | null = null;

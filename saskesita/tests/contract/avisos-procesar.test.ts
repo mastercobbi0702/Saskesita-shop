@@ -240,6 +240,75 @@ describe("procesarAvisos · contrato", () => {
     }
   });
 
+  /** Parte 2 (0052): el cliente admin con la fila CORREGIR_ENVIO de la bitácora (y nada en las demás tablas). */
+  function adminConBitacora(avisos: unknown[], fila: Record<string, unknown> | null) {
+    const lecturas: [string, string, unknown][] = [];
+    return {
+      lecturas,
+      rpc: vi.fn(async (fn: string, _args?: Record<string, unknown>) =>
+        fn === "tomar_avisos" ? { data: avisos, error: null } : { data: { ok: true }, error: null },
+      ),
+      from: vi.fn((tabla: string) => ({
+        select: (_columnas: string) => ({
+          eq: async (columna: string, valor: unknown) => {
+            lecturas.push([tabla, columna, valor]);
+            return { data: tabla === "auditoria_pedidos" && fila ? [fila] : [], error: null };
+          },
+        }),
+      })),
+    };
+  }
+  const PEDIDO_0052 = "00000000-0000-0000-0000-000000000052";
+  const renderEnvio = () => {
+    const base = renderCompleto({ tipo: "envio_corregido" });
+    return { ...base, datos: { auditoria_id: 77 }, pedido: { ...base.pedido!, id: PEDIDO_0052 } };
+  };
+  const FILA_0052 = {
+    accion: "CORREGIR_ENVIO",
+    registro_id: PEDIDO_0052,
+    datos_despues: {
+      direccion_envio: {
+        nombre_destinatario: "Ana Corregida",
+        calle: "Av. Nueva 22",
+        ciudad: "Chilpancingo",
+        estado: "Guerrero",
+        cp: "39000",
+        telefono: "7445551234",
+      },
+      telefono: "7445551234",
+      motivo: "La clienta escribió mal su dirección",
+    },
+  };
+
+  it("envio_corregido: la dirección nueva sale de la bitácora, con el teléfono enmascarado y sin token", async () => {
+    const sb = adminConBitacora([aviso({ id: 70, pedido_id: PEDIDO_0052, tipo: "envio_corregido", render: renderEnvio() })], FILA_0052);
+    crearClienteAdminMock.mockReturnValue(sb);
+    const f = resend(200);
+    await procesarAvisos();
+    expect(sb.lecturas).toContainEqual(["auditoria_pedidos", "id", 77]);
+    expect(sb.rpc.mock.calls.filter((c) => c[0] === "registrar_acceso_aviso")).toHaveLength(0);
+    expect(f).toHaveBeenCalledTimes(1);
+    const cuerpo = String((f.mock.calls[0] as unknown as [string, RequestInit])[1].body);
+    expect(cuerpo).toContain("Av. Nueva 22");
+    expect(cuerpo).toContain("termina en 1234");
+    expect(cuerpo).not.toContain("7445551234");
+    expect(cuerpo).not.toContain("skp_");
+  });
+
+  it("envio_corregido con una fila de la bitácora que no es de ese pedido no sale: queda con error", async () => {
+    const sb = adminConBitacora(
+      [aviso({ id: 71, pedido_id: PEDIDO_0052, tipo: "envio_corregido", render: renderEnvio() })],
+      { ...FILA_0052, registro_id: "00000000-0000-0000-0000-000000000099" },
+    );
+    crearClienteAdminMock.mockReturnValue(sb);
+    const f = resend(200);
+    await procesarAvisos();
+    expect(f).not.toHaveBeenCalled();
+    expect(sb.rpc.mock.calls.filter((c) => c[0] === "marcar_aviso").map((c) => c[1])).toContainEqual(
+      expect.objectContaining({ p_id: 71, p_resultado: "error" }),
+    );
+  });
+
   it("si registrar_acceso_aviso responde {ok:false}, no envía un enlace muerto", async () => {
     const sb = {
       rpc: vi.fn(async (fn: string, _args?: Record<string, unknown>) =>
