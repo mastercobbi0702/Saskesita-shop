@@ -141,7 +141,11 @@ begin
     v_dir := v_dir || jsonb_build_object('telefono', v_telefono);
   end if;
 
-  if v_dir = v_antes and v_telefono is not distinct from v_pe.telefono then
+  -- El teléfono va aparte: el checkout deja "telefono": null en la dirección y una vieja puede no traer
+  -- la clave. El de hoy es el de la dirección o, si no tiene, el del pedido (como lo pinta el panel).
+  if (v_dir - 'telefono') = (v_antes - 'telefono')
+     and v_telefono is not distinct from v_pe.telefono
+     and v_telefono is not distinct from coalesce(v_antes ->> 'telefono', v_pe.telefono) then
     return jsonb_build_object('ok', true, 'sin_cambio', true);
   end if;
 

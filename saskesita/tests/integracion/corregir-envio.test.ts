@@ -297,4 +297,78 @@ describe.skipIf(!HAY_DB)("0052 · corregir los datos de entrega de un pedido", (
     expect(await correcciones(p.id)).toBe(1);
     expect((await tiposDeAviso(p.id)).filter((t) => t === "envio_corregido")).toHaveLength(1);
   }, 60_000);
+
+  /** Los datos de entrega de hoy, como los pinta el formulario (el teléfono aparte). */
+  const mismosDatos = async (pedidoId: string, telefono: string) => {
+    const [{ d }] = await consultaPg<{ d: Record<string, string> }>(
+      "select direccion_envio as d from public.pedidos where id = $1",
+      [pedidoId],
+    );
+    return {
+      nombre_destinatario: d.nombre_destinatario,
+      calle: d.calle,
+      ciudad: d.ciudad,
+      estado: d.estado,
+      cp: d.cp,
+      telefono,
+      punto_entrega: "",
+    };
+  };
+
+  it("sin teléfono, con la dirección como la deja el checkout («telefono»: null): los mismos datos son sin_cambio", async () => {
+    const p = await pedidoConToken();
+    await consultaPg(
+      `update public.pedidos set direccion_envio = direccion_envio || '{"telefono": null}'::jsonb, telefono = null
+        where id = $1`,
+      [p.id],
+    );
+    const [antes] = await consultaPg<{ d: unknown }>("select direccion_envio as d from public.pedidos where id = $1", [
+      p.id,
+    ]);
+    const r = await corregir(jefa, p.id, await mismosDatos(p.id, ""));
+    expect(r.error, r.error?.message).toBeNull();
+    expect(r.data).toEqual({ ok: true, sin_cambio: true });
+    expect(await correcciones(p.id)).toBe(0);
+    expect(await tiposDeAviso(p.id)).not.toContain("envio_corregido");
+    const [despues] = await consultaPg<{ d: unknown }>(
+      "select direccion_envio as d from public.pedidos where id = $1",
+      [p.id],
+    );
+    expect(despues.d).toEqual(antes.d);
+  }, 60_000);
+
+  it("una dirección sin la clave del teléfono y el teléfono en el pedido: el mismo es sin_cambio; quitarlo sí cambia", async () => {
+    const p = await pedidoConToken();
+    await consultaPg(
+      "update public.pedidos set direccion_envio = direccion_envio - 'telefono', telefono = '7445551234' where id = $1",
+      [p.id],
+    );
+    const mismos = await mismosDatos(p.id, "744 555 1234");
+    expect((await corregir(jefa, p.id, mismos)).data).toEqual({ ok: true, sin_cambio: true });
+    expect(await correcciones(p.id)).toBe(0);
+    expect(await tiposDeAviso(p.id)).not.toContain("envio_corregido");
+    expect((await corregir(jefa, p.id, { ...mismos, telefono: "" })).data).toMatchObject({ ok: true });
+    expect(await correcciones(p.id)).toBe(1);
+    const [d] = await consultaPg<{ telefono: string | null }>("select telefono from public.pedidos where id = $1", [
+      p.id,
+    ]);
+    expect(d.telefono).toBeNull();
+  }, 60_000);
+
+  it("con un teléfono en la dirección y otro en el pedido, guardar el del pedido sí cambia: los empareja", async () => {
+    const p = await pedidoConToken();
+    await consultaPg(
+      `update public.pedidos set direccion_envio = direccion_envio || '{"telefono": "7445550000"}'::jsonb,
+              telefono = '7445551234' where id = $1`,
+      [p.id],
+    );
+    const r = await corregir(jefa, p.id, await mismosDatos(p.id, "7445551234"));
+    expect(r.data).toMatchObject({ ok: true });
+    expect(r.data).not.toHaveProperty("sin_cambio");
+    const [d] = await consultaPg<{ telefono: string | null; dir_tel: string | null }>(
+      "select telefono, direccion_envio->>'telefono' as dir_tel from public.pedidos where id = $1",
+      [p.id],
+    );
+    expect(d).toEqual({ telefono: "7445551234", dir_tel: "7445551234" });
+  }, 60_000);
 });
