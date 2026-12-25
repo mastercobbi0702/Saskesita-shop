@@ -2865,6 +2865,10 @@ export type Database = {
         Args: { p_email: string; p_motivo: string; p_pedido_id: string }
         Returns: Json
       }
+      corregir_envio_pedido: {
+        Args: { p_datos: Json; p_motivo: string; p_pedido_id: string }
+        Returns: Json
+      }
       crear_pago_saldo_preventa: {
         Args: { p_pedido_id: string }
         Returns: Json
