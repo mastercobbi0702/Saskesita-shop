@@ -2708,13 +2708,13 @@ Regla «max de 4 dígitos | max de las largas», como en la previa b de la §004
 - Si sale `false | false | 0052 | 20261003004736`, la 0052 ya está aplicada: pasa a la verificación.
 - Si `tienda_encendida` sale en `true`, **detente**: esta cadena se aplica con la tienda apagada.
 
-**c) El comentario de la dirección, como lo dejó la 0001.** Esperado: `true`. Con la 0052 ya aplicada sale `false`.
+**c) El comentario de la dirección, como lo dejó la 0001.** Esperado: `true`. Con la 0052 ya aplicada sale `false`. En producción la columna no tiene comentario: allá faltan los comentarios de columna de la 0001, según lo medido el 2026-12-11 al aplicar la 0036. Sin comentario también sale `true`.
 
 ```sql
-select col_description('public.pedidos'::regclass,
+select coalesce(col_description('public.pedidos'::regclass,
          (select attnum from pg_attribute
            where attrelid = 'public.pedidos'::regclass and attname = 'direccion_envio')::int)
-       = 'Snapshot JSON de la dirección de envío (inmutable).' as comentario_de_antes;
+       = 'Snapshot JSON de la dirección de envío (inmutable).', true) as comentario_de_antes;
 ```
 
 ### Aplicar
@@ -2818,7 +2818,7 @@ select to_regprocedure('public.corregir_envio_pedido(uuid,jsonb,text)') is null 
 - La 0052 dos veces con `psql -v ON_ERROR_STOP=1`, `reversa-0052.sql` dos veces y la 0052 dos veces más, sin errores; `npx supabase db reset` desde cero (0001 a 0052) deja la misma función.
 - `tests/integracion/corregir-envio.test.ts`: roles (auxiliar, almacén y clienta: `ROL_INSUFICIENTE`), cada estado permitido y cada uno que no, el mixto con lo de existencia enviado, el pedido eliminado, cada validación, contra entrega (fuera de Acapulco, punto inválido, sin teléfono), el teléfono en los dos lugares y las demás claves intactas, `sin_cambio` (también con la dirección sin teléfono como la deja el checkout), la bitácora, el `render` borrado, el aviso encolado y el anterior reemplazado, y el dinero sin cambios.
 - `tests/integracion/reversa-0052.test.ts`, en una transacción que se deshace: reversa → H0 dos veces, 0052 → H1 dos veces, reversa → H0; y la 0052 no aplica sin la 0051 («Falta la 0051»).
-- `tests/integracion/runbook-0052.test.ts` corre aquí las previas a, b y c, la verificación 1 a 4 y la i tras la reversa tal como están escritas; la 1 ve la función que falta, la 2 un permiso de más y la 3 otra definición u otros atributos; el md5 de la 3 es el del archivo de la 0052.
+- `tests/integracion/runbook-0052.test.ts` corre aquí las previas a, b y c, la verificación 1 a 4 y la i tras la reversa tal como están escritas; la 1 ve la función que falta, la 2 un permiso de más y la 3 otra definición u otros atributos; la c da `true` sin comentario (como en producción) y `false` con otro; el md5 de la 3 es el del archivo de la 0052.
 - `aplicar-0052.sh` (respaldo, previas, aplicar, reversa y otra vez aplicar) y `mejoras-panel.sh` (plan, la cadena completa, una segunda corrida que no hace nada, el PR cambiado desde la revisión y la reversa) se ensayaron con `DESTINO=local` y gh y curl falsos (`.superpowers/scripts/pruebas/probar-mejoras-panel.sh`).
 
 ### Textos nuevos para el abogado

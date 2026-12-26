@@ -96,6 +96,15 @@ describe.skipIf(!HAY_DB)("Runbook §0052 · en la pila con la 0052", () => {
     expect(await consultaPg(consulta(APAGADA))).toEqual([{ version_esquema: 36, tienda_encendida: false }]);
   }, 60_000);
 
+  it("la c da true si la columna no tiene comentario (así está en producción) y false con otro", async () => {
+    await enTransaccion(async (c) => {
+      await c.query("comment on column public.pedidos.direccion_envio is null");
+      expect((await c.query(consulta(PREVIA_C))).rows).toEqual([{ comentario_de_antes: true }]);
+      await c.query("comment on column public.pedidos.direccion_envio is 'Otro comentario.'");
+      expect((await c.query(consulta(PREVIA_C))).rows).toEqual([{ comentario_de_antes: false }]);
+    });
+  }, 60_000);
+
   it("la 2 ve un permiso de más; la 3, otra definición u otros atributos; la 1, la función que falta", async () => {
     await enTransaccion(async (c) => {
       await c.query("grant execute on function public.corregir_envio_pedido(uuid, jsonb, text) to anon");
