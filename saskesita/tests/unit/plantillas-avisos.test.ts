@@ -6,7 +6,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { componer, fechaHora, PlantillaIncompleta } from "@/lib/avisos/plantillas/componer";
+import { componer, fechaHora, PlantillaIncompleta, type Render } from "@/lib/avisos/plantillas/componer";
 import { pesos } from "@/lib/formato";
 import { ETIQUETA_CANCELACION_PANEL, ETIQUETA_CANCELACION_PREVENTA } from "@/lib/avisos/cancelacion-panel";
 import { PLANTILLAS, TIPOS_AVISO } from "@/lib/avisos/plantillas";
@@ -39,6 +39,8 @@ const MAPA = [
   "avisame_disponible",
   // Fase 5
   "preventa_nueva_fecha",
+  // Parte 2 (0052): los datos de entrega corregidos desde el panel.
+  "envio_corregido",
 ];
 
 describe("plantillas de avisos", () => {
@@ -57,10 +59,25 @@ describe("plantillas de avisos", () => {
     },
   };
 
+  /** Lo que agrega el trabajador al enviar y no congela la BD (Parte 2, 0052: entrega-corregida.ts). */
+  const EXTRA_DEL_TIPO: Record<string, Partial<Render>> = {
+    envio_corregido: {
+      entrega_corregida: {
+        nombre_destinatario: "Ana <b>Corregida</b>",
+        calle: "<script>alert(1)</script>",
+        ciudad: "Chilpancingo",
+        estado: "Guerrero",
+        cp: "39000",
+        punto_entrega: null,
+        telefono_final: "1234",
+      },
+    },
+  };
+
   for (const tipo of MAPA) {
     it(`${tipo}: escapa, sin token en el asunto, con su botón y texto plano`, () => {
       const base = renderCompleto({ tipo });
-      const r = { ...base, datos: { ...base.datos, ...DATOS_DEL_TIPO[tipo] } };
+      const r = { ...base, ...EXTRA_DEL_TIPO[tipo], datos: { ...base.datos, ...DATOS_DEL_TIPO[tipo] } };
       const tienda = esTienda(tipo);
       const correo = componer(PLANTILLAS[tipo as keyof typeof PLANTILLAS](r, SITIO), r, {
         enlace: tienda ? null : ENLACE,
@@ -247,6 +264,58 @@ describe("plantillas de avisos", () => {
     const r = renderCompleto({ tipo: "correo_corregido" });
     const correo = componer(PLANTILLAS.correo_corregido(r, SITIO), r, { enlace: null, sitio: SITIO, paraTienda: false });
     expect(correo.html).not.toContain("/p/skp_");
+  });
+
+  it("envio_corregido: la dirección nueva completa, del teléfono solo los últimos 4 dígitos y sin enlace a Mi pedido", () => {
+    const r = renderCompleto({
+      tipo: "envio_corregido",
+      entrega_corregida: {
+        nombre_destinatario: "Ana Corregida",
+        calle: "Av. Nueva 22",
+        ciudad: "Acapulco",
+        estado: "Guerrero",
+        cp: "39350",
+        punto_entrega: "Galerías Diana",
+        telefono_final: "1234",
+      },
+    });
+    const correo = componer(PLANTILLAS.envio_corregido(r, SITIO), r, { enlace: null, sitio: SITIO, paraTienda: false });
+    expect(correo.asunto).toBe(`Actualizamos los datos de entrega de tu pedido ${r.pedido!.numero}`);
+    for (const t of [
+      `Cambiamos los datos de entrega del pedido ${r.pedido!.numero}. Así quedaron:`,
+      "Quién recibe: Ana Corregida",
+      "Calle y número: Av. Nueva 22",
+      "Ciudad: Acapulco",
+      "Estado: Guerrero",
+      "Código postal: 39350",
+      "Punto de entrega: Galerías Diana",
+      "Teléfono: termina en 1234",
+      "Si tú no pediste este cambio, escríbenos por WhatsApp o desde Contacto.",
+    ])
+      expect(correo.texto, t).toContain(t);
+    expect(correo.html).not.toContain("/p/skp_");
+  });
+
+  it("envio_corregido sin punto ni teléfono no los menciona; sin los datos corregidos no se arma", () => {
+    const r = renderCompleto({
+      tipo: "envio_corregido",
+      entrega_corregida: {
+        nombre_destinatario: "Ana Corregida",
+        calle: "Av. Nueva 22",
+        ciudad: "Chilpancingo",
+        estado: null,
+        cp: "39000",
+        punto_entrega: null,
+        telefono_final: null,
+      },
+    });
+    const correo = componer(PLANTILLAS.envio_corregido(r, SITIO), r, { enlace: null, sitio: SITIO, paraTienda: false });
+    expect(correo.texto).not.toContain("Punto de entrega:");
+    expect(correo.texto).not.toContain("Teléfono: termina en");
+    expect(correo.texto).not.toContain("Estado:");
+    expect(() => PLANTILLAS.envio_corregido(renderCompleto({ tipo: "envio_corregido" }), SITIO)).toThrow(
+      PlantillaIncompleta,
+    );
   });
 
   // H11 (3f, residual n.º 22): la revocación con lo de existencia ya enviado deja UN solo correo con las dos compensaciones.

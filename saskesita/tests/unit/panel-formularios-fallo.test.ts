@@ -43,7 +43,7 @@ vi.mock("@/lib/datos/acciones-productos", () => ({
     return h.caida();
   },
 }));
-vi.mock("@/lib/productos/validar", () => ({ validarProducto: h.validar }));
+vi.mock("@/lib/productos/validar", async (original) => ({ ...(await original<typeof import("@/lib/productos/validar")>()), validarProducto: h.validar }));
 vi.mock("@/app/panel/productos/_componentes/subir-imagenes", () => ({ SubirImagenes: () => null }));
 
 import { FormTarifasEnvio } from "@/app/panel/configuracion/_componentes/formularios-config";

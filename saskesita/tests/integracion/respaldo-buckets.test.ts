@@ -103,4 +103,39 @@ describe.skipIf(!credencialesPresentes())("scripts/respaldar-comprobantes.mjs", 
     expect(readFileSync(join(destino, "comprobantes", rutas.comprobantes))).toEqual(PNG);
     expect(readFileSync(join(destino, "reembolsos", rutas.reembolsos))).toEqual(PDF);
   }, 150_000);
+
+  it("con BUCKETS baja los depósitos que se le piden (la cadena «mejoras del panel» pide los 4)", async () => {
+    const a = admin();
+    const extra = { devoluciones: `${MARCA}/respaldo/d.png`, productos: `${MARCA}/respaldo/p.png` };
+    try {
+      // Dentro del try: si falla la segunda subida, el finally borra también la primera.
+      for (const [bucket, ruta] of Object.entries(extra)) {
+        const r = await a.storage.from(bucket).upload(ruta, PNG, { contentType: "image/png", upsert: true });
+        expect(r.error, r.error?.message).toBeNull();
+      }
+      const destino = join(trabajo, "salida-cuatro");
+      const salida = execFileSync(process.execPath, [copiaDelScript()], {
+        env: {
+          ...process.env,
+          SUPABASE_URL: entorno.url,
+          SUPABASE_SERVICE_ROLE_KEY: entorno.serviceKey,
+          DESTINO: destino,
+          PREFIJO: MARCA,
+          BUCKETS: "comprobantes, reembolsos,devoluciones,productos",
+        },
+        encoding: "utf8",
+        timeout: 120_000,
+      });
+      expect(salida).toContain("Respaldando comprobantes, reembolsos, devoluciones y productos de ");
+      for (const b of ["comprobantes", "reembolsos", "devoluciones", "productos"])
+        expect(salida).toMatch(new RegExp(`Bucket '${b}': bajados (\\d+)/\\1\\.`));
+      expect(readFileSync(join(destino, "comprobantes", rutas.comprobantes))).toEqual(PNG);
+      expect(readFileSync(join(destino, "reembolsos", rutas.reembolsos))).toEqual(PDF);
+      expect(readFileSync(join(destino, "devoluciones", extra.devoluciones))).toEqual(PNG);
+      expect(readFileSync(join(destino, "productos", extra.productos))).toEqual(PNG);
+    } finally {
+      await a.storage.from("devoluciones").remove([extra.devoluciones]);
+      await a.storage.from("productos").remove([extra.productos]);
+    }
+  }, 150_000);
 });

@@ -17,6 +17,9 @@ export interface DatosProductoValidar {
   fechaEstimadaLlegada: string | null;
   paisOrigen: string | null;
   variantes: {
+    /** D2: dos variantes no repiten talla y color (ver `varianteRepetida`). */
+    talla: string | null;
+    color: string | null;
     stock: number;
     /** Stock con el que se abrió el editor (variante existente); null o ausente si es nueva. */
     stockOriginal?: number | null;
@@ -75,6 +78,34 @@ export const ERROR_ACTIVAR_FECHA_VENCIDA =
 /** B6 T10 (7): lo mismo con la preventa cancelada, que no tiene «Cambiar fecha y avisar». */
 export const ERROR_ACTIVAR_PREVENTA_CANCELADA =
   "Esta preventa está cancelada y todavía tiene piezas por llegar: no se puede activar con su fecha vencida. Termina de cancelarla en Preventas («Cancelar la preventa a todas», después de revisar sus comprobantes) y luego ponle una fecha futura.";
+
+/** D2 (decisión del usuario, 2026-12-23): dos variantes del mismo producto con la misma talla y el mismo color. */
+export const ERROR_VARIANTE_REPETIDA = "Ya hay una variante con esa talla y ese color.";
+
+/** Talla o color comparable: sin acentos, sin mayúsculas y sin espacios de sobra; el vacío es un valor más. */
+function claveVariante(texto: string | null | undefined): string {
+  return (texto ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim()
+    .replace(/\s+/g, " ");
+}
+
+/**
+ * D2: índice de la primera variante que repite la talla y el color de una anterior, o -1. Aplica al
+ * guardar (no hay índice único en la BD: los productos que ya tengan repetidas siguen como están). El
+ * formulario lo usa para marcar la fila.
+ */
+export function varianteRepetida(variantes: readonly { talla?: string | null; color?: string | null }[]): number {
+  const vistas = new Set<string>();
+  for (const [i, v] of variantes.entries()) {
+    const clave = JSON.stringify([claveVariante(v.talla), claveVariante(v.color)]);
+    if (vistas.has(clave)) return i;
+    vistas.add(clave);
+  }
+  return -1;
+}
 
 /** `hoy` = YYYY-MM-DD en hora del Centro. Devuelve el primer error o null. */
 export function validarProducto(
@@ -150,5 +181,6 @@ export function validarProducto(
   if (new Set(skus).size !== skus.length) {
     return "Hay SKUs repetidos entre las variantes; cada SKU debe ser único.";
   }
+  if (varianteRepetida(d.variantes) !== -1) return ERROR_VARIANTE_REPETIDA;
   return null;
 }

@@ -9,7 +9,7 @@ import { useCarrito } from "@/lib/carrito/contexto";
 import { enlaceWhatsApp } from "@/lib/contacto";
 import { useRefrescoCarrito } from "@/lib/carrito/usar-refresco";
 import { pesos } from "@/lib/formato";
-import { esCorreoValido, telefonoMx } from "@/lib/validacion";
+import { esCorreoValido, esCpAcapulco, telefonoMx } from "@/lib/validacion";
 import {
   crearPedidoAction,
   previsualizarCuponAction,
@@ -80,12 +80,6 @@ const METODOS: {
     soloAcapulco: true,
   },
 ];
-
-/** CP de Acapulco (zonas 393xx–399xx). */
-function esCpAcapulco(cp: string): boolean {
-  return /^39[3-9]\d{2}$/.test(cp.trim());
-}
-
 
 export default function FormularioCheckout({
   config,

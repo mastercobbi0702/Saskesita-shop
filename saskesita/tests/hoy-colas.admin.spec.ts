@@ -7,7 +7,8 @@
  *  - «Propuestas de retraso por confirmar»: una propuesta que ya sale sola (ámbar);
  *  - «Contra entregas por coordinar»: una cuyo apartado de 72 h termina hoy (rojo) y otra mañana (ámbar);
  *  - «Preventas»: una liquidación en gracia (rojo);
- *  - «Enviados sin entregar»: un pedido enviado hace más de 20 días hábiles (ámbar).
+ *  - «Enviados sin entregar»: un pedido enviado hace más de 20 días hábiles (ámbar) y, de control, otro
+ *    enviado ayer que su botón no debe enseñar (D3: abre solo los atorados).
  * En cada tarjeta comprueba que el caso que enseña es el sembrado (su número y su fecha), el semáforo
  * (atributo, leyenda visible y color del borde), las cifras contra tareas_hoy() en el mismo intento,
  * que el caso abre el detalle de su pedido y que el botón lleva a la lista donde está ese pedido.
@@ -81,6 +82,17 @@ async function paginaDe(id: string, filtro: string): Promise<number> {
     `select count(*)::int as antes from public.pedidos pe
       where (${filtro})
         and (pe.creado_en, pe.id) > (select creado_en, id from public.pedidos where id = $1)`,
+    [id],
+  );
+  return Math.floor(r.antes / POR_PAGINA);
+}
+
+/** Página de /panel/envios?estado=sin_entregar en la que sale el pedido: la misma regla, del envío más viejo al más reciente. */
+async function paginaAtorado(id: string): Promise<number> {
+  const [r] = await consultaPg<{ antes: number }>(
+    `with s as (select * from public._enviados_sin_entregar())
+     select count(*)::int as antes from s
+      where (s.enviado_en, s.pedido_id) < (select enviado_en, pedido_id from s where pedido_id = $1)`,
     [id],
   );
   return Math.floor(r.antes / POR_PAGINA);
@@ -246,27 +258,33 @@ test.describe("E2E · H5: «Hoy» con sus colas y su semáforo (P2/4)", () => {
         [liquidacion.id],
       );
 
-      // Enviado en 2001 y sin entregar (la fecha de envío sale de la bitácora): ámbar.
+      // Enviado en 2001 y sin entregar (la fecha de envío sale de la bitácora): ámbar. Y otro enviado ayer, que
+      // no está atorado: el botón de la tarjeta no debe enseñarlo (D3).
+      const enviarSinTriggers = async (p: PedidoCreado, en: Date) => {
+        await aprobarPorRpc(jefa, p);
+        const c = new Client({ connectionString: DB_URL });
+        await c.connect();
+        try {
+          await c.query("begin");
+          await c.query("set local session_replication_role = replica");
+          await c.query(
+            "update public.pedidos set estado = 'enviado', paqueteria = 'estafeta', guia_tracking = 'GUIA-H5' where id = $1",
+            [p.id],
+          );
+          await c.query(
+            `insert into public.auditoria_pedidos (tabla, registro_id, accion, datos_antes, datos_despues, creado_en)
+             values ('pedidos', $1, 'UPDATE', '{"estado": "en_preparacion"}'::jsonb, '{"estado": "enviado"}'::jsonb, $2)`,
+            [p.id, en],
+          );
+          await c.query("commit");
+        } finally {
+          await c.end();
+        }
+      };
       const enviado = anotar(await pedir(item));
-      await aprobarPorRpc(jefa, enviado);
-      const c = new Client({ connectionString: DB_URL });
-      await c.connect();
-      try {
-        await c.query("begin");
-        await c.query("set local session_replication_role = replica");
-        await c.query(
-          "update public.pedidos set estado = 'enviado', paqueteria = 'estafeta', guia_tracking = 'GUIA-H5' where id = $1",
-          [enviado.id],
-        );
-        await c.query(
-          `insert into public.auditoria_pedidos (tabla, registro_id, accion, datos_antes, datos_despues, creado_en)
-           values ('pedidos', $1, 'UPDATE', '{"estado": "en_preparacion"}'::jsonb, '{"estado": "enviado"}'::jsonb, $2)`,
-          [enviado.id, viejo],
-        );
-        await c.query("commit");
-      } finally {
-        await c.end();
-      }
+      await enviarSinTriggers(enviado, viejo);
+      const enviadoAyer = anotar(await pedir(item));
+      await enviarSinTriggers(enviadoAyer, new Date(Date.now() - 86_400_000));
 
       const esperadas: Esperada[] = [
         {
@@ -325,11 +343,12 @@ test.describe("E2E · H5: «Hoy» con sus colas y su semáforo (P2/4)", () => {
           accion: "Ver",
           semaforo: "ambar",
           colas: ["enviados_sin_entregar"],
-          href: "/panel/envios",
+          // D3: solo los atorados (la misma regla que la cola), del envío más viejo al más reciente.
+          href: "/panel/envios?estado=sin_entregar",
           pedido: enviado,
           caso: new RegExp(`^el más viejo: ${enviado.numero}, hace \\d+ días$`),
           enDestino: (p) => contenido(p).locator("article").filter({ hasText: `Pedido #${enviado.numero}` }),
-          pagina: () => paginaDe(enviado.id, "pe.estado in ('pagado', 'en_preparacion', 'enviado', 'en_reparto')"),
+          pagina: () => paginaAtorado(enviado.id),
         },
       ];
 
@@ -416,6 +435,26 @@ test.describe("E2E · H5: «Hoy» con sus colas y su semáforo (P2/4)", () => {
           expect(llego.pathname + llego.search).toBe(t.href);
         });
       }
+
+      // D3: el botón de «Enviados sin entregar» abre solo los atorados. La lista dice qué enseña y no trae el
+      // enviado de ayer en ninguna de sus páginas, aunque sí sale con el filtro «Enviado».
+      await test.step("Enviados sin entregar: la lista dice qué enseña y no trae lo enviado hace poco", async () => {
+        await ir(page, "/panel");
+        await tarjetaHoy(page, "Enviados sin entregar").getByRole("link", { name: "Ver: Enviados sin entregar" }).click();
+        await page.waitForURL((u) => u.pathname === "/panel/envios");
+        await expect(contenido(page).getByText("Enviados sin entregar hace más de 20 días hábiles")).toBeVisible();
+        const deAyer = (p: Page) => contenido(p).locator("article").filter({ hasText: `Pedido #${enviadoAyer.numero}` });
+        const [{ n }] = await consultaPg<{ n: number }>("select count(*)::int as n from public._enviados_sin_entregar()");
+        for (let pagina = 0; pagina * POR_PAGINA < Math.max(n, 1); pagina++) {
+          if (pagina > 0) await ir(page, `/panel/envios?estado=sin_entregar&pagina=${pagina}`);
+          await expect(deAyer(page), `página ${pagina}`).toHaveCount(0);
+        }
+        await expect(async () => {
+          const pagina = await paginaDe(enviadoAyer.id, "pe.estado = 'enviado'");
+          await ir(page, `/panel/envios?estado=enviado${pagina > 0 ? `&pagina=${pagina}` : ""}`);
+          await expect(deAyer(page)).toHaveCount(1, { timeout: 3_000 });
+        }).toPass({ timeout: 30_000 });
+      });
     } finally {
       try {
         await sacarDeHoy(sembrados);

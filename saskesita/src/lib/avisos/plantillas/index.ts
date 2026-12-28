@@ -13,7 +13,7 @@ export const TIPOS_AVISO = [
   "comprobante_rechazado", "pago_de_mas", "plazo_extendido", "entregado_contra_entrega", "cancelado_plazo",
   "apartado", "pago_verificado", "preventa_liquidada", "pago_recibido_contra_entrega", "pedido_reactivado",
   "preparando", "enviado", "guia_actualizada", "en_camino", "entregado", "cancelado",
-  "enlace_pedido", "acceso_recuperado", "enlaces_revocados", "correo_corregido",
+  "enlace_pedido", "acceso_recuperado", "enlaces_revocados", "correo_corregido", "envio_corregido",
   "preventa_llego", "preventa_llego_pagada", "preventa_vencida", "preventa_vencida_envio",
   "envio_extra_pendiente", "existencia_enviada", "compensacion_ofrecida",
   "cancelaste_tu_compra", "devolucion_solicitada", "devolucion_recibida",

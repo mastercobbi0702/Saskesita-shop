@@ -2579,6 +2579,15 @@ export type Database = {
         Returns: number
       }
       _enmascarar_correo: { Args: { p_email: string }; Returns: string }
+      _enviados_sin_entregar: {
+        Args: never
+        Returns: {
+          enviado_en: string
+          numero: string
+          pedido_id: string
+          telefono: string
+        }[]
+      }
       _fila_preventa: {
         Args: { p_con_saltadas?: boolean; p_variante_id: string }
         Returns: string[]
@@ -2732,6 +2741,31 @@ export type Database = {
       baja_avisame: { Args: { p_token: string }; Returns: boolean }
       baja_boletin: { Args: { p_token: string }; Returns: boolean }
       buscar_catalogo: { Args: { p_filtros: Json }; Returns: Json }
+      buscar_clientas_panel: {
+        Args: { p_limite?: number; p_q: string }
+        Returns: {
+          creado_en: string
+          email: string
+          id: string
+          nombre: string
+          pedidos: number
+          telefono: string
+        }[]
+      }
+      buscar_pedidos_panel: {
+        Args: { p_limite?: number; p_q: string }
+        Returns: {
+          creado_en: string
+          email: string
+          estado: Database["public"]["Enums"]["estado_pedido"]
+          id: string
+          metodo_pago: Database["public"]["Enums"]["metodo_pago"]
+          nombre_destinatario: string
+          numero: string
+          telefono: string
+          total: number
+        }[]
+      }
       cambiar_fecha_estimada: {
         Args: { p_fecha: string; p_nota?: string; p_producto_id: string }
         Returns: Json
@@ -2831,6 +2865,10 @@ export type Database = {
         Args: { p_email: string; p_motivo: string; p_pedido_id: string }
         Returns: Json
       }
+      corregir_envio_pedido: {
+        Args: { p_datos: Json; p_motivo: string; p_pedido_id: string }
+        Returns: Json
+      }
       crear_pago_saldo_preventa: {
         Args: { p_pedido_id: string }
         Returns: Json
@@ -2877,6 +2915,13 @@ export type Database = {
         Returns: Json
       }
       entregar_contra_entrega: { Args: { p_pedido_id: string }; Returns: Json }
+      enviados_sin_entregar_panel: {
+        Args: never
+        Returns: {
+          enviado_en: string
+          pedido_id: string
+        }[]
+      }
       enviar_aviso_prueba: { Args: { p_programado: boolean }; Returns: number }
       enviar_existencia_mixto: {
         Args: {
@@ -2988,6 +3033,21 @@ export type Database = {
           pedido_id: string
           piezas: number
           regreso_pendiente_desde: string
+        }[]
+      }
+      pedidos_de_clienta_panel: {
+        Args: { p_cliente_id: string }
+        Returns: {
+          como_invitada: boolean
+          creado_en: string
+          email: string
+          estado: Database["public"]["Enums"]["estado_pedido"]
+          id: string
+          metodo_pago: Database["public"]["Enums"]["metodo_pago"]
+          nombre_destinatario: string
+          numero: string
+          telefono: string
+          total: number
         }[]
       }
       pedir_envio_existencia: {

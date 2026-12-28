@@ -94,6 +94,8 @@ const DEL_CONTRATO = [
   "FECHA_ANTERIOR_AL_PEDIDO",
   // B7-ter T3 (0048 §14.4): la base tampoco deja preparar ni enviar con saldo de preventa por liquidar.
   "SALDO_PREVENTA_PENDIENTE",
+  // Parte 2 (0052): corregir los datos de entrega de un pedido.
+  "ENTREGA_YA_NO_EDITABLE", "TELEFONO_INVALIDO", "MOTIVO_CORRECCION_INVALIDO",
 ];
 const GENERICO = mensajeDeError("NO_EXISTE_ESTE_CODIGO");
 

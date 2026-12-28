@@ -510,6 +510,8 @@ export function casoSaldoVencido(
 
 export function resumenBitacora(e: EntradaBitacora): string {
   if (e.accion === "CORREGIR_CORREO") return "Se corrigió el correo";
+  // Parte 2 (0052): el antes, el después y el motivo quedan en la fila; aquí basta el resumen.
+  if (e.accion === "CORREGIR_ENVIO") return "Corrigió los datos de entrega";
   if (e.accion === "CANCELAR_PANEL") {
     const d = e.datos_despues ?? {};
     const causa = String(d.causa ?? "");

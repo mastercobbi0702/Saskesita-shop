@@ -3,7 +3,9 @@
  *
  * `decidirRedireccion` es la regla pura que decide a dónde va cada petición:
  * sin sesión al login, con 2FA pendiente al código, y con ENFORCE_2FA el
- * personal sin factor a la página de Seguridad, sin bucle. Las consultas son
+ * personal sin factor a la página de Seguridad, sin bucle. Con sesión, /login
+ * y /registro llevan al personal activo a /panel y a la clienta a /cuenta
+ * (D1, decisión del 2026-12-23). Las consultas son
  * falsas y cuentan cuántas veces se llaman: el proxy no debe gastar red en
  * rutas que no la necesitan.
  *
@@ -131,14 +133,56 @@ describe("decidirRedireccion · login y registro con sesión", () => {
     expect(consultas.requiere2fa).toHaveBeenCalledTimes(1);
   });
 
+  it("el personal activo va de /login y /registro a /panel; la clienta, el personal dado de baja o sin fila en usuarios_admin, a /cuenta (D1)", async () => {
+    for (const ruta of ["/login", "/registro"]) {
+      const personal = consultasFalsas({ soyPersonal: true });
+      expect(await decidirRedireccion(entrada(ruta, { consultas: personal }).e), ruta).toBe("/panel");
+      expect(personal.soyPersonal).toHaveBeenCalledTimes(1);
+      // soy_personal() da falso a quien no tiene fila activa en usuarios_admin.
+      const clienta = consultasFalsas({ soyPersonal: false });
+      expect(await decidirRedireccion(entrada(ruta, { consultas: clienta }).e), ruta).toBe("/cuenta");
+    }
+  });
+
+  it("con 2FA pendiente, el personal va al código y no se pregunta si es del personal", async () => {
+    const consultas = consultasFalsas({ requiere2fa: true, soyPersonal: true });
+    expect(await decidirRedireccion(entrada("/login", { consultas }).e)).toBe("/verificar-2fa");
+    expect(consultas.soyPersonal).not.toHaveBeenCalled();
+  });
+
   it("respeta un redirect interno", async () => {
     const { e } = entrada("/login", { busqueda: "?redirect=/cuenta/puntos" });
     expect(await decidirRedireccion(e)).toBe("/cuenta/puntos");
   });
 
-  it("un redirect a otro dominio cae en /cuenta", async () => {
+  it("con un redirect interno, el personal va ahí sin consultar su rol", async () => {
+    const consultas = consultasFalsas({ soyPersonal: true });
+    const { e } = entrada("/login", { busqueda: "?redirect=%2Fpanel%2Fpedidos", consultas });
+    expect(await decidirRedireccion(e)).toBe("/panel/pedidos");
+    expect(consultas.soyPersonal).not.toHaveBeenCalled();
+  });
+
+  it("un redirect a otro dominio cae en /cuenta; al personal, en /panel", async () => {
     const { e } = entrada("/login", { busqueda: "?redirect=//evil.com" });
     expect(await decidirRedireccion(e)).toBe("/cuenta");
+    const consultas = consultasFalsas({ soyPersonal: true });
+    expect(
+      await decidirRedireccion(entrada("/login", { busqueda: "?redirect=//evil.com", consultas }).e),
+    ).toBe("/panel");
+  });
+
+  it("ENFORCE: el personal sin factor va de /login a /panel y de ahí a Seguridad, que ya no redirige (sin bucle)", async () => {
+    // Sigue las redirecciones como el navegador, con un tope para detectar un bucle.
+    for (const inicio of ["/login", "/registro"]) {
+      const consultas = consultasFalsas({ faltaEnrolar: true, soyPersonal: true });
+      const visitadas = [inicio];
+      let destino = await decidirRedireccion(entrada(inicio, { exigir2fa: true, consultas }).e);
+      while (destino && visitadas.length < 6) {
+        visitadas.push(destino);
+        destino = await decidirRedireccion(entrada(destino, { exigir2fa: true, consultas }).e);
+      }
+      expect(visitadas).toEqual([inicio, "/panel", "/panel/seguridad/2fa"]);
+    }
   });
 
   it("con 2FA pendiente lleva el redirect interno al código, y descarta el externo", async () => {
@@ -163,6 +207,12 @@ describe("decidirRedireccion · login y registro con sesión", () => {
     expect(
       await decidirRedireccion(entrada("/registro", { busqueda: "?redirect=//evil.com" }).e),
     ).toBe("/cuenta");
+    const personal = consultasFalsas({ soyPersonal: true });
+    expect(
+      await decidirRedireccion(
+        entrada("/registro", { busqueda: "?redirect=//evil.com", consultas: personal }).e,
+      ),
+    ).toBe("/panel");
     const consultas = consultasFalsas({ requiere2fa: true });
     expect(await decidirRedireccion(entrada("/registro", { consultas }).e)).toBe("/verificar-2fa");
   });

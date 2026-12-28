@@ -19,6 +19,9 @@
  *   PREFIJO                   — opcional: solo los archivos bajo esa carpeta de cada bucket.
  *                               Sin él, el bucket completo. Lo usa la prueba
  *                               (respaldo-buckets.test.ts) para bajar solo lo suyo.
+ *   BUCKETS                   — opcional: los buckets, separados por comas (la cadena «mejoras
+ *                               del panel» pide comprobantes,reembolsos,devoluciones,productos).
+ *                               Sin él, comprobantes y reembolsos.
  *
  * Un bucket que todavía no existe (reembolsos antes de aplicar la 0036) se omite con aviso.
  * Si algún archivo no baja, termina con código 2.
@@ -30,7 +33,10 @@ import { dirname, join } from "node:path";
 
 const URL = process.env.SUPABASE_URL;
 const KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-const BUCKETS = ["comprobantes", "reembolsos"];
+const POR_OMISION = ["comprobantes", "reembolsos"];
+const BUCKETS = process.env.BUCKETS
+  ? process.env.BUCKETS.split(",").map((b) => b.trim()).filter(Boolean)
+  : POR_OMISION;
 const DESTINO = process.env.DESTINO || "comprobantes_backup";
 const PREFIJO = process.env.PREFIJO || "";
 
@@ -112,7 +118,7 @@ async function respaldarBucket(bucket) {
 
 async function main() {
   const host = URL.replace(/^https?:\/\//, "").split(".")[0];
-  console.log(`Respaldando ${BUCKETS.join(" y ")} de ${host} → ${DESTINO}/`);
+  console.log(`Respaldando ${BUCKETS.join(", ").replace(/, ([^,]*)$/, " y $1")} de ${host} → ${DESTINO}/`);
   let faltan = 0;
   for (const bucket of BUCKETS) {
     const { total, bajados } = await respaldarBucket(bucket);

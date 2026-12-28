@@ -2,12 +2,14 @@ import type { Metadata, Viewport } from "next";
 import Image from "next/image";
 import { redirect } from "next/navigation";
 import { obtenerUsuarioAdmin } from "@/lib/auth/roles";
+import { puedeAcceder } from "@/lib/auth/permisos";
 import { leerAlertasPanel } from "@/lib/datos/alertas-panel";
 import { menuPara } from "@/lib/panel/menu";
 import { createClient } from "@/lib/supabase/server";
 import { BannerAlertas } from "./_componentes/banner-alertas";
 import { BarraInferior } from "./_componentes/barra-inferior";
 import { BotonCerrarSesion } from "./_componentes/boton-cerrar-sesion";
+import { CajaBusqueda } from "./_componentes/caja-busqueda";
 import { ConfirmacionesPanel } from "./_componentes/confirmacion";
 import { NavPanel } from "./_componentes/nav-panel";
 import { RefrescarAlVolver } from "./_componentes/refrescar-al-volver";
@@ -78,10 +80,18 @@ export default async function LayoutPanel({ children }: { children: React.ReactN
         </div>
       </aside>
 
-      <main id="contenido" tabIndex={-1} className="flex-1 px-5 pb-28 pt-6 md:px-8 md:py-8">
-        {alertas ? <BannerAlertas lectura={alertas} /> : null}
-        {children}
-      </main>
+      <div className="flex flex-1 flex-col">
+        {/* Parte 1 (0051): la caja de búsqueda va fuera de #contenido (las páginas tienen su propio role="search"). */}
+        {puedeAcceder(admin.rol, "pedidos") ? (
+          <div className="border-b border-linea bg-white px-5 py-3 md:px-8">
+            <CajaBusqueda />
+          </div>
+        ) : null}
+        <main id="contenido" tabIndex={-1} className="flex-1 px-5 pb-28 pt-6 md:px-8 md:py-8">
+          {alertas ? <BannerAlertas lectura={alertas} /> : null}
+          {children}
+        </main>
+      </div>
 
       <BarraInferior barra={menu.barra} mas={menu.mas} />
       <RefrescarAlVolver />

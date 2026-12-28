@@ -12,7 +12,7 @@ import {
 import { hoyEnTienda } from "@/lib/checkout/entrega";
 import { conFallo } from "@/lib/errores/codigos";
 import { avisoCierreTardio, cierreACampo, cierreDesdeCampo } from "@/lib/preventas/estado";
-import { validarProducto } from "@/lib/productos/validar";
+import { ERROR_VARIANTE_REPETIDA, validarProducto, varianteRepetida } from "@/lib/productos/validar";
 import type { AnticipoPct, EstadoProducto } from "@/types/database";
 import type { CategoriaOpcion } from "@/lib/datos/productos-admin";
 import type { OpcionEtiqueta } from "@/lib/datos/etiquetas-admin";
@@ -41,6 +41,8 @@ import { faltaParaPublicar, textoFaltantes } from "@/lib/productos/publicar";
 const CLASE_INPUT =
   "w-full rounded-[10px] border border-linea px-3 py-2 text-sm text-tinta outline-none focus:border-rosa-vivo";
 const CLASE_LABEL = "mb-1.5 block text-xs uppercase tracking-wider text-gris";
+/** D2: talla y color de la variante que repite a otra (el borde de `border-linea` pasa a rojo). */
+const CLASE_INPUT_REPETIDA = CLASE_INPUT.replace("border-linea", "border-rojo");
 
 /** Estado de una fila de variante en el formulario. */
 interface FilaVariante {
@@ -352,6 +354,11 @@ export function FormularioProducto({
     const clasificacion = prepararClasificacion(payload.clasificacion);
     return clasificacion.ok ? null : clasificacion.error;
   }
+
+  // D2: con el aviso de variante repetida se marca la fila que repite; al corregirla deja de marcarse.
+  const filaRepetida = error === ERROR_VARIANTE_REPETIDA ? varianteRepetida(variantes) : -1;
+  const marcaRepetida = (i: number) =>
+    i === filaRepetida ? ({ "aria-invalid": true, "aria-describedby": "error-producto" } as const) : {};
 
   // Spec panel-hoy §6: qué le falta para publicarse y la vista previa de la tienda.
   const faltan = faltaParaPublicar({ imagenes, paisOrigen });
@@ -784,10 +791,10 @@ export function FormularioProducto({
               </tr>
             </thead>
             <tbody>
-              {variantes.map((f) => (
+              {variantes.map((f, i) => (
                 <tr
                   key={f.clave}
-                  className="border-b border-linea last:border-0"
+                  className={`border-b border-linea last:border-0${i === filaRepetida ? " bg-[#fbedec]" : ""}`}
                 >
                   <td className="px-2 py-2">
                     <input
@@ -797,8 +804,9 @@ export function FormularioProducto({
                         actualizarFila(f.clave, "talla", e.target.value)
                       }
                       disabled={pendiente}
-                      className={CLASE_INPUT}
+                      className={i === filaRepetida ? CLASE_INPUT_REPETIDA : CLASE_INPUT}
                       placeholder="—"
+                      {...marcaRepetida(i)}
                     />
                   </td>
                   <td className="px-2 py-2">
@@ -809,8 +817,9 @@ export function FormularioProducto({
                         actualizarFila(f.clave, "color", e.target.value)
                       }
                       disabled={pendiente}
-                      className={CLASE_INPUT}
+                      className={i === filaRepetida ? CLASE_INPUT_REPETIDA : CLASE_INPUT}
                       placeholder="—"
+                      {...marcaRepetida(i)}
                     />
                   </td>
                   <td className="px-2 py-2">
@@ -1116,7 +1125,10 @@ export function FormularioProducto({
       <VistaPreviaProducto producto={vistaPrevia} especificaciones={especificaciones} />
 
       {error ? (
-        <p className="mb-4 rounded-[10px] border border-rojo/40 bg-[#fbedec] px-4 py-3 text-sm text-rojo">
+        <p
+          id="error-producto"
+          className="mb-4 rounded-[10px] border border-rojo/40 bg-[#fbedec] px-4 py-3 text-sm text-rojo"
+        >
           {error}
         </p>
       ) : null}

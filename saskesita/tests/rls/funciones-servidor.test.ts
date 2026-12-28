@@ -35,7 +35,7 @@ const SERVIDOR_3E = [
 ];
 /** Las 3 de servidor de 3f (mapa §3.3); programar_recordatorios es [C] pero conserva service_role (enmienda 2). */
 const SERVIDOR_3F = ["tomar_avisos", "marcar_aviso", "programar_recordatorios"];
-const PANEL_3C = ["reenviar_enlace_pedido", "corregir_correo_pedido"];
+const PANEL_3C = ["reenviar_enlace_pedido", "corregir_correo_pedido", "corregir_envio_pedido"];
 /** previsualizar_cupon(p_codigo, …) es pública por diseño (0025): su p_codigo es un cupón, no un código de acceso. */
 const PUBLICAS_CON_P_CODIGO = ["previsualizar_cupon"];
 
@@ -127,7 +127,7 @@ describe.skipIf(!HAY_DB)("RLS · catálogo de funciones de servidor (fase 3c)", 
 
   it("las de panel de 3c: authenticated sí (revisan el rol adentro); anon no", async () => {
     const { rows } = await c.query<Fila>(`${PRIVILEGIOS} and p.proname = any($1)`, [PANEL_3C]);
-    expect(rows).toHaveLength(2);
+    expect(rows).toHaveLength(3);
     expect(rows.filter((r) => r.anon || !r.autenticada)).toEqual([]);
   });
 
