@@ -10,6 +10,7 @@ import {
   armarTarjetas,
   COLAS,
   colasVisibles,
+  cuantoLleva,
   enlaceWhatsAppPago,
   TARJETAS,
   textoResumen,
@@ -228,5 +229,63 @@ describe("textos", () => {
       "No tienes pendientes. Hoy: 4 pedidos nuevos, 1 comprobante aprobado y 5 paquetes enviados.",
     );
     expect(textoResumen(null)).toBe("No tienes pendientes.");
+  });
+});
+
+// P4·T8 · el caso de «Mensajes sin contestar» (diseño 11; contrato 5.10).
+describe("el caso de «Mensajes sin contestar»", () => {
+  const sinContestar = (desde: string | null) =>
+    cola("mensajes_sin_contestar", 3, {
+      rojos: 1,
+      caso: { id: "c9", etiqueta: null, desde, vence: null, telefono: null },
+    });
+
+  it("cuantoLleva es antiguedad sin «hace»", () => {
+    expect(cuantoLleva(hace(0.5), AHORA)).toBe("30 min");
+    expect(cuantoLleva(hace(5), AHORA)).toBe("5 h");
+    expect(cuantoLleva(hace(30), AHORA)).toBe("1 día");
+    expect(cuantoLleva(hace(73), AHORA)).toBe("3 días");
+    // Un reloj adelantado no da minutos negativos (como antiguedad).
+    expect(cuantoLleva(hace(-1), AHORA)).toBe("0 min");
+  });
+
+  it("dice cuánto lleva el más viejo y enlaza a su conversación, para la administradora y la auxiliar", () => {
+    for (const rol of ["administradora", "auxiliar"] as const) {
+      const [t] = armarTarjetas([sinContestar(hace(5))], rol, AHORA);
+      expect(t, rol).toMatchObject({
+        clave: "mensajes",
+        titulo: "Mensajes sin contestar",
+        accion: "Ver",
+        href: "/panel/mensajes?filtro=sin_contestar",
+        total: 3,
+        semaforo: "rojo",
+        detalle: "3 sin contestar",
+      });
+      expect(t.caso, rol).toEqual({ texto: "el más viejo lleva 5 h", href: "/panel/mensajes/c9", whatsapp: null });
+    }
+  });
+
+  it("al almacén no le enlaza la conversación (Mensajes no es suyo)", () => {
+    const [t] = armarTarjetas([sinContestar(hace(49))], "almacen", AHORA);
+    expect(t.caso).toEqual({ texto: "el más viejo lleva 2 días", href: null, whatsapp: null });
+  });
+
+  it("los casos de pedido y de producto dicen y enlazan lo mismo que antes del chat", () => {
+    const caso = { etiqueta: "SK-01019", desde: hace(49), vence: null, telefono: null };
+    const pedido = (rol: "administradora" | "auxiliar" | "almacen") =>
+      armarTarjetas([cola("comprobantes", 1, { caso: { id: "p1", ...caso } })], rol, AHORA)[0].caso;
+    expect(pedido("administradora")).toEqual({ texto: "el más viejo: SK-01019, hace 2 días", href: "/panel/pedidos/p1", whatsapp: null });
+    expect(pedido("auxiliar")?.href).toBe("/panel/pedidos/p1");
+    expect(pedido("almacen")?.href).toBeNull();
+
+    const producto = (rol: "administradora" | "auxiliar" | "almacen") =>
+      armarTarjetas([cola("sin_foto", 1, { caso: { id: "x1", ...caso, etiqueta: "Figura" } })], rol, AHORA)[0].caso;
+    expect(producto("administradora")).toEqual({
+      texto: "el más viejo: Figura, hace 2 días",
+      href: "/panel/productos/x1/editar",
+      whatsapp: null,
+    });
+    expect(producto("auxiliar")?.href).toBeNull();
+    expect(producto("almacen")?.href).toBeNull();
   });
 });
