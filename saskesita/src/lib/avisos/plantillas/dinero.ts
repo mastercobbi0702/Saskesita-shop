@@ -270,7 +270,7 @@ export const devolucion_rechazada: Plantilla = (r) => {
       titulo: "Revisamos tu reclamación",
       parrafos: [
         `Tu reclamación no procede: ${cerrarFrase(explicacion)}`,
-        "Si ya nos mandaste tus piezas, te escribimos por WhatsApp para regresártelas sin costo para ti.",
+        "Si ya nos mandaste tus piezas, te escribimos para regresártelas sin costo para ti.",
         PROFECO_DESACUERDO,
       ],
     };

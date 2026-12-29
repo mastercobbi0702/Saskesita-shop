@@ -623,3 +623,35 @@ describe("procesarAvisos · los correos del chat (0053, P5·T2)", () => {
     expect(`${cuerpo.html}${cuerpo.text}`).not.toContain("skp_");
   });
 });
+
+// P5·T3 (diseño 13.3, «Cómo lleva cada correo al chat»; 15.1): el recordatorio de quien ya no puede
+// subir lleva «Escribir un mensaje»: a #mensajes con su enlace propio o, si el pedido es de una cuenta,
+// a «Mi cuenta → Mensajes» con su pedido.
+describe("procesarAvisos · botonChat del recordatorio sin subida (0053, P5·T3)", () => {
+  const sinSubida = (cambios: Partial<Render> = {}) =>
+    aviso({
+      tipo: "recordatorio_pago",
+      datos: { pago_id: "pg1", sin_subida: true },
+      render: renderCompleto({ tipo: "recordatorio_pago", datos: { pago_id: "pg1", sin_subida: true }, ...cambios }),
+    });
+
+  it("de invitada: «Escribir un mensaje» con su enlace propio y #mensajes, en lugar de «Ver mi pedido»", async () => {
+    crearClienteAdminMock.mockReturnValue(fakeAdmin([sinSubida()]));
+    const f = resend(200);
+    expect(await procesarAvisos()).toEqual({ enviados: 1, fallidos: 0 });
+    const { html, text } = cuerpoDe(f);
+    expect(text).toContain(`Escribir un mensaje: ${SITIO}/p/${TOKEN_41}#mensajes`);
+    expect(html).toContain(`href="${SITIO}/p/${TOKEN_41}#mensajes"`);
+    expect(text).not.toContain("Ver mi pedido");
+  });
+
+  it("con con_cuenta: a /cuenta/mensajes?pedido=… y el correo no trae /p/", async () => {
+    crearClienteAdminMock.mockReturnValue(fakeAdmin([sinSubida({ con_cuenta: true })]));
+    const f = resend(200);
+    expect(await procesarAvisos()).toEqual({ enviados: 1, fallidos: 0 });
+    const { html, text } = cuerpoDe(f);
+    expect(text).toContain(`Escribir un mensaje: ${SITIO}/cuenta/mensajes?pedido=SK-01023`);
+    expect(html).toContain(`href="${SITIO}/cuenta/mensajes?pedido=SK-01023"`);
+    expect(`${html}${text}`).not.toContain("/p/");
+  });
+});

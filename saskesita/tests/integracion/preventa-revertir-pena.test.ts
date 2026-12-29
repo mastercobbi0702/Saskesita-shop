@@ -442,7 +442,7 @@ describe.skipIf(!HAY_DB)("3d · reversa de la pena (0036 §D6)", () => {
       expect(aviso.datos).not.toHaveProperty("vence_en");
       const correo = PLANTILLAS.comprobante_rechazado(aviso.render, "https://saskesitashop.com.mx");
       expect(correo.asunto).toMatch(/^Revisamos tu comprobante/);
-      expect(correo.parrafos.join(" ")).toContain("escríbenos por WhatsApp con tu comprobante: te devolvemos tu dinero.");
+      expect(correo.parrafos.join(" ")).toContain("escríbenos un mensaje con una captura de tu comprobante: te devolvemos tu dinero.");
       expect(correo.parrafos.join(" ")).not.toMatch(/sube otro|CLABE/i);
 
       // El panel lo vuelve a adjuntar (ya abierto: no pasa por la reversa) y lo registra: sigue tarde.
