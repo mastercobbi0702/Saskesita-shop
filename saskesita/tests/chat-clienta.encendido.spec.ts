@@ -12,12 +12,23 @@ import AxeBuilder from "@axe-core/playwright";
 import { test, expect } from "./fixtures";
 import { entrarPorPantalla, nuevoContexto } from "./helpers/acceso";
 import { borrarFotosChatDePrueba } from "./helpers/chat";
-import { adjuntar, contestarDesdeLaBase, conversacionDe, escribirYEnviar, seccionMensajes } from "./helpers/chat-e2e";
+import {
+  adjuntar,
+  contestarDesdeLaBase,
+  contestarEnPanel,
+  conversacionDe,
+  escribirYEnviar,
+  filaBandeja,
+  mensajesPanel,
+  seccionMensajes,
+} from "./helpers/chat-e2e";
 import { crearUsuario } from "./helpers/clientes";
 import { apagarTienda, encenderTienda } from "./helpers/encendido";
 import { credencialesPresentes } from "./helpers/entorno";
 import { consultaPg, pedidoConToken } from "./helpers/pedido-confiable";
 import { asegurarConfig, limpiarTodo } from "./helpers/siembra";
+import { HAY_SESION_ADMIN } from "./helpers/panel-cobro";
+import { abrirDuena, ir } from "./helpers/simulacion";
 
 test.describe.configure({ mode: "serial" });
 
@@ -157,5 +168,88 @@ test.describe("E2E · «Mi cuenta → Mensajes» con la tienda encendida", () =>
       await expect(visor).toBeHidden();
     });
     await contexto.close();
+  });
+
+  // P4·T10 · 15.2-1, la parte de la dueña: ve el contador y «Sobre el pedido», contesta desde el panel y Ana lo
+  // lee en menos de 15 s sin recargar, firmado «Saskesita» (nunca el nombre de quien contestó).
+  test("la dueña ve el mensaje de Ana en el panel, con su pedido y su foto, contesta, y Ana lo lee sin recargar (15.2-1)", async ({
+    browser,
+  }) => {
+    test.skip(!HAY_SESION_ADMIN, "Sin sesión de admin (auth.setup): se omite.");
+    test.setTimeout(180_000);
+    const ana = await crearUsuario();
+    const p = await pedidoConToken({ sb: ana.sb });
+    const contexto = await nuevoContexto(browser);
+    const page = await contexto.newPage();
+    const duena = await abrirDuena(browser);
+    try {
+      await entrarPorPantalla(page, ana.email, ana.password);
+      const seccion = seccionMensajes(page);
+      const registro = seccion.getByRole("log");
+
+      await page.goto(`/cuenta/mensajes?pedido=${encodeURIComponent(p.numero)}`);
+      await adjuntar(page, [foto("caja.png")]);
+      await expect(seccion.getByText("Lista", { exact: true })).toBeVisible();
+      await escribirYEnviar(page, "La caja llegó golpeada, ¿qué hago? (e2e P4)");
+      const conversacionId = await conversacionDe({ clienteId: ana.clienteId! });
+      expect(conversacionId, "la conversación es de la cuenta").not.toBeNull();
+      conversaciones.push(conversacionId!);
+
+      await test.step("el menú del panel cuenta las conversaciones sin leer", async () => {
+        await expect(async () => {
+          const [{ n }] = await consultaPg<{ n: number }>(
+            "select count(*)::int as n from public.conversaciones where tienda_sin_leer_desde is not null",
+          );
+          expect(n).toBeGreaterThan(0);
+          await ir(duena.page, "/panel");
+          await expect(
+            duena.page
+              .getByRole("navigation", { name: "Secciones del panel" })
+              .getByRole("link", { name: `Mensajes, ${n} sin leer`, exact: true }),
+          ).toBeVisible({ timeout: 3_000 });
+        }).toPass({ timeout: 45_000 });
+      });
+
+      await test.step("en la bandeja y en la conversación: el texto, «Sobre el pedido» y la foto", async () => {
+        // Por su correo: la base compartida puede tener más de 25 esperando antes que ella.
+        await ir(duena.page, `/panel/mensajes?q=${encodeURIComponent(ana.email)}`);
+        await filaBandeja(duena.page, conversacionId!).click();
+        await duena.page.waitForURL((u) => u.pathname === `/panel/mensajes/${conversacionId}`);
+        const lista = mensajesPanel(duena.page);
+        await expect(lista.getByText("La caja llegó golpeada, ¿qué hago? (e2e P4)")).toBeVisible();
+        await expect(lista.getByRole("link", { name: `Sobre el pedido ${p.numero}` })).toHaveAttribute(
+          "href",
+          `/panel/pedidos/${p.id}`,
+        );
+        const miniatura = lista.getByRole("img", { name: "Foto 1 de 1" });
+        await expect(miniatura).toHaveAttribute("src", /^\/panel\/mensajes\/foto\/[0-9a-f-]{36}$/);
+        await expect
+          .poll(() => miniatura.evaluate((i: HTMLImageElement) => i.naturalWidth), { timeout: 15_000 })
+          .toBeGreaterThan(0);
+      });
+
+      await test.step("la dueña contesta y Ana lo lee en menos de 15 s, sin recargar, firmado «Saskesita»", async () => {
+        await page.evaluate(() => {
+          (window as Window & { sinRecargar?: boolean }).sinRecargar = true;
+        });
+        await contestarEnPanel(duena.page, "Lo sentimos mucho. Mándanos una foto de la caja por fuera. (e2e P4)");
+        await expect(registro.getByText("Lo sentimos mucho. Mándanos una foto de la caja por fuera. (e2e P4)")).toBeVisible({
+          timeout: 15_000,
+        });
+        await expect(registro.getByText("Saskesita", { exact: true }).last()).toBeVisible();
+        expect(await page.evaluate(() => (window as Window & { sinRecargar?: boolean }).sinRecargar)).toBe(true);
+        // Lo del panel no llega a la tienda web (P4-3): ni «contestó» ni el nombre de quien contestó.
+        const [{ nombre }] = await consultaPg<{ nombre: string }>(
+          `select ua.nombre from public.mensajes m join public.usuarios_admin ua on ua.id = m.personal_id
+            where m.conversacion_id = $1 and m.autor = 'tienda' order by m.id desc limit 1`,
+          [conversacionId],
+        );
+        await expect(seccion.getByText(/contestó/)).toHaveCount(0);
+        expect(await page.content()).not.toContain(nombre);
+      });
+    } finally {
+      await duena.contexto.close();
+      await contexto.close();
+    }
   });
 });

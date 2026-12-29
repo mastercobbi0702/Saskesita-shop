@@ -52,3 +52,49 @@ export async function conversacionDe(o: { clienteId?: string; pedidoId?: string 
   );
   return filas[0]?.id ?? null;
 }
+
+// P4·T10
+const contenidoPanel = (page: Page) => page.locator("#contenido");
+
+/** La lista de mensajes (role="log") dentro de #contenido. */
+export function mensajesPanel(page: Page): Locator {
+  return contenidoPanel(page).getByRole("log");
+}
+
+/** El renglón de la bandeja que enlaza a esa conversación. */
+export function filaBandeja(page: Page, conversacionId: string): Locator {
+  return contenidoPanel(page).locator(`a[href="/panel/mensajes/${conversacionId}"]`);
+}
+
+/** Escribe en «Tu mensaje» (dentro de #contenido), pulsa «Enviar» y espera el mensaje en la lista. */
+export async function contestarEnPanel(page: Page, texto: string): Promise<void> {
+  const caja = contenidoPanel(page).getByRole("textbox", { name: "Tu mensaje" });
+  await caja.fill(texto);
+  await contenidoPanel(page).getByRole("button", { name: "Enviar", exact: true }).click();
+  await expect(caja).toHaveValue("", { timeout: 15_000 });
+  await expect(mensajesPanel(page).getByText(texto)).toBeVisible();
+}
+
+/** Agrega fotos con el input de «Agregar fotos» (dentro de #contenido) y espera a que «Enviar» se habilite. */
+export async function adjuntarEnPanel(
+  page: Page,
+  archivos: { name: string; mimeType: string; buffer: Buffer }[],
+): Promise<void> {
+  await contenidoPanel(page).locator('input[type="file"]').setInputFiles(archivos);
+  await expect(contenidoPanel(page).getByText("Subiendo…")).toHaveCount(0, { timeout: 30_000 });
+  await expect(contenidoPanel(page).getByRole("button", { name: "Enviar", exact: true })).toBeEnabled();
+}
+
+/** _chat_registrar_mensaje como postgres, del lado de la clienta: el mismo efecto que escribir en la tienda web. */
+export async function escribeLaClienta(o: {
+  conversacionId: string;
+  texto: string;
+  pedidoId?: string | null;
+}): Promise<number> {
+  const [f] = await consultaPg<{ r: { ok: boolean; mensaje_id?: number; error?: string } }>(
+    "select public._chat_registrar_mensaje($1::uuid, 'clienta', null, null, $2::uuid, $3, '{}'::uuid[], 0) as r",
+    [o.conversacionId, o.pedidoId ?? null, o.texto],
+  );
+  if (!f.r.ok) throw new Error(`escribeLaClienta: ${f.r.error}`);
+  return Number(f.r.mensaje_id);
+}
