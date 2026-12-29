@@ -252,3 +252,74 @@ export async function rpcEn<T = unknown>(
     return { data: null, error: (e as Error).message };
   }
 }
+
+// P1·T3
+export function accesoChat(o: { numero: string | null; token?: string | null; authUid?: string | null }): {
+  p_numero: string | null;
+  p_token: string | null;
+  p_auth_uid: string | null;
+} {
+  return { p_numero: o.numero, p_token: o.token ?? null, p_auth_uid: o.authUid ?? null };
+}
+
+type RpcSinTipos = {
+  rpc(fn: string, args: Record<string, unknown>): PromiseLike<{ data: unknown; error: { message: string } | null }>;
+};
+
+/** `fn` dentro de `c` (con `rpcEn`) o, sin `c`, por la API con `sb`. Un error de Postgres lanza. */
+async function llamarChat<T>(
+  c: Client | undefined,
+  quien: QuienLlama,
+  sb: unknown,
+  fn: string,
+  args: Record<string, unknown>,
+): Promise<T> {
+  if (c) {
+    const r = await rpcEn<T>(c, quien, fn, args);
+    if (r.error) throw new Error(`${fn}: ${r.error}`);
+    return r.data as T;
+  }
+  const r = await (sb as RpcSinTipos).rpc(fn, args);
+  if (r.error) throw new Error(`${fn}: ${r.error.message}`);
+  return r.data as T;
+}
+
+/**
+ * autorizar_foto_clienta → sube con el service role → registrar_foto_clienta. Con `c`, las dos
+ * funciones corren en esa transacción (la tienda encendida con `encenderEn`) y solo el archivo
+ * queda fuera de ella; sin `c`, van por la API del service role. El archivo se anota para
+ * `borrarFotosChatDePrueba`.
+ */
+export async function subirFotoClienta(
+  o: {
+    numero: string | null;
+    token?: string | null;
+    authUid?: string | null;
+    mime?: MimeFoto;
+    bytes?: Buffer;
+  },
+  c?: Client,
+): Promise<{ fotoId: string; ruta: string; sha256: string }> {
+  const mime = o.mime ?? "image/jpeg";
+  const bytes = o.bytes ?? bytesFoto(mime);
+  const acceso = accesoChat(o);
+  const a = await llamarChat<{ ok: boolean; ruta?: string; error?: string }>(
+    c,
+    "servidor",
+    admin(),
+    "autorizar_foto_clienta",
+    { ...acceso, p_mime: mime, p_tamano: bytes.length },
+  );
+  if (!a.ok || !a.ruta) throw new Error(`autorizar_foto_clienta: ${a.error}`);
+  await subirAlDeposito(a.ruta, bytes, mime);
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  const r = await llamarChat<{ ok: boolean; foto_id?: string; error?: string }>(
+    c,
+    "servidor",
+    admin(),
+    "registrar_foto_clienta",
+    { ...acceso, p_ruta: a.ruta, p_sha256: sha256 },
+  );
+  if (!r.ok || !r.foto_id) throw new Error(`registrar_foto_clienta: ${r.error}`);
+  return { fotoId: r.foto_id, ruta: a.ruta, sha256 };
+}

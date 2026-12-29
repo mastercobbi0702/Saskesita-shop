@@ -3017,6 +3017,16 @@ export type Database = {
         }
         Returns: Json
       }
+      autorizar_foto_clienta: {
+        Args: {
+          p_auth_uid: string
+          p_mime: string
+          p_numero: string
+          p_tamano: number
+          p_token: string
+        }
+        Returns: Json
+      }
       autorizar_subida_comprobante: {
         Args: {
           p_auth_uid: string
@@ -3231,6 +3241,18 @@ export type Database = {
         }
         Returns: Json
       }
+      enviar_mensaje_clienta: {
+        Args: {
+          p_auth_uid: string
+          p_fotos: string[]
+          p_numero: string
+          p_pedido_numero: string
+          p_texto: string
+          p_token: string
+          p_visto_hasta: number
+        }
+        Returns: Json
+      }
       es_admin: { Args: never; Returns: boolean }
       es_administradora: { Args: never; Returns: boolean }
       es_personal: {
@@ -3244,6 +3266,15 @@ export type Database = {
       extender_plazos_masivo: {
         Args: { p_horas: number; p_motivo: string }
         Returns: number
+      }
+      foto_clienta: {
+        Args: {
+          p_auth_uid: string
+          p_foto_id: string
+          p_numero: string
+          p_token: string
+        }
+        Returns: Json
       }
       iniciar_plazo_liquidacion: { Args: { p_pago_id: string }; Returns: Json }
       liberar_reservas_vencidas: { Args: never; Returns: number }
@@ -3288,7 +3319,26 @@ export type Database = {
         Args: { p_pedido_id: string }
         Returns: Json
       }
+      marcar_leida_clienta: {
+        Args: {
+          p_auth_uid: string
+          p_hasta_id: number
+          p_numero: string
+          p_token: string
+        }
+        Returns: Json
+      }
       marcar_preventa_lista: { Args: { p_pedido_id: string }; Returns: Json }
+      mensajes_clienta: {
+        Args: {
+          p_antes_id?: number
+          p_auth_uid: string
+          p_desde_id?: number
+          p_numero: string
+          p_token: string
+        }
+        Returns: Json
+      }
       mi_pedido: {
         Args: { p_auth_uid: string; p_numero: string; p_token: string }
         Returns: Json
@@ -3489,6 +3539,16 @@ export type Database = {
           p_opcion: string
           p_telefono_coincide: boolean
           p_titular: string
+        }
+        Returns: Json
+      }
+      registrar_foto_clienta: {
+        Args: {
+          p_auth_uid: string
+          p_numero: string
+          p_ruta: string
+          p_sha256: string
+          p_token: string
         }
         Returns: Json
       }

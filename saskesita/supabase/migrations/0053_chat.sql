@@ -421,6 +421,345 @@ revoke all on function public._chat_registrar_mensaje(uuid, text, uuid, uuid, uu
 comment on function public._chat_registrar_mensaje(uuid, text, uuid, uuid, uuid, text, uuid[], bigint) is
   '0053: registra un mensaje de la clienta o de la tienda: texto, fotos, límite, marcas de la ronda y aviso al otro lado.';
 
+-- ── §4 · Funciones de la clienta
+create or replace function public.mensajes_clienta(p_numero text, p_token text, p_auth_uid uuid,
+                                                   p_desde_id bigint default null, p_antes_id bigint default null)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_acc  jsonb;
+  v_conv uuid;
+  v_c    public.conversaciones%rowtype;
+  v_ids  bigint[];
+  v_hay  boolean := false;
+begin
+  perform public._solo_servidor();
+  if not coalesce((public._config('pedido_confiable')->>'activo')::boolean, false) then
+    return jsonb_build_object('ok', false, 'error', 'CHAT_NO_DISPONIBLE');
+  end if;
+  v_acc := public._chat_conversacion_clienta(p_numero, p_token, p_auth_uid, false);
+  if not (v_acc->>'ok')::boolean then
+    return v_acc;
+  end if;
+  v_conv := (v_acc->>'conversacion_id')::uuid;
+  if v_conv is null then
+    return jsonb_build_object('ok', true, 'conversacion', null, 'mensajes', '[]'::jsonb, 'hay_anteriores', false);
+  end if;
+  select c.* into v_c from public.conversaciones c where c.id = v_conv;
+
+  -- Páginas de 50 en orden ascendente; si llegan los dos, gana p_desde_id.
+  if p_desde_id is not null then
+    select coalesce(array_agg(x.id order by x.id), '{}') into v_ids
+      from (select m.id from public.mensajes m
+             where m.conversacion_id = v_conv and m.id > p_desde_id
+             order by m.id limit 50) x;
+  else
+    select coalesce(array_agg(x.id order by x.id), '{}') into v_ids
+      from (select m.id from public.mensajes m
+             where m.conversacion_id = v_conv and (p_antes_id is null or m.id < p_antes_id)
+             order by m.id desc limit 50) x;
+    v_hay := cardinality(v_ids) > 0
+             and exists (select 1 from public.mensajes m where m.conversacion_id = v_conv and m.id < v_ids[1]);
+  end if;
+
+  return jsonb_build_object(
+    'ok', true,
+    'conversacion', jsonb_build_object(
+      'id', v_c.id,
+      'estado', v_c.estado,
+      'sin_leer', (select count(*)::int from public.mensajes m
+                    where m.conversacion_id = v_conv and m.autor = 'tienda' and m.id > v_c.clienta_leyo_hasta),
+      'fotos_usadas', public._chat_fotos_vivas(v_conv),
+      'clienta_escribio', exists (select 1 from public.mensajes m
+                                   where m.conversacion_id = v_conv and m.autor = 'clienta')),
+    'mensajes', coalesce((
+      select jsonb_agg(jsonb_build_object(
+               'id', m.id,
+               'autor', m.autor,
+               'firma', case when m.autor = 'tienda' then 'Saskesita' end,
+               'texto', m.texto,
+               'creado_en', m.creado_en,
+               'pedido_numero', pe.numero,
+               'fotos', coalesce((select jsonb_agg(f.id order by f.subida_en, f.id)
+                                    from public.mensajes_fotos f where f.mensaje_id = m.id), '[]'::jsonb))
+             order by m.id)
+        from public.mensajes m
+        left join public.pedidos pe on pe.id = m.pedido_id
+       where m.conversacion_id = v_conv and m.id = any(v_ids)), '[]'::jsonb),
+    'hay_anteriores', v_hay);
+end;
+$$;
+revoke all on function public.mensajes_clienta(text, text, uuid, bigint, bigint)
+  from public, anon, authenticated, service_role;
+grant execute on function public.mensajes_clienta(text, text, uuid, bigint, bigint) to service_role;
+comment on function public.mensajes_clienta(text, text, uuid, bigint, bigint) is
+  '0053: la conversación de la clienta y una página de 50 mensajes, con la firma de la tienda y sin el personal.';
+
+create or replace function public.enviar_mensaje_clienta(p_numero text, p_token text, p_auth_uid uuid,
+                                                         p_pedido_numero text, p_texto text, p_fotos uuid[],
+                                                         p_visto_hasta bigint)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  v_acc    jsonb;
+  v_conv   uuid;
+  v_pedido uuid;
+begin
+  perform public._solo_servidor();
+  if not coalesce((public._config('pedido_confiable')->>'activo')::boolean, false) then
+    return jsonb_build_object('ok', false, 'error', 'CHAT_NO_DISPONIBLE');
+  end if;
+  -- Sin fotos crea la conversación; con fotos ya debe existir (las autorizó autorizar_foto_clienta).
+  v_acc := public._chat_conversacion_clienta(p_numero, p_token, p_auth_uid, coalesce(cardinality(p_fotos), 0) = 0);
+  if not (v_acc->>'ok')::boolean then
+    return v_acc;
+  end if;
+  v_conv := (v_acc->>'conversacion_id')::uuid;
+  if v_conv is null then
+    return jsonb_build_object('ok', false, 'error', 'CHAT_FOTO_VENCIDA');
+  end if;
+
+  -- El pedido marcado: de la cuenta y sin borrar, o el de la invitada. Nulo o '' es «ninguno».
+  if coalesce(p_pedido_numero, '') <> '' then
+    if v_acc->>'cliente_id' is not null then
+      select pe.id into v_pedido from public.pedidos pe
+       where pe.numero = p_pedido_numero
+         and pe.cliente_id = (v_acc->>'cliente_id')::uuid
+         and pe.eliminado_en is null;
+    else
+      select pe.id into v_pedido from public.pedidos pe
+       where pe.numero = p_pedido_numero and pe.id = (v_acc->>'pedido_id')::uuid;
+    end if;
+    if v_pedido is null then
+      return jsonb_build_object('ok', false, 'error', 'CHAT_PEDIDO_AJENO');
+    end if;
+  end if;
+
+  return public._chat_registrar_mensaje(v_conv, 'clienta', null, (v_acc->>'acceso_id')::uuid, v_pedido,
+                                        p_texto, p_fotos, p_visto_hasta);
+end;
+$$;
+revoke all on function public.enviar_mensaje_clienta(text, text, uuid, text, text, uuid[], bigint)
+  from public, anon, authenticated, service_role;
+grant execute on function public.enviar_mensaje_clienta(text, text, uuid, text, text, uuid[], bigint) to service_role;
+comment on function public.enviar_mensaje_clienta(text, text, uuid, text, text, uuid[], bigint) is
+  '0053: la clienta manda un mensaje: crea su conversación si no la tiene, revisa el pedido marcado y lo registra.';
+
+create or replace function public.autorizar_foto_clienta(p_numero text, p_token text, p_auth_uid uuid,
+                                                         p_mime text, p_tamano integer)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  v_acc  jsonb;
+  v_conv uuid;
+  v_ruta text;
+begin
+  perform public._solo_servidor();
+  if not coalesce((public._config('pedido_confiable')->>'activo')::boolean, false) then
+    return jsonb_build_object('ok', false, 'error', 'CHAT_NO_DISPONIBLE');
+  end if;
+  -- 1. Tipo y tamaño.
+  if p_mime is null or p_mime not in ('image/jpeg', 'image/png', 'image/webp')
+     or p_tamano is null or p_tamano not between 1 and 5242880 then
+    return jsonb_build_object('ok', false, 'error', 'CHAT_FOTO_INVALIDA');
+  end if;
+  -- 2. Acceso; crea la conversación si no la tiene.
+  v_acc := public._chat_conversacion_clienta(p_numero, p_token, p_auth_uid, true);
+  if not (v_acc->>'ok')::boolean then
+    return v_acc;
+  end if;
+  v_conv := (v_acc->>'conversacion_id')::uuid;
+  -- 3. Bloquea la conversación, en una sentencia aparte.
+  perform 1 from public.conversaciones c where c.id = v_conv for update;
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'CHAT_NO_EXISTE');
+  end if;
+  -- 4. Tope de 50 fotos vivas, de los dos lados.
+  if public._chat_fotos_vivas(v_conv) >= 50 then
+    return jsonb_build_object('ok', false, 'error', 'CHAT_FOTOS_TOPE');
+  end if;
+  -- 5. Cuota en MB de todas las clientas desde las 00:00 del Centro; cada autorizada cuenta 5 MB.
+  if (select coalesce(sum(f.tamano_bytes), 0) from public.mensajes_fotos f
+       where f.subida_por = 'clienta'
+         and f.subida_en >= (date_trunc('day', now() at time zone 'America/Mexico_City')
+                             at time zone 'America/Mexico_City')) + 5242880 > 157286400 then
+    return jsonb_build_object('ok', false, 'error', 'CHAT_CUOTA_DIARIA');
+  end if;
+  -- 6. Cuota en fotos de toda la tienda web: 200 al día. Se regresa: el contador queda guardado.
+  if not public.consumir_rate_limit('chat_fotos:global', 200, 86400) then
+    return jsonb_build_object('ok', false, 'error', 'CHAT_CUOTA_DIARIA');
+  end if;
+  -- 7. La foto autorizada: la ruta la pone la base.
+  v_ruta := v_conv || '/' || gen_random_uuid() || '.'
+            || case p_mime when 'image/jpeg' then 'jpg' when 'image/png' then 'png' else 'webp' end;
+  insert into public.mensajes_fotos (conversacion_id, ruta, mime, tamano_bytes, subida_por)
+  values (v_conv, v_ruta, p_mime, 5242880, 'clienta');
+  return jsonb_build_object('ok', true, 'ruta', v_ruta);
+end;
+$$;
+revoke all on function public.autorizar_foto_clienta(text, text, uuid, text, integer)
+  from public, anon, authenticated, service_role;
+grant execute on function public.autorizar_foto_clienta(text, text, uuid, text, integer) to service_role;
+comment on function public.autorizar_foto_clienta(text, text, uuid, text, integer) is
+  '0053: autoriza una foto de la clienta (tipo, tamaño, tope de 50 y cuotas del día) y regresa la ruta donde subirla.';
+
+create or replace function public.registrar_foto_clienta(p_numero text, p_token text, p_auth_uid uuid,
+                                                         p_ruta text, p_sha256 text)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  v_acc  jsonb;
+  v_conv uuid;
+  v_foto public.mensajes_fotos%rowtype;
+  v_obj  record;
+begin
+  perform public._solo_servidor();
+  if not coalesce((public._config('pedido_confiable')->>'activo')::boolean, false) then
+    return jsonb_build_object('ok', false, 'error', 'CHAT_NO_DISPONIBLE');
+  end if;
+  -- 1. Acceso, sin crear: sin conversación no hay foto autorizada.
+  v_acc := public._chat_conversacion_clienta(p_numero, p_token, p_auth_uid, false);
+  if not (v_acc->>'ok')::boolean then
+    return v_acc;
+  end if;
+  v_conv := (v_acc->>'conversacion_id')::uuid;
+  if v_conv is null then
+    return jsonb_build_object('ok', false, 'error', 'CHAT_FOTO_VENCIDA');
+  end if;
+  -- 2. La huella.
+  if p_sha256 is null or p_sha256 !~ '^[0-9a-f]{64}$' then
+    return jsonb_build_object('ok', false, 'error', 'CHAT_FOTO_INVALIDA');
+  end if;
+  -- 3. La foto autorizada, suya, sin confirmar, sin mandar y de menos de 24 h.
+  select f.* into v_foto
+    from public.mensajes_fotos f
+   where f.ruta = p_ruta
+     and f.conversacion_id = v_conv
+     and f.subida_por = 'clienta'
+     and f.sha256 is null
+     and f.mensaje_id is null
+     and f.subida_en >= now() - interval '24 hours'
+     for update;
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'CHAT_FOTO_VENCIDA');
+  end if;
+  -- 4. El archivo en el depósito, como registrar_comprobante (0036).
+  select o.metadata->>'mimetype' as mime, (o.metadata->>'size')::bigint as tamano
+    into v_obj
+    from storage.objects o
+   where o.bucket_id = 'mensajes' and o.name = p_ruta;
+  if not found or v_obj.mime is distinct from v_foto.mime
+     or v_obj.tamano is null or v_obj.tamano not between 1 and 5242880 then
+    return jsonb_build_object('ok', false, 'error', 'CHAT_FOTO_INVALIDA');
+  end if;
+  -- 5. Confirmada, con su tamaño real.
+  update public.mensajes_fotos f set sha256 = p_sha256, tamano_bytes = v_obj.tamano where f.id = v_foto.id;
+  return jsonb_build_object('ok', true, 'foto_id', v_foto.id);
+end;
+$$;
+revoke all on function public.registrar_foto_clienta(text, text, uuid, text, text)
+  from public, anon, authenticated, service_role;
+grant execute on function public.registrar_foto_clienta(text, text, uuid, text, text) to service_role;
+comment on function public.registrar_foto_clienta(text, text, uuid, text, text) is
+  '0053: confirma una foto autorizada de la clienta con su huella, si el archivo del depósito es del tipo y tamaño correctos.';
+
+create or replace function public.marcar_leida_clienta(p_numero text, p_token text, p_auth_uid uuid,
+                                                       p_hasta_id bigint)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  v_acc  jsonb;
+  v_conv uuid;
+  v_leyo bigint;
+begin
+  perform public._solo_servidor();
+  if not coalesce((public._config('pedido_confiable')->>'activo')::boolean, false) then
+    return jsonb_build_object('ok', false, 'error', 'CHAT_NO_DISPONIBLE');
+  end if;
+  v_acc := public._chat_conversacion_clienta(p_numero, p_token, p_auth_uid, false);
+  if not (v_acc->>'ok')::boolean then
+    return v_acc;
+  end if;
+  v_conv := (v_acc->>'conversacion_id')::uuid;
+  if v_conv is null then
+    return jsonb_build_object('ok', true);
+  end if;
+  select c.clienta_leyo_hasta into v_leyo from public.conversaciones c where c.id = v_conv for update;
+  if not found then
+    return jsonb_build_object('ok', true);
+  end if;
+  v_leyo := greatest(v_leyo, least(coalesce(p_hasta_id, 0),
+                                   coalesce((select max(m.id) from public.mensajes m
+                                              where m.conversacion_id = v_conv), 0)));
+  update public.conversaciones c
+     set clienta_leyo_hasta = v_leyo,
+         clienta_sin_leer_desde = public._chat_sin_leer_desde(c.id, 'tienda', v_leyo)
+   where c.id = v_conv;
+  return jsonb_build_object('ok', true);
+end;
+$$;
+revoke all on function public.marcar_leida_clienta(text, text, uuid, bigint)
+  from public, anon, authenticated, service_role;
+grant execute on function public.marcar_leida_clienta(text, text, uuid, bigint) to service_role;
+comment on function public.marcar_leida_clienta(text, text, uuid, bigint) is
+  '0053: mueve el lado de la clienta de lo leído (6.2), sin retroceder ni pasar del último mensaje.';
+
+create or replace function public.foto_clienta(p_numero text, p_token text, p_auth_uid uuid, p_foto_id uuid)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_acc  jsonb;
+  v_ruta text;
+begin
+  perform public._solo_servidor();
+  if not coalesce((public._config('pedido_confiable')->>'activo')::boolean, false) then
+    return jsonb_build_object('ok', false, 'error', 'CHAT_NO_DISPONIBLE');
+  end if;
+  v_acc := public._chat_conversacion_clienta(p_numero, p_token, p_auth_uid, false);
+  if not (v_acc->>'ok')::boolean then
+    return v_acc;
+  end if;
+  -- De su conversación: mandada por cualquiera de los dos, o suya, pendiente y confirmada.
+  select f.ruta into v_ruta
+    from public.mensajes_fotos f
+   where f.id = p_foto_id
+     and f.conversacion_id = (v_acc->>'conversacion_id')::uuid
+     and (f.mensaje_id is not null or (f.subida_por = 'clienta' and f.sha256 is not null));
+  if v_ruta is null then
+    return jsonb_build_object('ok', false, 'error', 'SIN_ACCESO');
+  end if;
+  return jsonb_build_object('ok', true, 'ruta', v_ruta);
+end;
+$$;
+revoke all on function public.foto_clienta(text, text, uuid, uuid) from public, anon, authenticated, service_role;
+grant execute on function public.foto_clienta(text, text, uuid, uuid) to service_role;
+comment on function public.foto_clienta(text, text, uuid, uuid) is
+  '0053: la ruta de una foto que la clienta puede ver; la tienda web la firma con el service role.';
+
 -- ── Cierre
 notify pgrst, 'reload schema';
 

@@ -5,11 +5,15 @@
  * Lo que necesita la tienda encendida corre dentro de una transacción que se deshace
  * (`encenderEn`, G6). Se SALTA sin Supabase local.
  */
-import { randomUUID } from "node:crypto";
-import type { Client } from "pg";
+import { createHash, randomUUID } from "node:crypto";
+import { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { RUTA_FOTO } from "@/lib/chat/reglas";
 import {
+  accesoChat,
   avisosChat,
+  borrarFotosChatDePrueba,
+  bytesFoto,
   conversacion,
   encenderEn,
   fijarMarcas,
@@ -18,10 +22,13 @@ import {
   sembrarConversacion,
   sembrarFoto,
   sembrarMensaje,
+  subirAlDeposito,
+  subirFotoClienta,
 } from "../helpers/chat";
-import { crearUsuario, type UsuarioPrueba } from "../helpers/clientes";
+import { admin, crearAdmin, crearUsuario, type UsuarioPrueba } from "../helpers/clientes";
 import { credencialesPresentes } from "../helpers/entorno";
-import { enTransaccion, errorSql, pedidoConToken } from "../helpers/pedido-confiable";
+import { DB_URL } from "../helpers/limpieza";
+import { consultaPg, enTransaccion, errorSql, pedidoConToken } from "../helpers/pedido-confiable";
 import { limpiarTodo } from "../helpers/siembra";
 
 const HAY_DB = credencialesPresentes();
@@ -487,4 +494,417 @@ describe.skipIf(!HAY_DB)("0053 · internas: rondas, leído, texto, fotos, límit
       expect(await desde("tienda", m2)).toBeNull();
     });
   });
+});
+
+type Resp = { ok: boolean; error?: string; [llave: string]: unknown };
+
+describe.skipIf(!HAY_DB)("0053 · las seis de la clienta (P1·T3)", () => {
+  let ana: UsuarioPrueba;
+  let bea: UsuarioPrueba;
+  let jefa: UsuarioPrueba;
+  let jefaId = "";
+  const AHORA = Date.now();
+  const hace = (horas: number) => new Date(AHORA - horas * 3_600_000);
+  const SIN_ACCESO = { ok: false, error: "SIN_ACCESO" };
+  const VENCIDA = { ok: false, error: "CHAT_FOTO_VENCIDA" };
+  const INVALIDA = { ok: false, error: "CHAT_FOTO_INVALIDA" };
+  const AJENO = { ok: false, error: "CHAT_PEDIDO_AJENO" };
+
+  beforeAll(async () => {
+    [ana, bea, jefa] = await Promise.all([crearUsuario(), crearUsuario(), crearAdmin()]);
+    const [j] = await consultaPg<{ id: string }>("select id from public.usuarios_admin where auth_user_id = $1", [
+      jefa.userId,
+    ]);
+    jefaId = j.id;
+  }, 60_000);
+
+  afterAll(async () => {
+    await borrarFotosChatDePrueba();
+    await limpiarTodo();
+  }, 120_000);
+
+  const deAna = () => accesoChat({ numero: null, authUid: ana.userId });
+  /** Una de las seis como la tienda web (service role), dentro de `c`. */
+  async function llamar(c: Client, fn: string, args: Record<string, unknown>): Promise<Resp> {
+    const r = await rpcEn<Resp>(c, "servidor", fn, args);
+    if (r.error) throw new Error(r.error);
+    return r.data!;
+  }
+  const enviarComo = (c: Client, acceso: Record<string, unknown>, pedido: string | null, texto: string, fotos: string[] = []) =>
+    llamar(c, "enviar_mensaje_clienta", { ...acceso, p_pedido_numero: pedido, p_texto: texto, p_fotos: fotos, p_visto_hasta: 0 });
+  const convDeAna = async (c: Client) =>
+    (await c.query<{ id: string }>("select id from public.conversaciones where cliente_id = $1", [ana.clienteId]))
+      .rows[0]?.id ?? null;
+
+  it("con la tienda apagada, las seis responden CHAT_NO_DISPONIBLE por la API y no crean nada", async () => {
+    const acceso = deAna();
+    const respuestas = await Promise.all([
+      admin().rpc("mensajes_clienta", acceso),
+      admin().rpc("enviar_mensaje_clienta", {
+        ...acceso,
+        p_pedido_numero: null,
+        p_texto: "Hola",
+        p_fotos: [],
+        p_visto_hasta: 0,
+      }),
+      admin().rpc("autorizar_foto_clienta", { ...acceso, p_mime: "image/jpeg", p_tamano: 100 }),
+      admin().rpc("registrar_foto_clienta", { ...acceso, p_ruta: "x", p_sha256: "0".repeat(64) }),
+      admin().rpc("marcar_leida_clienta", { ...acceso, p_hasta_id: 1 }),
+      admin().rpc("foto_clienta", { ...acceso, p_foto_id: randomUUID() }),
+    ]);
+    for (const r of respuestas) {
+      expect(r.error, r.error?.message).toBeNull();
+      expect(r.data).toEqual({ ok: false, error: "CHAT_NO_DISPONIBLE" });
+    }
+    const [n] = await consultaPg<{ n: number }>(
+      "select count(*)::int as n from public.conversaciones where cliente_id = $1",
+      [ana.clienteId],
+    );
+    expect(n.n).toBe(0);
+  }, 60_000);
+
+  it("mensajes_clienta sin conversación no la crea; SIN_ACCESO y CHAT_EN_TU_CUENTA se regresan tal cual", async () => {
+    const invitada = await pedidoConToken();
+    const deBea = await pedidoConToken({ sb: bea.sb });
+    await enTransaccion(async (c) => {
+      await encenderEn(c);
+      const vacia = { ok: true, conversacion: null, mensajes: [], hay_anteriores: false };
+      expect(await llamar(c, "mensajes_clienta", deAna())).toEqual(vacia);
+      expect(await llamar(c, "mensajes_clienta", accesoChat({ numero: invitada.numero, token: invitada.token }))).toEqual(
+        vacia,
+      );
+      expect(await llamar(c, "mensajes_clienta", accesoChat({ numero: invitada.numero, token: "skp_otro" }))).toEqual(
+        SIN_ACCESO,
+      );
+      expect(await llamar(c, "mensajes_clienta", accesoChat({ numero: null }))).toEqual(SIN_ACCESO);
+      expect(await llamar(c, "mensajes_clienta", accesoChat({ numero: deBea.numero, token: deBea.token }))).toEqual({
+        ok: false,
+        error: "CHAT_EN_TU_CUENTA",
+      });
+      const {
+        rows: [n],
+      } = await c.query("select count(*)::int as n from public.conversaciones where cliente_id = $1 or pedido_id = $2", [
+        ana.clienteId,
+        invitada.id,
+      ]);
+      expect(n.n).toBe(0);
+    });
+  }, 90_000);
+
+  it("la clienta con cuenta escribe: nace su conversación, marca solo pedidos suyos y lee la firma de la tienda sin el personal", async () => {
+    const suyo = await pedidoConToken({ sb: ana.sb });
+    const borrado = await pedidoConToken({ sb: ana.sb });
+    const ajeno = await pedidoConToken({ sb: bea.sb });
+    const invitada = await pedidoConToken();
+    await enTransaccion(async (c) => {
+      await encenderEn(c);
+      await c.query("update public.pedidos set eliminado_en = now() where id = $1", [borrado.id]);
+      for (const otro of [ajeno.numero, invitada.numero, borrado.numero, "SK-99999999"]) {
+        expect(await enviarComo(c, deAna(), otro, "Hola"), otro).toEqual(AJENO);
+      }
+      const m1 = (await enviarComo(c, deAna(), suyo.numero, "¿Ya salió mi pedido?")).mensaje_id as number;
+      const m2 = (await enviarComo(c, deAna(), "", "Y otra cosa")).mensaje_id as number;
+      const conv = (await convDeAna(c))!;
+      const f = await sembrarFoto({ conversacionId: conv, subidaPor: "tienda", confirmada: true }, c);
+      const r3 = await rpcEn<{ ok: boolean; mensaje_id: number }>(c, "postgres", "_chat_registrar_mensaje", {
+        p_conversacion_id: conv,
+        p_autor: "tienda",
+        p_personal_id: jefaId,
+        p_acceso_id: null,
+        p_pedido_id: null,
+        p_texto: "Sale mañana",
+        p_fotos: [f.id],
+        p_visto_hasta: m2,
+      });
+      const m3 = r3.data!.mensaje_id;
+      expect(await llamar(c, "mensajes_clienta", deAna())).toEqual({
+        ok: true,
+        conversacion: { id: conv, estado: "abierta", sin_leer: 1, fotos_usadas: 1, clienta_escribio: true },
+        mensajes: [
+          {
+            id: m1,
+            autor: "clienta",
+            firma: null,
+            texto: "¿Ya salió mi pedido?",
+            creado_en: expect.any(String),
+            pedido_numero: suyo.numero,
+            fotos: [],
+          },
+          {
+            id: m2,
+            autor: "clienta",
+            firma: null,
+            texto: "Y otra cosa",
+            creado_en: expect.any(String),
+            pedido_numero: null,
+            fotos: [],
+          },
+          {
+            id: m3,
+            autor: "tienda",
+            firma: "Saskesita",
+            texto: "Sale mañana",
+            creado_en: expect.any(String),
+            pedido_numero: null,
+            fotos: [f.id],
+          },
+        ],
+        hay_anteriores: false,
+      });
+    });
+  }, 120_000);
+
+  it("la invitada escribe con su enlace: su conversación es la del pedido, el mensaje guarda el acceso y solo marca su pedido", async () => {
+    const p = await pedidoConToken();
+    const otro = await pedidoConToken();
+    await enTransaccion(async (c) => {
+      await encenderEn(c);
+      const acceso = accesoChat({ numero: p.numero, token: p.token });
+      expect(await enviarComo(c, acceso, otro.numero, "Hola")).toEqual(AJENO);
+      const r = await enviarComo(c, acceso, p.numero, "Hola, soy la del pedido");
+      expect(r).toEqual({ ok: true, mensaje_id: expect.any(Number) });
+      const {
+        rows: [m],
+      } = await c.query(
+        `select cv.pedido_id as conv_pedido, cv.cliente_id as conv_cliente, m.pedido_id,
+                m.acceso_id is not null as con_acceso, m.personal_id
+           from public.mensajes m join public.conversaciones cv on cv.id = m.conversacion_id
+          where m.id = $1`,
+        [r.mensaje_id],
+      );
+      expect(m).toEqual({ conv_pedido: p.id, conv_cliente: null, pedido_id: p.id, con_acceso: true, personal_id: null });
+      const leidos = await llamar(c, "mensajes_clienta", acceso);
+      expect((leidos.mensajes as { pedido_numero: string }[]).map((x) => x.pedido_numero)).toEqual([p.numero]);
+    });
+  }, 90_000);
+
+  it("fotos de la clienta: sin conversación da CHAT_FOTO_VENCIDA; autorizar revisa tipo y tamaño, crea la conversación y da la ruta; se registra y se manda", async () => {
+    await enTransaccion(async (c) => {
+      await encenderEn(c);
+      await c.query("delete from public.rate_limits where clave = 'chat_fotos:global'");
+      expect(await enviarComo(c, deAna(), null, "", [randomUUID()])).toEqual(VENCIDA);
+      const malas: [string | null, number | null][] = [
+        ["image/gif", 100],
+        ["application/pdf", 100],
+        [null, 100],
+        ["image/jpeg", 0],
+        ["image/jpeg", 5_242_881],
+        ["image/jpeg", null],
+      ];
+      for (const [mime, tamano] of malas) {
+        expect(await llamar(c, "autorizar_foto_clienta", { ...deAna(), p_mime: mime, p_tamano: tamano })).toEqual(
+          INVALIDA,
+        );
+      }
+      expect(await convDeAna(c)).toBeNull();
+      const foto = await subirFotoClienta({ numero: null, authUid: ana.userId, mime: "image/png" }, c);
+      const conv = (await convDeAna(c))!;
+      expect(foto.ruta).toMatch(RUTA_FOTO);
+      expect(foto.ruta.startsWith(`${conv}/`)).toBe(true);
+      expect(foto.ruta.endsWith(".png")).toBe(true);
+      const {
+        rows: [f],
+      } = await c.query(
+        "select sha256, tamano_bytes, mime, subida_por, mensaje_id, personal_id from public.mensajes_fotos where id = $1",
+        [foto.fotoId],
+      );
+      expect(f).toEqual({
+        sha256: foto.sha256,
+        tamano_bytes: 24,
+        mime: "image/png",
+        subida_por: "clienta",
+        mensaje_id: null,
+        personal_id: null,
+      });
+      expect(await llamar(c, "foto_clienta", { ...deAna(), p_foto_id: foto.fotoId })).toEqual({
+        ok: true,
+        ruta: foto.ruta,
+      });
+      expect((await enviarComo(c, deAna(), null, "", [foto.fotoId])).ok).toBe(true);
+      // Ya mandada: no se vuelve a registrar.
+      expect(
+        await llamar(c, "registrar_foto_clienta", { ...deAna(), p_ruta: foto.ruta, p_sha256: foto.sha256 }),
+      ).toEqual(VENCIDA);
+    });
+  }, 90_000);
+
+  it("registrar_foto_clienta: sha256 mal formado o sin objeto da CHAT_FOTO_INVALIDA; otra conversación, otra ruta o más de 24 h, CHAT_FOTO_VENCIDA", async () => {
+    const p = await pedidoConToken();
+    await enTransaccion(async (c) => {
+      await encenderEn(c);
+      await c.query("delete from public.rate_limits where clave = 'chat_fotos:global'");
+      const bytes = bytesFoto("image/jpeg");
+      const sha = createHash("sha256").update(bytes).digest("hex");
+      expect(await llamar(c, "registrar_foto_clienta", { ...deAna(), p_ruta: "x", p_sha256: sha })).toEqual(VENCIDA);
+      const a = await llamar(c, "autorizar_foto_clienta", { ...deAna(), p_mime: "image/jpeg", p_tamano: 1000 });
+      const ruta = a.ruta as string;
+      const conv = (await convDeAna(c))!;
+      const registrar = (acceso: Record<string, unknown>, r: string, s: string | null) =>
+        llamar(c, "registrar_foto_clienta", { ...acceso, p_ruta: r, p_sha256: s });
+      for (const malo of ["", "A".repeat(64), "a".repeat(63), null]) {
+        expect(await registrar(deAna(), ruta, malo)).toEqual(INVALIDA);
+      }
+      // Sin el archivo en el depósito.
+      expect(await registrar(deAna(), ruta, sha)).toEqual(INVALIDA);
+      // El archivo con otro tipo que el autorizado.
+      await subirAlDeposito(ruta, bytesFoto("image/png"), "image/png");
+      expect(await registrar(deAna(), ruta, sha)).toEqual(INVALIDA);
+      // De otra conversación (la invitada ya tiene la suya) o una ruta que no se autorizó.
+      const deInvitada = accesoChat({ numero: p.numero, token: p.token });
+      expect((await enviarComo(c, deInvitada, null, "Hola")).ok).toBe(true);
+      expect(await registrar(deInvitada, ruta, sha)).toEqual(VENCIDA);
+      expect(await registrar(deAna(), `${conv}/${randomUUID()}.jpg`, sha)).toEqual(VENCIDA);
+      // Más de 24 h.
+      await c.query("update public.mensajes_fotos set subida_en = now() - interval '25 hours' where ruta = $1", [ruta]);
+      expect(await registrar(deAna(), ruta, sha)).toEqual(VENCIDA);
+    });
+  }, 90_000);
+
+  it("marcar_leida_clienta: sin conversación no hace nada; con ella mueve solo su lado, sin retroceder ni pasar del último", async () => {
+    await enTransaccion(async (c) => {
+      await encenderEn(c);
+      expect(await llamar(c, "marcar_leida_clienta", { ...deAna(), p_hasta_id: 5 })).toEqual({ ok: true });
+      expect(await convDeAna(c)).toBeNull();
+      const conv = await sembrarConversacion({ clienteId: ana.clienteId! }, c);
+      const t1 = await sembrarMensaje({ conversacionId: conv, autor: "tienda", creadoEn: hace(2) }, c);
+      const t2 = await sembrarMensaje({ conversacionId: conv, autor: "tienda", creadoEn: hace(1) }, c);
+      await fijarMarcas(conv, { clienta_sin_leer_desde: hace(2) }, c);
+      const marcar = (hasta: number | null) => llamar(c, "marcar_leida_clienta", { ...deAna(), p_hasta_id: hasta });
+      expect(await marcar(t1)).toEqual({ ok: true });
+      let cv = (await conversacion(conv, c))!;
+      expect(cv.clienta_leyo_hasta).toBe(t1);
+      expect(new Date(cv.clienta_sin_leer_desde!).getTime()).toBe(hace(1).getTime());
+      await marcar(0);
+      await marcar(null);
+      expect((await conversacion(conv, c))!.clienta_leyo_hasta).toBe(t1);
+      await marcar(999_999_999_999);
+      cv = (await conversacion(conv, c))!;
+      expect(cv.clienta_leyo_hasta).toBe(t2);
+      expect(cv.clienta_sin_leer_desde).toBeNull();
+      expect(cv.tienda_leyo_hasta).toBe(0);
+    });
+  }, 120_000);
+
+  it("foto_clienta: ve las mandadas de los dos lados y sus pendientes confirmadas; nada más", async () => {
+    const p = await pedidoConToken();
+    await enTransaccion(async (c) => {
+      await encenderEn(c);
+      const conv = await sembrarConversacion({ clienteId: ana.clienteId! }, c);
+      const otra = await sembrarConversacion({ pedidoId: p.id }, c);
+      const mt = await sembrarMensaje({ conversacionId: conv, autor: "tienda" }, c);
+      const deTienda = await sembrarFoto({ conversacionId: conv, mensajeId: mt, subidaPor: "tienda" }, c);
+      const suyaConfirmada = await sembrarFoto({ conversacionId: conv, confirmada: true }, c);
+      const suyaSinConfirmar = await sembrarFoto({ conversacionId: conv }, c);
+      const tiendaPendiente = await sembrarFoto({ conversacionId: conv, subidaPor: "tienda", confirmada: true }, c);
+      const deOtra = await sembrarFoto({ conversacionId: otra, confirmada: true }, c);
+      const ver = (acceso: Record<string, unknown>, id: string) => llamar(c, "foto_clienta", { ...acceso, p_foto_id: id });
+      expect(await ver(deAna(), deTienda.id)).toEqual({ ok: true, ruta: deTienda.ruta });
+      expect(await ver(deAna(), suyaConfirmada.id)).toEqual({ ok: true, ruta: suyaConfirmada.ruta });
+      for (const f of [suyaSinConfirmar, tiendaPendiente, deOtra]) {
+        expect(await ver(deAna(), f.id)).toEqual(SIN_ACCESO);
+      }
+      expect(await ver(deAna(), randomUUID())).toEqual(SIN_ACCESO);
+      expect(await ver(accesoChat({ numero: p.numero, token: p.token }), deOtra.id)).toEqual({
+        ok: true,
+        ruta: deOtra.ruta,
+      });
+    });
+  }, 60_000);
+
+  it("mensajes_clienta pagina de 50 en orden ascendente: los más nuevos, antes de un id o desde un id; gana p_desde_id", async () => {
+    await enTransaccion(async (c) => {
+      await encenderEn(c);
+      const conv = await sembrarConversacion({ clienteId: ana.clienteId! }, c);
+      await c.query(
+        `insert into public.mensajes (conversacion_id, autor, texto)
+         select $1, case when g % 2 = 0 then 'tienda' else 'clienta' end, 'Mensaje ' || g
+           from generate_series(1, 120) g`,
+        [conv],
+      );
+      const ids = (
+        await c.query<{ id: string }>("select id from public.mensajes where conversacion_id = $1 order by id", [conv])
+      ).rows.map((r) => Number(r.id));
+      const pagina = async (args: { p_desde_id?: number; p_antes_id?: number }) => {
+        const r = await llamar(c, "mensajes_clienta", { ...deAna(), p_desde_id: null, p_antes_id: null, ...args });
+        return { ids: (r.mensajes as { id: number }[]).map((m) => m.id), hay: r.hay_anteriores };
+      };
+      expect(await pagina({})).toEqual({ ids: ids.slice(70), hay: true });
+      expect(await pagina({ p_antes_id: ids[70] })).toEqual({ ids: ids.slice(20, 70), hay: true });
+      expect(await pagina({ p_antes_id: ids[20] })).toEqual({ ids: ids.slice(0, 20), hay: false });
+      expect(await pagina({ p_desde_id: ids[9] })).toEqual({ ids: ids.slice(10, 60), hay: false });
+      expect(await pagina({ p_desde_id: ids[109], p_antes_id: ids[5] })).toEqual({ ids: ids.slice(110), hay: false });
+      const r = await llamar(c, "mensajes_clienta", deAna());
+      expect(r.conversacion).toEqual({ id: conv, estado: "abierta", sin_leer: 60, fotos_usadas: 0, clienta_escribio: true });
+    });
+  }, 60_000);
+
+  it("una invitada escribe también en un pedido cancelado (ninguna de las seis revisa el estado del pedido)", async () => {
+    const p = await pedidoConToken();
+    await enTransaccion(async (c) => {
+      await encenderEn(c);
+      await c.query("update public.pedidos set estado = 'cancelado', cancelado_en = now() where id = $1", [p.id]);
+      const acceso = accesoChat({ numero: p.numero, token: p.token });
+      const r = await enviarComo(c, acceso, p.numero, "Ya cancelé, ¿me ayudan con el reembolso?");
+      expect(r).toEqual({ ok: true, mensaje_id: expect.any(Number) });
+      const leidos = await llamar(c, "mensajes_clienta", acceso);
+      expect((leidos.mensajes as { id: number; pedido_numero: string | null }[]).map((m) => [m.id, m.pedido_numero])).toEqual(
+        [[r.mensaje_id, p.numero]],
+      );
+    });
+  }, 90_000);
+
+  /**
+   * Dos conexiones crean a la vez la misma conversación (diseño 7.1 y 15.1): la segunda espera a la
+   * primera y, con `on conflict`, usa la misma, sin error. Se comete: lo borra `limpiarTodo`.
+   */
+  async function crearALaVez(numero: string | null, token: string | null, uid: string | null): Promise<string> {
+    const c1 = new Client({ connectionString: DB_URL });
+    const c2 = new Client({ connectionString: DB_URL });
+    await c1.connect();
+    await c2.connect();
+    try {
+      const crear = (c: Client) =>
+        c.query<{ r: { ok: boolean; conversacion_id: string } }>(
+          "select public._chat_conversacion_clienta($1, $2, $3, true) as r",
+          [numero, token, uid],
+        );
+      await c1.query("begin");
+      await c2.query("begin");
+      const primera = (await crear(c1)).rows[0].r;
+      expect(primera).toMatchObject({ ok: true, conversacion_id: expect.any(String) });
+      const segunda = crear(c2);
+      const antes = await Promise.race([
+        segunda.then(() => "terminó"),
+        new Promise((r) => setTimeout(() => r("esperando"), 500)),
+      ]);
+      expect(antes).toBe("esperando");
+      await c1.query("commit");
+      expect((await segunda).rows[0].r).toMatchObject({ ok: true, conversacion_id: primera.conversacion_id });
+      await c2.query("commit");
+      return primera.conversacion_id;
+    } finally {
+      await c1.end();
+      await c2.end();
+    }
+  }
+
+  it("dos conexiones crean a la vez la conversación de una cuenta: las dos reciben la misma y ninguna da error", async () => {
+    const cami = await crearUsuario();
+    await crearALaVez(null, null, cami.userId);
+    const [n] = await consultaPg<{ n: number }>(
+      "select count(*)::int as n from public.conversaciones where cliente_id = $1",
+      [cami.clienteId],
+    );
+    expect(n.n).toBe(1);
+  }, 60_000);
+
+  it("dos conexiones crean a la vez la conversación de un pedido de invitada: las dos reciben la misma", async () => {
+    const p = await pedidoConToken();
+    await crearALaVez(p.numero, p.token, null);
+    const [n] = await consultaPg<{ n: number }>(
+      "select count(*)::int as n from public.conversaciones where pedido_id = $1",
+      [p.id],
+    );
+    expect(n.n).toBe(1);
+  }, 60_000);
 });

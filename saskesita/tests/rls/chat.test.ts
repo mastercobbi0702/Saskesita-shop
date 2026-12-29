@@ -172,3 +172,75 @@ describe.skipIf(!HAY_DB)("RLS · chat (0053): tablas y depósito (P1·T1)", () =
     expect(await existe()).toBe(0);
   }, 60_000);
 });
+
+/** Las seis de la clienta (5.2, 8 a 13), en el orden de la tabla. */
+const FUNCIONES_CLIENTA = [
+  "public.mensajes_clienta(text,text,uuid,bigint,bigint)",
+  "public.enviar_mensaje_clienta(text,text,uuid,text,text,uuid[],bigint)",
+  "public.autorizar_foto_clienta(text,text,uuid,text,integer)",
+  "public.registrar_foto_clienta(text,text,uuid,text,text)",
+  "public.marcar_leida_clienta(text,text,uuid,bigint)",
+  "public.foto_clienta(text,text,uuid,uuid)",
+];
+const ESTABLES = new Set(["public.mensajes_clienta(text,text,uuid,bigint,bigint)", "public.foto_clienta(text,text,uuid,uuid)"]);
+
+interface AtributosFuncion {
+  firma: string;
+  definer: boolean | null;
+  vol: string | null;
+  config: string[] | null;
+  anon: boolean | null;
+  autenticada: boolean | null;
+  servidor: boolean | null;
+}
+
+/** Atributos y permisos de cada firma, en el orden en que llegan (nulos si la firma no existe). */
+async function atributos(firmas: string[]): Promise<AtributosFuncion[]> {
+  return consultaPg<AtributosFuncion>(
+    `select x.f as firma, p.prosecdef as definer, p.provolatile::text as vol, p.proconfig as config,
+            has_function_privilege('anon', p.oid, 'execute') as anon,
+            has_function_privilege('authenticated', p.oid, 'execute') as autenticada,
+            has_function_privilege('service_role', p.oid, 'execute') as servidor
+       from unnest($1::text[]) with ordinality as x(f, o)
+       left join pg_proc p on p.oid = to_regprocedure(x.f)
+      order by x.o`,
+    [firmas],
+  );
+}
+
+describe.skipIf(!HAY_DB)("RLS · chat (0053): las seis de la clienta (P1·T3)", () => {
+  let ana: UsuarioPrueba;
+
+  beforeAll(async () => {
+    ana = await crearUsuario();
+  }, 60_000);
+
+  afterAll(async () => {
+    await limpiarTodo();
+  }, 120_000);
+
+  it("solo el service role las ejecuta; son security definer, con search_path vacío y la volatilidad de 5.2", async () => {
+    expect(await atributos(FUNCIONES_CLIENTA)).toEqual(
+      FUNCIONES_CLIENTA.map((firma) => ({
+        firma,
+        definer: true,
+        vol: ESTABLES.has(firma) ? "s" : "v",
+        config: ['search_path=""'],
+        anon: false,
+        autenticada: false,
+        servidor: true,
+      })),
+    );
+  });
+
+  it("por la API: anon y una clienta con sesión reciben permission denied; el service role, CHAT_NO_DISPONIBLE con la tienda apagada", async () => {
+    const args = { p_numero: null, p_token: null, p_auth_uid: ana.userId };
+    for (const sb of [anonimo(), ana.sb]) {
+      const r = await sb.rpc("mensajes_clienta", args);
+      expect(r.error?.message ?? "").toMatch(/permission denied/i);
+    }
+    const r = await admin().rpc("mensajes_clienta", args);
+    expect(r.error, r.error?.message).toBeNull();
+    expect(r.data).toEqual({ ok: false, error: "CHAT_NO_DISPONIBLE" });
+  }, 60_000);
+});

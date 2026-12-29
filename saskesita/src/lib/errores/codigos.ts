@@ -251,6 +251,12 @@ const MENSAJES = {
   CHAT_FOTO_VENCIDA: "No pudimos adjuntar tus fotos. Quítalas y vuelve a agregarlas.",
   CHAT_NO_EXISTE: "Esa conversación ya no existe. Recarga la página.",
   CHAT_EN_TU_CUENTA: "Este pedido es de una cuenta: escríbenos desde Mi cuenta → Mensajes.",
+  CHAT_FOTOS_TOPE: "Esta conversación ya tiene 50 fotos, el máximo. Puedes seguir escribiendo.",
+  CHAT_FOTO_INVALIDA: "Esa foto no se pudo leer. Prueba con otra o con una captura de pantalla.",
+  CHAT_CUOTA_DIARIA:
+    "Por ahora no podemos recibir más fotos. Manda tu mensaje sin foto o inténtalo más tarde.",
+  CHAT_PEDIDO_AJENO: "Ese pedido no es de esta cuenta.",
+  CHAT_NO_DISPONIBLE: "Los mensajes todavía no están disponibles. Escríbenos por WhatsApp.",
 } as const satisfies Record<string, string>;
 
 export type CodigoError = keyof typeof MENSAJES;
