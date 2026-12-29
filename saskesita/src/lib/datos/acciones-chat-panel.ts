@@ -4,7 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { esMimeFotoChat, TAMANO_MAXIMO } from "@/lib/archivos/firma-archivo";
 import { revisarFotoSubida } from "@/lib/chat/fotos-servidor";
 import { MAX_FOTOS_MENSAJE, normalizarTextoChat, RUTA_FOTO, UUID } from "@/lib/chat/reglas";
-import type { ConversacionPanel } from "@/lib/chat/tipos";
+import type { ConversacionPanel, MensajeConstancia } from "@/lib/chat/tipos";
 import { capturarError } from "@/lib/observabilidad";
 import { exigirMismoOrigen } from "@/lib/seguridad/origen";
 import { crearClienteAdmin } from "@/lib/supabase/admin";
@@ -209,4 +209,22 @@ export async function confirmarFotoPanelAction(e: {
     }),
   );
   return r.ok ? { ok: true, datos: { fotoId: String(r.datos) } } : r;
+}
+
+/**
+ * «Elegir su mensaje» de «Me escribió a tiempo» (diseño 17.4 y 17.6): la misma lista del detalle del pedido, a
+ * pedido. Con la sesión: la base revisa el rol (`ROL_INSUFICIENTE`). Sin la 0054 llega el error de la base y el
+ * formulario lo muestra; teclear la hora sigue igual.
+ */
+export async function mensajesParaConstanciaAction(
+  pedidoId: string,
+): Promise<ResultadoPanel<{ mensajes: MensajeConstancia[] }>> {
+  await exigirMismoOrigen();
+  if (!esUuid(pedidoId)) return fallo("PEDIDO_INEXISTENTE");
+  const supabase = await createClient();
+  const r = resolverRpc<MensajeConstancia[] | null>(
+    await supabase.rpc("mensajes_para_constancia_panel", { p_pedido_id: pedidoId, p_limite: 20 }),
+  );
+  if (!r.ok) return r;
+  return { ok: true, datos: { mensajes: Array.isArray(r.datos) ? r.datos : [] } };
 }

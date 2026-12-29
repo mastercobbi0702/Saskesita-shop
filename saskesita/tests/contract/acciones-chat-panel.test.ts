@@ -31,11 +31,12 @@ import {
   enviarMensajePanelAction,
   leerConversacionPanelAction,
   marcarLeidaPanelAction,
+  mensajesParaConstanciaAction,
   prepararFotoPanelAction,
   resolverConversacionAction,
 } from "@/lib/datos/acciones-chat-panel";
-import { leerBandeja, leerConversacionPanel, mensajesDePedidoPanel } from "@/lib/chat/leer";
-import type { ConversacionPanel } from "@/lib/chat/tipos";
+import { leerBandeja, leerConversacionPanel, mensajesDePedidoPanel, mensajesParaConstancia } from "@/lib/chat/leer";
+import type { ConversacionPanel, MensajeConstancia } from "@/lib/chat/tipos";
 import { mensajeDeError } from "@/lib/errores/codigos";
 import { clienteFalso, servicioFalso } from "../helpers/panel-falso";
 
@@ -378,5 +379,71 @@ describe("lecturas del panel en leer.ts (P4·T2)", () => {
     sesion({ mensajes_de_pedido_panel: { data: null, error: { message: "timeout" } } });
     expect(await mensajesDePedidoPanel(PEDIDO)).toBeNull();
     expect(m.capturarError).toHaveBeenCalledWith("chat.panel.mensajes_de_pedido_panel", { message: "timeout" }, {});
+  });
+});
+
+// P6·T6 · La lista de «¿Cuál mensaje?» (diseño 17.6): `mensajesParaConstancia` (leer.ts, para el primer render del
+// detalle del pedido) y `mensajesParaConstanciaAction` (para «Elegir su mensaje» de «Me escribió a tiempo»). Las dos
+// con la sesión. Sin la 0054 la lectura da [] y va a Sentry (16.3).
+describe("la lista de mensajes para la constancia (P6·T6)", () => {
+  const LISTA: MensajeConstancia[] = [
+    {
+      id: 42,
+      conversacion_id: CONV,
+      creado_en: "2026-12-28T18:30:00Z",
+      texto: "Quiero cancelar mi pedido",
+      sobre_este_pedido: true,
+      fotos: 0,
+    },
+  ];
+
+  it("mensajesParaConstancia pide 20 con la sesión y regresa la lista", async () => {
+    const sb = sesion({ mensajes_para_constancia_panel: { data: LISTA, error: null } });
+    expect(await mensajesParaConstancia(PEDIDO)).toEqual(LISTA);
+    expect(llamadas(sb, "mensajes_para_constancia_panel")).toEqual([{ p_pedido_id: PEDIDO, p_limite: 20 }]);
+    expect(m.crearClienteAdmin).not.toHaveBeenCalled();
+  });
+
+  it("mensajesParaConstancia: un error (también sin la 0054) da [] y va a Sentry; algo que no es arreglo da []", async () => {
+    const caida = { message: "Could not find the function public.mensajes_para_constancia_panel" };
+    sesion({ mensajes_para_constancia_panel: { data: null, error: caida } });
+    expect(await mensajesParaConstancia(PEDIDO)).toEqual([]);
+    expect(m.capturarError).toHaveBeenCalledWith("chat.panel.mensajes_para_constancia_panel", caida, {});
+
+    sesion({ mensajes_para_constancia_panel: { data: null, error: null } });
+    expect(await mensajesParaConstancia(PEDIDO)).toEqual([]);
+  });
+
+  it("mensajesParaConstanciaAction revisa el origen antes que nada", async () => {
+    m.exigirMismoOrigen.mockRejectedValue(new Error("ORIGEN_INVALIDO"));
+    await expect(mensajesParaConstanciaAction(PEDIDO)).rejects.toThrow("ORIGEN_INVALIDO");
+    expect(m.createClient).not.toHaveBeenCalled();
+  });
+
+  it("mensajesParaConstanciaAction: un id sin forma de uuid da PEDIDO_INEXISTENTE sin llamar a la base", async () => {
+    expect(await mensajesParaConstanciaAction("no-es-uuid")).toEqual({
+      ok: false,
+      codigo: "PEDIDO_INEXISTENTE",
+      error: mensajeDeError("PEDIDO_INEXISTENTE"),
+    });
+    expect(m.createClient).not.toHaveBeenCalled();
+  });
+
+  it("mensajesParaConstanciaAction regresa los mensajes; sin datos, []", async () => {
+    const sb = sesion({ mensajes_para_constancia_panel: { data: LISTA, error: null } });
+    expect(await mensajesParaConstanciaAction(PEDIDO)).toEqual({ ok: true, datos: { mensajes: LISTA } });
+    expect(llamadas(sb, "mensajes_para_constancia_panel")).toEqual([{ p_pedido_id: PEDIDO, p_limite: 20 }]);
+
+    sesion({ mensajes_para_constancia_panel: { data: null, error: null } });
+    expect(await mensajesParaConstanciaAction(PEDIDO)).toEqual({ ok: true, datos: { mensajes: [] } });
+  });
+
+  it("mensajesParaConstanciaAction: el error de la base llega con su código (ROL_INSUFICIENTE)", async () => {
+    sesion({ mensajes_para_constancia_panel: { data: null, error: { message: "ROL_INSUFICIENTE" } } });
+    expect(await mensajesParaConstanciaAction(PEDIDO)).toEqual({
+      ok: false,
+      codigo: "ROL_INSUFICIENTE",
+      error: mensajeDeError("ROL_INSUFICIENTE"),
+    });
   });
 });

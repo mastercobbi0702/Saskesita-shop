@@ -67,3 +67,15 @@ export function hrefConBorrador(href: string, borrador: ClaveBorrador): string {
   const ancla = gato === -1 ? "" : href.slice(gato);
   return `${ruta}${ruta.includes("?") ? "&" : "?"}escribir=${borrador}${ancla}`;
 }
+
+/**
+ * La nota que llenan «¿Cuál mensaje?» y «Elegir su mensaje» (diseño 7.4, 17.4 y 17.6): el texto del mensaje con
+ * su número. Todo, con el prefijo, se recorta a 500 puntos de código con Array.from: un mensaje llega a 2,000 y
+ * las notas de la base piden de 5 a 500 (`0047_pagos_comprobantes.sql:250`, `0049_preventas_avisame.sql:3180`).
+ * `slice` cuenta unidades UTF-16 y podría partir un emoji; Postgres rechaza ese JSON.
+ */
+export function notaDeMensaje(id: number, texto: string): string {
+  const t = texto.trim();
+  const nota = t === "" ? `Mensaje en la tienda web n.º ${id} (solo fotos)` : `Mensaje en la tienda web n.º ${id}: «${t}»`;
+  return Array.from(nota).slice(0, 500).join("");
+}

@@ -12,6 +12,7 @@ import type {
   ChatDeMiPedido,
   ConversacionPanel,
   FiltroBandeja,
+  MensajeConstancia,
   MensajesDePedido,
   PaginaClienta,
 } from "@/lib/chat/tipos";
@@ -103,4 +104,22 @@ export async function mensajesDePedidoPanel(pedidoId: string): Promise<MensajesD
   }
   const d = (data ?? {}) as Partial<MensajesDePedido>;
   return { conversacion_id: d.conversacion_id ?? null, mensajes: Array.isArray(d.mensajes) ? d.mensajes : [] };
+}
+
+/**
+ * «¿Cuál mensaje?» (diseño 17.6): los mensajes de la clienta que sirven de constancia para este pedido, del más
+ * nuevo al más viejo, con la sesión (la base revisa el rol). Un error, también sin la 0054, da `[]` y va a Sentry:
+ * la opción del mensaje no sale y lo demás sigue como hoy (16.3).
+ */
+export async function mensajesParaConstancia(pedidoId: string): Promise<MensajeConstancia[]> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("mensajes_para_constancia_panel", {
+    p_pedido_id: pedidoId,
+    p_limite: 20,
+  });
+  if (error) {
+    capturarError("chat.panel.mensajes_para_constancia_panel", error, {});
+    return [];
+  }
+  return Array.isArray(data) ? (data as unknown as MensajeConstancia[]) : [];
 }

@@ -10,6 +10,7 @@ import {
   MAX_FOTOS_MENSAJE,
   MAX_TEXTO,
   normalizarTextoChat,
+  notaDeMensaje,
   revisarMensaje,
   RUTA_FOTO,
   UUID,
@@ -152,5 +153,33 @@ describe("reglas de la caja de la clienta (P3·T1)", () => {
     expect(hrefConBorrador("/cuenta/mensajes?pedido=SK-01023#mensajes", "comprobante")).toBe(
       "/cuenta/mensajes?pedido=SK-01023&escribir=comprobante#mensajes",
     );
+  });
+});
+
+describe("notaDeMensaje (P6·T6; diseño 7.4 y 17.4)", () => {
+  const PREFIJO = "Mensaje en la tienda web n.º 123: «";
+
+  it("el texto del mensaje con su número, o «(solo fotos)» si no trae texto", () => {
+    expect(notaDeMensaje(123, "Quiero cancelar mi pedido")).toBe(
+      "Mensaje en la tienda web n.º 123: «Quiero cancelar mi pedido»",
+    );
+    expect(notaDeMensaje(7, "")).toBe("Mensaje en la tienda web n.º 7 (solo fotos)");
+    expect(notaDeMensaje(7, " \n ")).toBe("Mensaje en la tienda web n.º 7 (solo fotos)");
+  });
+
+  it("recorta todo, con el prefijo, a 500 puntos de código (un mensaje llega a 2,000)", () => {
+    const nota = notaDeMensaje(123, "a".repeat(2000));
+    expect(Array.from(nota)).toHaveLength(500);
+    expect(nota.startsWith(`${PREFIJO}aaa`)).toBe(true);
+    expect(notaDeMensaje(123, "corto")).toBe(`${PREFIJO}corto»`);
+  });
+
+  it("no parte un emoji en el corte (Postgres rechaza medio par suelto)", () => {
+    const nota = notaDeMensaje(123, "\u{1F600}".repeat(1000));
+    const puntos = Array.from(nota);
+    expect(puntos).toHaveLength(500);
+    expect(puntos.at(-1)).toBe("\u{1F600}");
+    expect(nota.length).toBe(PREFIJO.length + (500 - Array.from(PREFIJO).length) * 2);
+    expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(nota)).toBe(false);
   });
 });

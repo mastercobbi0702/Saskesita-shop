@@ -107,3 +107,13 @@ export interface MensajesDePedido {
   conversacion_id: string | null;
   mensajes: MensajeDePedido[];
 }
+
+/** mensajes_para_constancia_panel (5.6): un mensaje de la clienta que sirve de constancia para el pedido. */
+export interface MensajeConstancia {
+  id: number;
+  conversacion_id: string;
+  creado_en: string;
+  texto: string;
+  sobre_este_pedido: boolean;
+  fotos: number;
+}
