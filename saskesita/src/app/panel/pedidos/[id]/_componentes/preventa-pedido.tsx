@@ -3,7 +3,10 @@
 import { useId, useState } from "react";
 import { CLASES, MensajesAccion, useAccionPanel } from "@/app/panel/_componentes/accion-panel";
 import { useAhoraLocal } from "@/app/panel/_componentes/ahora-local";
+import { ElegirMensaje } from "@/app/panel/_componentes/elegir-mensaje";
 import { ETIQUETA_CANCELACION_PREVENTA } from "@/lib/avisos/cancelacion-panel";
+import { notaDeMensaje } from "@/lib/chat/reglas";
+import type { MensajeConstancia } from "@/lib/chat/tipos";
 import { fechaHoraPanel } from "@/lib/comprobantes/revision";
 import type { MedioConstancia } from "@/lib/datos/acciones-cancelacion";
 import {
@@ -59,6 +62,7 @@ export function PreventaPedido({
   resumen,
   existencia,
   paqueteria,
+  paraConstancia = [],
 }: {
   pedidoId: string;
   estado: EstadoPedido;
@@ -73,6 +77,8 @@ export function PreventaPedido({
     entregadaEn?: string | null;
   };
   paqueteria: Paqueteria | null;
+  /** P6 (diseño 17.6): los mensajes de la clienta que sirven de constancia; con alguno, «Por mensaje» va primero. */
+  paraConstancia?: MensajeConstancia[];
 }) {
   const id = useId();
   const { pendiente, error, ejecutar, avisar } = useAccionPanel();
@@ -80,7 +86,8 @@ export function PreventaPedido({
   const [cancelando, setCancelando] = useState(false);
   const [causa, setCausa] = useState<"proveedor" | "retraso">("proveedor");
   const [notaInterna, setNotaInterna] = useState("");
-  const [medio, setMedio] = useState<MedioConstancia>("whatsapp");
+  const [medio, setMedio] = useState<"chat" | "whatsapp" | "correo">(paraConstancia.length > 0 ? "chat" : "whatsapp");
+  const [elegido, setElegido] = useState<MensajeConstancia | null>(null);
   const [cuando, setCuando] = useState("");
   const [nota, setNota] = useState("");
   const [paq, setPaq] = useState<Paqueteria>(paqueteria ?? "estafeta");
@@ -338,25 +345,38 @@ export function PreventaPedido({
                   id={campo("medio")}
                   className={CLASES.campo}
                   value={medio}
-                  onChange={(e) => setMedio(e.target.value as MedioConstancia)}
+                  onChange={(e) => setMedio(e.target.value as "chat" | "whatsapp" | "correo")}
                 >
+                  {paraConstancia.length > 0 ? <option value="chat">Por mensaje en la tienda web</option> : null}
                   <option value="whatsapp">Por WhatsApp</option>
                   <option value="correo">Por correo</option>
                 </select>
               </div>
-              <div>
-                <label htmlFor={campo("cuando")} className={CLASES.etiqueta}>
-                  Cuándo lo pidió (vacío = ahora)
-                </label>
-                <input
-                  id={campo("cuando")}
-                  type="datetime-local"
-                  max={ahora}
-                  className={CLASES.campo}
-                  value={cuando}
-                  onChange={(e) => setCuando(e.target.value)}
+              {medio === "chat" ? (
+                <ElegirMensaje
+                  nombre={campo("mensaje")}
+                  mensajes={paraConstancia}
+                  elegido={elegido?.id ?? null}
+                  onElegir={(m) => {
+                    setElegido(m);
+                    setNota(notaDeMensaje(m.id, m.texto));
+                  }}
                 />
-              </div>
+              ) : (
+                <div>
+                  <label htmlFor={campo("cuando")} className={CLASES.etiqueta}>
+                    Cuándo lo pidió (vacío = ahora)
+                  </label>
+                  <input
+                    id={campo("cuando")}
+                    type="datetime-local"
+                    max={ahora}
+                    className={CLASES.campo}
+                    value={cuando}
+                    onChange={(e) => setCuando(e.target.value)}
+                  />
+                </div>
+              )}
               <div>
                 <label htmlFor={campo("nota")} className={CLASES.etiqueta}>
                   Qué dijo (copia su mensaje)
@@ -368,6 +388,13 @@ export function PreventaPedido({
                 disabled={pendiente}
                 className={CLASES.secundario}
                 onClick={() => {
+                  let origen: MedioConstancia;
+                  if (medio !== "chat") origen = medio;
+                  else if (elegido) origen = `chat:${elegido.id}` as const;
+                  else {
+                    avisar("Elige el mensaje de la clienta.");
+                    return;
+                  }
                   if (nota.trim().length < 5) {
                     avisar("Copia lo que dijo la clienta (mínimo 5 letras).");
                     return;
@@ -375,9 +402,9 @@ export function PreventaPedido({
                   ejecutar(() =>
                     registrarPedidoExistenciaAction({
                       pedidoId,
-                      origen: medio,
-                      // B7-quater T1 ([7]): vacío = ahora lo pone la base (now()).
-                      avisadoEn: cuando ? new Date(cuando).toISOString() : null,
+                      origen,
+                      // B7-quater T1 ([7]): vacío = ahora lo pone la base (now()); P6: con un mensaje, su hora.
+                      avisadoEn: medio !== "chat" && cuando ? new Date(cuando).toISOString() : null,
                       nota,
                     }),
                   );

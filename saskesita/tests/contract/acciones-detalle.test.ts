@@ -477,3 +477,50 @@ describe("exigirMismoOrigen", () => {
     expect(m.exigirMismoOrigen).toHaveBeenCalledOnce();
   });
 });
+
+describe("constancia por mensaje en la tienda web (P6·T7; diseño 17.6)", () => {
+  it("las cuatro mandan «chat:<id>» tal cual, sin hora (la pone la base con la del mensaje)", async () => {
+    const sb = clienteFalso();
+    m.createClient.mockResolvedValue(sb);
+    await cancelarPedidoAction({
+      pedidoId: PEDIDO,
+      causa: "error_inventario",
+      destino: "credito",
+      constancia: { medio: "chat:42", fecha: "", telefono_coincide: false, nota: "Mensaje en la tienda web n.º 42: «Hola»" },
+    });
+    await registrarCancelacionClientaAction({
+      pedidoId: PEDIDO,
+      origen: "chat:42",
+      avisadoEn: null,
+      telefonoCoincide: false,
+      nota: "Mensaje en la tienda web n.º 42: «Hola»",
+      itemIds: null,
+    });
+    await cancelarSoloPreventaAction({
+      pedidoId: PEDIDO,
+      origen: "chat:42",
+      avisadoEn: null,
+      telefonoCoincide: false,
+      nota: "Mensaje en la tienda web n.º 42: «Hola»",
+      recibido: null,
+    });
+    await registrarPedidoExistenciaAction({
+      pedidoId: PEDIDO,
+      origen: "chat:42",
+      avisadoEn: null,
+      nota: "Mensaje en la tienda web n.º 42: «Hola»",
+    });
+    const args = (nombre: string) => sb.rpc.mock.calls.find(([n]) => n === nombre)?.[1];
+    expect(args("cancelar_pedido_panel")).toMatchObject({
+      p_constancia: { medio: "chat:42", fecha: null, telefono_coincide: false, nota: "Mensaje en la tienda web n.º 42: «Hola»" },
+    });
+    for (const nombre of ["cancelar_por_clienta_panel", "cancelar_solo_preventa_panel"])
+      expect(args(nombre), nombre).toMatchObject({ p_origen: "chat:42", p_avisado_en: null, p_telefono_coincide: false });
+    expect(args("enviar_existencia_mixto")).toEqual({
+      p_pedido_id: PEDIDO,
+      p_origen: "chat:42",
+      p_avisado_en: null,
+      p_nota: "Mensaje en la tienda web n.º 42: «Hola»",
+    });
+  });
+});

@@ -6,9 +6,13 @@ import {
   registrarDevolucionAction,
   type PedidoParaDevolucion,
 } from "@/lib/datos/acciones-devoluciones";
+import { notaDeMensaje } from "@/lib/chat/reglas";
+import type { MensajeConstancia } from "@/lib/chat/tipos";
+import type { MedioConstancia } from "@/lib/datos/acciones-cancelacion";
 import { conFallo } from "@/lib/errores/codigos";
 import { ETIQUETA_TIPO_DEVOLUCION, type TipoDevolucion } from "@/lib/reembolsos/presentacion";
 import { CLASES, MensajesAccion, useAccionPanel } from "../../_componentes/accion-panel";
+import { ElegirMensaje } from "../../_componentes/elegir-mensaje";
 import { useAhoraLocal } from "../../_componentes/ahora-local";
 
 const TIPOS = Object.keys(ETIQUETA_TIPO_DEVOLUCION) as TipoDevolucion[];
@@ -22,16 +26,19 @@ export function RegistrarDevolucion() {
   const [pedido, setPedido] = useState<PedidoParaDevolucion | null>(null);
   const [errorBusqueda, setErrorBusqueda] = useState<string | null>(null);
   const [buscando, iniciar] = useTransition();
-  const { pendiente, error, ejecutar } = useAccionPanel();
+  const { pendiente, error, ejecutar, avisar } = useAccionPanel();
   const ahora = useAhoraLocal();
   const [tipo, setTipo] = useState<TipoDevolucion>("revocacion");
-  const [origen, setOrigen] = useState<"correo" | "whatsapp">("whatsapp");
+  const [origen, setOrigen] = useState<"chat" | "correo" | "whatsapp">("whatsapp");
+  const [elegido, setElegido] = useState<MensajeConstancia | null>(null);
   const [avisadoEn, setAvisadoEn] = useState("");
   const [piezas, setPiezas] = useState<string[]>([]);
   const [nota, setNota] = useState("");
   // B4 T10 (C/H8): un mixto que espera la preventa con lo de existencia ya enviado solo deja
   // reclamar o devolver las piezas de existencia (la preventa todavía no sale).
   const renglones = pedido?.soloExistencia ? pedido.renglones.filter((r) => !r.esPreventa) : (pedido?.renglones ?? []);
+  // P6 (diseño 17.6): los mensajes de la clienta que sirven de constancia ([] sin la 0054).
+  const mensajes = pedido?.mensajes ?? [];
 
   function buscar(e: React.FormEvent) {
     e.preventDefault();
@@ -46,19 +53,30 @@ export function RegistrarDevolucion() {
       }
       setPedido(r.datos);
       setPiezas([]);
+      // Con mensajes, «Por mensaje en la tienda web» va primero y elegido.
+      setOrigen((r.datos.mensajes ?? []).length > 0 ? "chat" : "whatsapp");
+      setElegido(null);
     });
   }
 
   function registrar(e: React.FormEvent) {
     e.preventDefault();
     if (!pedido) return;
+    let medio: MedioConstancia;
+    if (origen !== "chat") medio = origen;
+    else if (elegido) medio = `chat:${elegido.id}` as const;
+    else {
+      avisar("Elige el mensaje de la clienta.");
+      return;
+    }
     const todas = piezas.length === 0 || piezas.length === renglones.length;
     ejecutar(() =>
       registrarDevolucionAction({
         pedidoId: pedido.pedidoId,
         tipo,
-        origen,
-        avisadoEn: new Date(avisadoEn).toISOString(),
+        origen: medio,
+        // P6: con un mensaje, nula (la base toma la hora del mensaje).
+        avisadoEn: origen === "chat" ? null : new Date(avisadoEn).toISOString(),
         itemIds: todas ? null : piezas,
         nota,
       }),
@@ -109,24 +127,37 @@ export function RegistrarDevolucion() {
             <span className={CLASES.etiqueta}>Llegó por</span>
             <select
               value={origen}
-              onChange={(e) => setOrigen(e.target.value as "correo" | "whatsapp")}
+              onChange={(e) => setOrigen(e.target.value as "chat" | "correo" | "whatsapp")}
               className={CLASES.campo}
             >
+              {mensajes.length > 0 ? <option value="chat">Mensaje en la tienda web</option> : null}
               <option value="whatsapp">WhatsApp</option>
               <option value="correo">Correo</option>
             </select>
           </label>
-          <label className="block">
-            <span className={CLASES.etiqueta}>Fecha y hora del mensaje</span>
-            <input
-              type="datetime-local"
-              value={avisadoEn}
-              max={ahora}
-              onChange={(e) => setAvisadoEn(e.target.value)}
-              required
-              className={CLASES.campo}
+          {origen === "chat" ? (
+            <ElegirMensaje
+              nombre="devolucion-mensaje"
+              mensajes={mensajes}
+              elegido={elegido?.id ?? null}
+              onElegir={(m) => {
+                setElegido(m);
+                setNota(notaDeMensaje(m.id, m.texto));
+              }}
             />
-          </label>
+          ) : (
+            <label className="block">
+              <span className={CLASES.etiqueta}>Fecha y hora del mensaje</span>
+              <input
+                type="datetime-local"
+                value={avisadoEn}
+                max={ahora}
+                onChange={(e) => setAvisadoEn(e.target.value)}
+                required
+                className={CLASES.campo}
+              />
+            </label>
+          )}
           <fieldset>
             <legend className={CLASES.etiqueta}>
               {pedido.soloExistencia

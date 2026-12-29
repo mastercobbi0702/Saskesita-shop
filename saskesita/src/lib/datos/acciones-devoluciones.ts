@@ -3,6 +3,8 @@
 import { randomUUID } from "node:crypto";
 import { updateTag } from "next/cache";
 import { EXTENSION_POR_MIME, firmaCoincide, MIME_POR_EXTENSION } from "@/lib/archivos/firma-archivo";
+import { mensajesParaConstancia } from "@/lib/chat/leer";
+import type { MensajeConstancia } from "@/lib/chat/tipos";
 import { capturarError } from "@/lib/observabilidad";
 import {
   normalizarNumeroPedido,
@@ -13,6 +15,7 @@ import { exigirMismoOrigen } from "@/lib/seguridad/origen";
 import { crearClienteAdmin } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import type { EstadoPedido } from "@/types/database";
+import type { MedioConstancia } from "./acciones-cancelacion";
 import { avisarDespues, esPersonal, fallo, resolverRpc, type ResultadoPanel } from "./resultado-panel";
 
 /**
@@ -30,6 +33,8 @@ export interface PedidoParaDevolucion {
    */
   soloExistencia: boolean;
   renglones: { id: string; descripcion: string; cantidad: number; esPreventa: boolean }[];
+  /** P6 (diseño 17.6): los mensajes de la clienta que sirven de constancia; [] sin la 0054. */
+  mensajes: MensajeConstancia[];
 }
 
 const ESPERA_PREVENTA: EstadoPedido[] = ["preventa_anticipo", "por_validar", "pagado", "en_preparacion"];
@@ -67,6 +72,7 @@ export async function buscarPedidoDevolucionAction(numero: string): Promise<Resu
     }>();
   if (error) return fallo("ERROR_DESCONOCIDO");
   if (!data) return fallo("PEDIDO_INEXISTENTE");
+  const mensajes = await mensajesParaConstancia(data.id);
   return {
     ok: true,
     datos: {
@@ -82,6 +88,7 @@ export async function buscarPedidoDevolucionAction(numero: string): Promise<Resu
           cantidad: Number(r.cantidad),
           esPreventa: Boolean(r.es_preventa),
         })),
+      mensajes,
     },
   };
 }
@@ -93,13 +100,15 @@ export async function buscarPedidoDevolucionAction(numero: string): Promise<Resu
  * resuelto) o una revocación que sigue abierta; el texto cubre los dos casos.
  */
 const SOLICITUD_YA_ABIERTA =
-  "Esta solicitud ya estaba registrada (con la misma hora del mensaje) o hay una devolución de este pedido que sigue abierta; no se creó otra. Si es otro mensaje, regístralo con su propia hora; otra devolución se registra cuando se resuelva la abierta.";
+  "Esta solicitud ya estaba registrada (con el mismo mensaje o la misma hora) o hay una devolución de este pedido que sigue abierta; no se creó otra. Si es otro mensaje, regístralo con su propia hora; otra devolución se registra cuando se resuelva la abierta.";
 
 export async function registrarDevolucionAction(e: {
   pedidoId: string;
   tipo: TipoDevolucion;
-  origen: "correo" | "whatsapp";
-  avisadoEn: string;
+  /** P6: "chat:<id>" es un mensaje de la clienta en la tienda web; con él `avisadoEn` va nulo. */
+  origen: MedioConstancia;
+  /** ISO; nulo con un mensaje (la base toma su hora). */
+  avisadoEn: string | null;
   itemIds: string[] | null;
   nota: string;
 }): Promise<ResultadoPanel<string>> {
@@ -110,7 +119,7 @@ export async function registrarDevolucionAction(e: {
       p_pedido_id: e.pedidoId,
       p_tipo: e.tipo,
       p_origen: e.origen,
-      p_avisado_en: e.avisadoEn,
+      p_avisado_en: e.avisadoEn ?? NULO,
       p_item_ids: e.itemIds && e.itemIds.length > 0 ? e.itemIds : SIN_PIEZAS,
       p_nota: e.nota.trim(),
     }),
