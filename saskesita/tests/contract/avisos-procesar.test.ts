@@ -7,6 +7,7 @@
 import { createHash, createHmac } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderCompleto } from "../fixtures/render-aviso";
+import type { Render } from "@/lib/avisos/plantillas/componer";
 
 vi.mock("server-only", () => ({}));
 const { crearClienteAdminMock, capturarErrorMock } = vi.hoisted(() => ({
@@ -514,5 +515,111 @@ describe("procesarAvisos · faltante vigente en los correos que piden pagar (B3-
     resend(200);
     await procesarAvisos();
     expect(sb.from).not.toHaveBeenCalled();
+  });
+});
+
+// P5·T2 (diseño 15.1; contrato 5.11): los dos correos del chat por el trabajador. La invitada recibe su
+// enlace propio con #mensajes; la cuenta, /cuenta/mensajes sin token; la tienda, el botón al panel.
+// `cuerpoDe` va a nivel de módulo (Ruling PF2 del orquestador): la reutiliza el describe de P5·T3.
+const cuerpoDe = (f: ReturnType<typeof resend>) =>
+  JSON.parse(String((f.mock.calls[0] as unknown as [string, RequestInit])[1].body)) as {
+    to: string[];
+    subject: string;
+    html: string;
+    text: string;
+    reply_to?: string;
+  };
+
+describe("procesarAvisos · los correos del chat (0053, P5·T2)", () => {
+  const CONV = "00000000-0000-4000-8000-0000000000c1";
+  const renderChat = (tipo: string, datos: Record<string, unknown>, numero: string | null, conCuenta: boolean): Render => {
+    const base = renderCompleto();
+    return renderCompleto({
+      tipo,
+      para: [tipo === "tienda_mensaje_nuevo" ? "tienda@ejemplo.test" : "ana@ejemplo.test"],
+      tienda: { ...base.tienda, whatsapp: null },
+      datos: {
+        conversacion_id: CONV,
+        mensaje_id: 7,
+        nombre: "Ana",
+        pedido_numero: numero,
+        ruta: null,
+        tienda_primero: false,
+        ...datos,
+      },
+      pedido: numero ? ({ id: "00000000-0000-0000-0000-000000000001", numero } as Render["pedido"]) : null,
+      con_cuenta: conCuenta,
+      terminos_vigentes: null,
+      renglones: [],
+      pago: null,
+      datos_bancarios: null,
+      preventa: null,
+      compensaciones: [],
+      devolucion: null,
+      saldo: null,
+      tiempos_entrega: null,
+    });
+  };
+
+  it("te_contestamos de invitada: su enlace propio con #mensajes, «Leer la respuesta», sin «Ver mi pedido»", async () => {
+    const sb = fakeAdmin([
+      aviso({
+        tipo: "te_contestamos",
+        datos: { conversacion_id: CONV, mensaje_id: 7 },
+        render: renderChat("te_contestamos", {}, "SK-01023", false),
+      }),
+    ]);
+    crearClienteAdminMock.mockReturnValue(sb);
+    const f = resend(200);
+    expect(await procesarAvisos()).toEqual({ enviados: 1, fallidos: 0 });
+    expect(llamadas(sb, "registrar_acceso_aviso")).toHaveLength(1);
+    const cuerpo = cuerpoDe(f);
+    expect(cuerpo.subject).toBe("Saskesita te contestó");
+    expect(cuerpo.text).toContain(`Leer la respuesta: ${SITIO}/p/${TOKEN_41}#mensajes`);
+    expect(cuerpo.html).toContain(`href="${SITIO}/p/${TOKEN_41}#mensajes"`);
+    expect(cuerpo.text).not.toContain("Ver mi pedido");
+    expect(cuerpo.text).not.toContain("WhatsApp");
+  });
+
+  it("te_contestamos de cuenta: sin pedido no registra enlace y el botón va a /cuenta/mensajes", async () => {
+    const sb = fakeAdmin([
+      aviso({
+        tipo: "te_contestamos",
+        pedido_id: null,
+        datos: { conversacion_id: CONV, mensaje_id: 7 },
+        render: renderChat("te_contestamos", { ruta: "/cuenta/mensajes" }, null, true),
+      }),
+    ]);
+    crearClienteAdminMock.mockReturnValue(sb);
+    const f = resend(200);
+    expect(await procesarAvisos()).toEqual({ enviados: 1, fallidos: 0 });
+    expect(llamadas(sb, "registrar_acceso_aviso")).toHaveLength(0);
+    const cuerpo = cuerpoDe(f);
+    expect(cuerpo.text).toContain(`Leer la respuesta: ${SITIO}/cuenta/mensajes`);
+    expect(cuerpo.text).toContain("léelo en Mi cuenta → Mensajes.");
+    expect(`${cuerpo.html}${cuerpo.text}`).not.toContain("skp_");
+    expect(`${cuerpo.html}${cuerpo.text}`).not.toContain("/p/");
+  });
+
+  it("tienda_mensaje_nuevo: a la tienda, sin token ni reply_to, con el botón al panel", async () => {
+    const sb = fakeAdmin([
+      aviso({
+        id: 42,
+        tipo: "tienda_mensaje_nuevo",
+        para: "tienda",
+        datos: { conversacion_id: CONV, mensaje_id: 7 },
+        render: renderChat("tienda_mensaje_nuevo", { ruta: `/panel/mensajes/${CONV}` }, "SK-01023", false),
+      }),
+    ]);
+    crearClienteAdminMock.mockReturnValue(sb);
+    const f = resend(200);
+    expect(await procesarAvisos()).toEqual({ enviados: 1, fallidos: 0 });
+    expect(llamadas(sb, "registrar_acceso_aviso")).toHaveLength(0);
+    const cuerpo = cuerpoDe(f);
+    expect(cuerpo.to).toEqual(["tienda@ejemplo.test"]);
+    expect(cuerpo.subject).toBe("Tienes un mensaje nuevo de Ana (pedido SK-01023)");
+    expect(cuerpo.text).toContain(`Abrir en el panel: ${SITIO}/panel/mensajes/${CONV}`);
+    expect(cuerpo.reply_to).toBeUndefined();
+    expect(`${cuerpo.html}${cuerpo.text}`).not.toContain("skp_");
   });
 });

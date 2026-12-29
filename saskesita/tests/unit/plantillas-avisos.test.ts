@@ -41,6 +41,8 @@ const MAPA = [
   "preventa_nueva_fecha",
   // Parte 2 (0052): los datos de entrega corregidos desde el panel.
   "envio_corregido",
+  // Chat (0053): los dos correos de los mensajes.
+  "tienda_mensaje_nuevo", "te_contestamos",
 ];
 
 describe("plantillas de avisos", () => {
@@ -57,6 +59,12 @@ describe("plantillas de avisos", () => {
       guia: "GUIA-<b>1</b>",
       paqueteria: "fedex",
     },
+    // Chat (0053, P5·T2): la ruta del botón y un nombre con <script> para la prueba de escape.
+    tienda_mensaje_nuevo: {
+      nombre: "<script>alert(1)</script>",
+      ruta: "/panel/mensajes/00000000-0000-4000-8000-0000000000c1",
+    },
+    te_contestamos: { nombre: "<script>alert(1)</script>", ruta: null },
   };
 
   /** Lo que agrega el trabajador al enviar y no congela la BD (Parte 2, 0052: entrega-corregida.ts). */
@@ -1593,5 +1601,156 @@ describe("componer · botonChat y con_cuenta (0053, P5·T1)", () => {
     expect(texto).not.toContain("WhatsApp");
     expect(html).not.toContain("wa.me");
     expect(texto).toContain("Te vende Titular Ejemplo");
+  });
+});
+
+// P5·T2 (diseño 9; contrato 5.5, 5.11, D27 y D36): los dos correos del chat. Nunca llevan el texto ni
+// las fotos. A la tienda, el botón al panel; a la clienta, el botón a su conversación.
+describe("plantillas del chat · tienda_mensaje_nuevo y te_contestamos (0053, P5·T2)", () => {
+  const CONV = "00000000-0000-4000-8000-0000000000c1";
+  const tiendaCtx: Contexto = { enlace: null, sitio: SITIO, paraTienda: true };
+  const invitada: Contexto = { enlace: ENLACE, sitio: SITIO, paraTienda: false };
+  const cuenta: Contexto = { enlace: null, sitio: SITIO, paraTienda: false };
+  /** El render del chat (5.5): sin WhatsApp, sin pago ni renglones; `pedido` solo con id y número. */
+  const renderChat = (
+    tipo: "tienda_mensaje_nuevo" | "te_contestamos",
+    datos: Record<string, unknown>,
+    numero: string | null,
+    conCuenta: boolean,
+  ): Render => {
+    const base = renderCompleto();
+    return renderCompleto({
+      tipo,
+      para: [tipo === "tienda_mensaje_nuevo" ? "tienda@ejemplo.test" : "ana@ejemplo.test"],
+      tienda: { ...base.tienda, whatsapp: null },
+      datos: {
+        conversacion_id: CONV,
+        mensaje_id: 7,
+        nombre: null,
+        pedido_numero: numero,
+        ruta: null,
+        tienda_primero: false,
+        ...datos,
+      },
+      pedido: numero ? ({ id: "00000000-0000-0000-0000-000000000001", numero } as Render["pedido"]) : null,
+      con_cuenta: conCuenta,
+      terminos_vigentes: null,
+      renglones: [],
+      pago: null,
+      datos_bancarios: null,
+      preventa: null,
+      compensaciones: [],
+      devolucion: null,
+      saldo: null,
+      tiempos_entrega: null,
+    });
+  };
+  const correoDe = (r: Render, ctx: Contexto) =>
+    componer(PLANTILLAS[r.tipo as keyof typeof PLANTILLAS](r, SITIO), r, ctx);
+
+  it("a la tienda: asunto con nombre y pedido, el aviso de los 15 minutos y el botón al panel; sin WhatsApp ni «Te vende»", () => {
+    const r = renderChat("tienda_mensaje_nuevo", { nombre: "Ana", ruta: `/panel/mensajes/${CONV}` }, "SK-01023", false);
+    const c = PLANTILLAS.tienda_mensaje_nuevo(r, SITIO);
+    expect(c.asunto).toBe("Tienes un mensaje nuevo de Ana (pedido SK-01023)");
+    expect(c.titulo).toBe("Tienes un mensaje nuevo");
+    expect(c.parrafos).toEqual([
+      "Ana te escribió en la tienda web y nadie lo ha leído desde hace 15 minutos. Por seguridad, el mensaje no viene en este correo.",
+    ]);
+    const { html, texto } = componer(c, r, tiendaCtx);
+    expect(texto).toContain(`Abrir en el panel: ${SITIO}/panel/mensajes/${CONV}`);
+    expect(html).toContain(`href="${SITIO}/panel/mensajes/${CONV}"`);
+    expect(texto).not.toContain("WhatsApp");
+    expect(texto).not.toContain("Te vende");
+  });
+
+  it("a la tienda, sin nombre ni pedido: «una clienta»", () => {
+    const r = renderChat("tienda_mensaje_nuevo", { ruta: `/panel/mensajes/${CONV}` }, null, true);
+    const c = PLANTILLAS.tienda_mensaje_nuevo(r, SITIO);
+    expect(c.asunto).toBe("Tienes un mensaje nuevo de una clienta");
+    expect(c.parrafos[0]).toMatch(/^Una clienta te escribió en la tienda web /);
+  });
+
+  it("a la tienda: sin el pedido del render, el número sale de datos.pedido_numero", () => {
+    const r = renderChat(
+      "tienda_mensaje_nuevo",
+      { nombre: "Ana", ruta: `/panel/mensajes/${CONV}`, pedido_numero: "SK-02000" },
+      null,
+      false,
+    );
+    expect(PLANTILLAS.tienda_mensaje_nuevo(r, SITIO).asunto).toBe("Tienes un mensaje nuevo de Ana (pedido SK-02000)");
+  });
+
+  it("a la tienda sin ruta: PlantillaIncompleta (el aviso queda con el error, D27)", () => {
+    const r = renderChat("tienda_mensaje_nuevo", { nombre: "Ana" }, "SK-01023", false);
+    expect(() => PLANTILLAS.tienda_mensaje_nuevo(r, SITIO)).toThrow(PlantillaIncompleta);
+  });
+
+  it("te_contestamos de invitada: «Saskesita te contestó», sobre su pedido, y el botón a <enlace>#mensajes", () => {
+    const { asunto, html, texto } = correoDe(renderChat("te_contestamos", {}, "SK-01023", false), invitada);
+    expect(asunto).toBe("Saskesita te contestó");
+    expect(texto).toContain(
+      "Tienes una respuesta de Saskesita sobre tu pedido SK-01023. Por seguridad, el mensaje no viene en este correo: léelo en «Mi pedido».",
+    );
+    expect(texto).toContain(`Leer la respuesta: ${ENLACE}#mensajes`);
+    expect(html).toContain(`href="${ENLACE}#mensajes"`);
+    expect(texto).not.toContain("Ver mi pedido");
+    expect(texto).not.toContain("WhatsApp");
+  });
+
+  it("te_contestamos de cuenta (D36): sin «sobre tu pedido», «Mi cuenta → Mensajes» y el botón a /cuenta/mensajes", () => {
+    const { asunto, html, texto } = correoDe(renderChat("te_contestamos", { ruta: "/cuenta/mensajes" }, null, true), cuenta);
+    expect(asunto).toBe("Saskesita te contestó");
+    expect(texto).toContain(
+      "Tienes una respuesta de Saskesita. Por seguridad, el mensaje no viene en este correo: léelo en Mi cuenta → Mensajes.",
+    );
+    expect(texto).toContain(`Leer la respuesta: ${SITIO}/cuenta/mensajes`);
+    expect(html).toContain(`href="${SITIO}/cuenta/mensajes"`);
+    expect(texto).not.toContain("sobre tu pedido");
+    expect(`${html}${texto}`).not.toContain("/p/");
+  });
+
+  it("la tienda escribió primero (opción 1): «Saskesita te escribió» y «Leer el mensaje», de invitada y de cuenta", () => {
+    const inv = correoDe(renderChat("te_contestamos", { tienda_primero: true }, "SK-01023", false), invitada);
+    expect(inv.asunto).toBe("Saskesita te escribió");
+    expect(inv.texto).toContain(
+      "Tienes un mensaje de Saskesita sobre tu pedido SK-01023. Por seguridad, el mensaje no viene en este correo: léelo en «Mi pedido».",
+    );
+    expect(inv.texto).toContain(`Leer el mensaje: ${ENLACE}#mensajes`);
+    const cta = correoDe(
+      renderChat("te_contestamos", { tienda_primero: true, ruta: "/cuenta/mensajes" }, null, true),
+      cuenta,
+    );
+    expect(cta.asunto).toBe("Saskesita te escribió");
+    expect(cta.texto).toContain(
+      "Tienes un mensaje de Saskesita. Por seguridad, el mensaje no viene en este correo: léelo en Mi cuenta → Mensajes.",
+    );
+    expect(cta.texto).toContain(`Leer el mensaje: ${SITIO}/cuenta/mensajes`);
+  });
+
+  it("en te_contestamos el título es el asunto (D27)", () => {
+    for (const r of [
+      renderChat("te_contestamos", {}, "SK-01023", false),
+      renderChat("te_contestamos", { tienda_primero: true }, "SK-01023", false),
+    ]) {
+      const c = PLANTILLAS.te_contestamos(r, SITIO);
+      expect(c.titulo).toBe(c.asunto);
+    }
+  });
+
+  it("ninguno lleva el texto ni las fotos del mensaje, aunque vinieran en datos", () => {
+    const datos = { nombre: "Ana", texto: "Vivo en Calle Secreta 7", fotos: [`${CONV}/foto-secreta.jpg`] };
+    const correos = [
+      correoDe(
+        renderChat("tienda_mensaje_nuevo", { ...datos, ruta: `/panel/mensajes/${CONV}` }, "SK-01023", false),
+        tiendaCtx,
+      ),
+      correoDe(renderChat("te_contestamos", datos, "SK-01023", false), invitada),
+      correoDe(renderChat("te_contestamos", { ...datos, ruta: "/cuenta/mensajes" }, null, true), cuenta),
+    ];
+    for (const { asunto, html, texto } of correos) {
+      for (const secreto of ["Calle Secreta", "foto-secreta"]) {
+        expect(`${asunto}${html}${texto}`).not.toContain(secreto);
+      }
+    }
   });
 });
