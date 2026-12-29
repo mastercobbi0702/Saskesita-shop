@@ -33,9 +33,23 @@ export interface CanalChat {
 const fallo = (r: { codigo: string; error: string }) => ({ ok: false as const, codigo: r.codigo, error: r.error });
 
 export function canalClienta(numero: string | null): CanalChat {
+  // La marca más alta que falló (0, ninguna). La reintenta la siguiente lectura buena: si se queda sin
+  // marcar, la bandeja manda «Saskesita te contestó» aunque ella ya lo leyó (diseño 9, decisión 7).
+  let pendiente = 0;
+  async function marcar(hastaId: number) {
+    let ok = false;
+    try {
+      ok = (await marcarLeidaAction({ numero, hastaId })).ok;
+    } catch {
+      // Red caída: cuenta como un fallo.
+    }
+    if (!ok) pendiente = Math.max(pendiente, hastaId);
+    else if (hastaId >= pendiente) pendiente = 0;
+  }
   return {
     async leer(e) {
       const r = await leerMensajesAction({ numero, ...e });
+      if (r.ok && pendiente > 0) void marcar(pendiente);
       return r.ok ? { ok: true, datos: vistaDeClienta(r.pagina, numero) } : fallo(r);
     },
     async enviar(e) {
@@ -50,13 +64,7 @@ export function canalClienta(numero: string | null): CanalChat {
       const r = await confirmarFotoAction({ numero, ruta });
       return r.ok ? { ok: true, datos: { fotoId: r.fotoId } } : fallo(r);
     },
-    async marcarLeida(hastaId) {
-      try {
-        await marcarLeidaAction({ numero, hastaId });
-      } catch {
-        // La siguiente lectura lo vuelve a intentar.
-      }
-    },
+    marcarLeida: marcar,
     urlFoto(fotoId) {
       return numero
         ? `/pedido/${encodeURIComponent(numero)}/mensajes/foto/${fotoId}`

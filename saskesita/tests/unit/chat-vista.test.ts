@@ -134,4 +134,38 @@ describe("canalClienta", () => {
     await expect(canalClienta("SK-01023").marcarLeida(2)).resolves.toBeUndefined();
     expect(m.marcar).toHaveBeenCalledWith({ numero: "SK-01023", hastaId: 2 });
   });
+
+  it("marcarLeida que falla (ok: false o excepción) se reintenta tras la siguiente lectura buena, hasta el mayor", async () => {
+    const c = canalClienta("SK-01023");
+    const tanda = () => new Promise((r) => setTimeout(r, 0));
+    m.marcar.mockRejectedValueOnce(new Error("red caída")).mockResolvedValueOnce({ ok: false, codigo: "X", error: "x" });
+    await c.marcarLeida(3);
+    await c.marcarLeida(5);
+    // Una lectura que falla no reintenta.
+    m.leer.mockResolvedValueOnce({ ok: false, codigo: "ERROR_DESCONOCIDO", error: "x" });
+    await c.leer({ desdeId: 5 });
+    await tanda();
+    expect(m.marcar).toHaveBeenCalledTimes(2);
+    // La siguiente buena reintenta con el mayor pendiente; al dar ok, se limpia.
+    m.leer.mockResolvedValue({ ok: true, pagina: PAGINA });
+    m.marcar.mockResolvedValue({ ok: true });
+    await c.leer({ desdeId: 5 });
+    await tanda();
+    expect(m.marcar).toHaveBeenCalledTimes(3);
+    expect(m.marcar).toHaveBeenLastCalledWith({ numero: "SK-01023", hastaId: 5 });
+    await c.leer({ desdeId: 5 });
+    await tanda();
+    expect(m.marcar).toHaveBeenCalledTimes(3);
+  });
+
+  it("una marca buena limpia lo pendiente: la lectura no vuelve a marcar", async () => {
+    const c = canalClienta(null);
+    m.marcar.mockResolvedValueOnce({ ok: false, codigo: "X", error: "x" }).mockResolvedValue({ ok: true });
+    await c.marcarLeida(4);
+    await c.marcarLeida(6);
+    m.leer.mockResolvedValue({ ok: true, pagina: PAGINA });
+    await c.leer({});
+    await new Promise((r) => setTimeout(r, 0));
+    expect(m.marcar).toHaveBeenCalledTimes(2);
+  });
 });
