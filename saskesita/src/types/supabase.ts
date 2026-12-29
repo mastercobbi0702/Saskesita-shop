@@ -946,6 +946,7 @@ export type Database = {
           guia_regreso: string | null
           id: string
           medio_regreso: string | null
+          mensaje_id: number | null
           motivo_rechazo: string | null
           nota: string | null
           origen_aviso: string
@@ -976,6 +977,7 @@ export type Database = {
           guia_regreso?: string | null
           id?: string
           medio_regreso?: string | null
+          mensaje_id?: number | null
           motivo_rechazo?: string | null
           nota?: string | null
           origen_aviso: string
@@ -1006,6 +1008,7 @@ export type Database = {
           guia_regreso?: string | null
           id?: string
           medio_regreso?: string | null
+          mensaje_id?: number | null
           motivo_rechazo?: string | null
           nota?: string | null
           origen_aviso?: string
@@ -2789,6 +2792,10 @@ export type Database = {
         Returns: boolean
       }
       _config: { Args: { p_clave: string }; Returns: Json }
+      _constancia_chat: {
+        Args: { p_origen: string; p_pedido_id: string }
+        Returns: Record<string, unknown>
+      }
       _consumir_codigo: {
         Args: {
           p_codigo: string
@@ -2897,6 +2904,25 @@ export type Database = {
       _mas_dias_habiles: {
         Args: { p_desde: string; p_n: number; p_solo_fijos?: boolean }
         Returns: string
+      }
+      _mensajes_constancia: {
+        Args: { p_pedido_id: string }
+        Returns: {
+          acceso_id: string | null
+          autor: string
+          conversacion_id: string
+          creado_en: string
+          id: number
+          pedido_id: string | null
+          personal_id: string | null
+          texto: string
+        }[]
+        SetofOptions: {
+          from: "*"
+          to: "mensajes"
+          isOneToOne: false
+          isSetofReturn: true
+        }
       }
       _mi_pedido_cancelacion: { Args: { p_pedido_id: string }; Returns: Json }
       _mi_pedido_compensaciones: {
@@ -3374,6 +3400,10 @@ export type Database = {
         Returns: Json
       }
       mensajes_de_pedido_panel: {
+        Args: { p_limite?: number; p_pedido_id: string }
+        Returns: Json
+      }
+      mensajes_para_constancia_panel: {
         Args: { p_limite?: number; p_pedido_id: string }
         Returns: Json
       }
