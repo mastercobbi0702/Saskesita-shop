@@ -21,8 +21,9 @@ describe("Unit · los candados de las E2E se sueltan aunque falle la limpieza", 
   });
 
   it.each(CON_CANDADO.map(({ f, texto }) => [f, texto]))("%s suelta el candado en un finally", (_f, texto) => {
-    expect(texto).toMatch(/\}\s*finally\s*\{\s*await soltar\?\.\(\);?\s*\}/);
+    const n = texto.match(/tomarCandado\(/g)!.length;
+    expect(texto.match(/\}\s*finally\s*\{\s*await soltar\?\.\(\);?\s*\}/g)).toHaveLength(n);
     // Y solo ahí: nada de soltarlo además al final del try.
-    expect(texto.match(/await soltar\?\.\(\)/g)).toHaveLength(1);
+    expect(texto.match(/await soltar\?\.\(\)/g)).toHaveLength(n);
   });
 });
