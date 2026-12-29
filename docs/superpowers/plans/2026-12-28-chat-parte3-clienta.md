@@ -2980,7 +2980,8 @@ import { formatearInstante } from "@/lib/fechas";
 /**
  * Un mensaje (diseño 4.3). El texto va como texto de React, con sus saltos de línea: una dirección web
  * no se vuelve enlace (decisión 10). Con solo fotos no pinta párrafo y dice cuántas a los lectores de
- * pantalla. Cada miniatura apunta a una ruta propia que firma por 120 s (diseño 8).
+ * pantalla. Cada miniatura apunta a una ruta propia que firma por 120 s (diseño 8). Safari pinta la hora
+ * distinta que el servidor («12:00 pm» contra «12:00 p.m.»): el `<time>` lleva `suppressHydrationWarning`.
  */
 const CUANDO: Intl.DateTimeFormatOptions = {
   day: "numeric",
@@ -3009,7 +3010,9 @@ export function Burbuja({
       >
         <p className="mb-1 flex flex-wrap items-baseline gap-x-2 text-[12px] text-gris">
           <span className="font-semibold text-tinta">{m.firma}</span>
-          <time dateTime={m.creadoEn}>{formatearInstante(m.creadoEn, CUANDO)}</time>
+          <time dateTime={m.creadoEn} suppressHydrationWarning>
+            {formatearInstante(m.creadoEn, CUANDO)}
+          </time>
         </p>
         {m.pedido ? (
           <p className="mb-1 text-[12px] text-gris">
@@ -5411,6 +5414,8 @@ Crear `saskesita/tests/chat-movil.encendido-movil.spec.ts`:
  *  - un archivo HEIC que el navegador no abre da CHAT_FOTO_INVALIDA, sin tocar la base;
  *  - una foto de 4032×3024 de más de 5 MB, con GPS, se manda sola (sin texto), reducida a 2000 px y sin Exif;
  *  - la caja y el visor se usan con el dedo, sin scroll horizontal, y la sección pasa axe.
+ *  - al recargar con mensajes ya pintados, la página hidrata sin errores (Safari formatea la hora del `<time>`
+ *    distinto que el servidor; Burbuja lleva `suppressHydrationWarning`).
  * Corre solo, con la tienda encendida en la base LOCAL:
  *   PRUEBA_ENCENDIDO=1 CRON_SECRET=desechable-chat RESEND_API_KEY= \
  *     npx playwright test -c playwright.fase7a.config.ts --project encendido-movil --workers 1 tests/chat-movil.encendido-movil.spec.ts
@@ -5579,6 +5584,25 @@ test.describe("E2E · el chat desde un iPhone con la tienda encendida (15.2-4)",
       await expect(caja).toHaveValue("", { timeout: 15_000 });
       await expect(registro.getByText("¿Ya la vieron?")).toBeVisible();
       await sinScrollHorizontal(page);
+    });
+
+    await test.step("7. Al recargar con mensajes ya pintados, la página hidrata sin errores en la consola", async () => {
+      const errores: string[] = [];
+      page.on("console", (m) => {
+        if (m.type() === "error") errores.push(m.text());
+      });
+      page.on("pageerror", (e) => errores.push(`${e.name}: ${e.message}`));
+      await page.reload();
+      await expect(registro.getByText("¿Ya la vieron?")).toBeVisible();
+      await expect(registro.getByText("1 foto", { exact: true })).toHaveCount(1);
+      await expect(registro.locator("time")).toHaveCount(2);
+      // El visor solo abre con la página ya hidratada: para entonces React ya reportó cualquier desajuste.
+      await registro.getByRole("button", { name: "Foto 1 de 1" }).tap();
+      const visor = page.getByRole("dialog", { name: "Foto del mensaje" });
+      await expect(visor).toBeVisible();
+      await visor.getByRole("button", { name: "Cerrar" }).tap();
+      await expect(visor).toBeHidden();
+      expect(errores.filter((e) => /hydrat|#418|#425/i.test(e))).toEqual([]);
     });
   });
 });

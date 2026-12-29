@@ -4,7 +4,8 @@ import { formatearInstante } from "@/lib/fechas";
 /**
  * Un mensaje (diseño 4.3). El texto va como texto de React, con sus saltos de línea: una dirección web
  * no se vuelve enlace (decisión 10). Con solo fotos no pinta párrafo y dice cuántas a los lectores de
- * pantalla. Cada miniatura apunta a una ruta propia que firma por 120 s (diseño 8).
+ * pantalla. Cada miniatura apunta a una ruta propia que firma por 120 s (diseño 8). Safari pinta la hora
+ * distinta que el servidor («12:00 pm» contra «12:00 p.m.»): el `<time>` lleva `suppressHydrationWarning`.
  */
 const CUANDO: Intl.DateTimeFormatOptions = {
   day: "numeric",
@@ -33,7 +34,9 @@ export function Burbuja({
       >
         <p className="mb-1 flex flex-wrap items-baseline gap-x-2 text-[12px] text-gris">
           <span className="font-semibold text-tinta">{m.firma}</span>
-          <time dateTime={m.creadoEn}>{formatearInstante(m.creadoEn, CUANDO)}</time>
+          <time dateTime={m.creadoEn} suppressHydrationWarning>
+            {formatearInstante(m.creadoEn, CUANDO)}
+          </time>
         </p>
         {m.pedido ? (
           <p className="mb-1 text-[12px] text-gris">
