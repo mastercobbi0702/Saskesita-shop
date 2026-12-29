@@ -3,7 +3,7 @@
 **Fecha:** 2026-12-24, enmendado el 2026-12-28 · **Rama:** `feat/chat`, sobre `main` 3b8d062 (ya trae el PR #126, con la 0051 y la 0052)
 **Estado de partida:** producción en la migración 0052, tienda apagada y sin clientas. La 0051 (buscador) y la 0052 (corregir datos de entrega) ya están aplicadas y verificadas. Este diseño agrega la **0053** (el chat) y la **0054** (el mensaje como constancia, sección 17).
 **Aprobado por el usuario:** las 14 decisiones de la sección 2 el 2026-12-24 y las 5 de la sección 2b el 2026-12-28.
-**Pendiente del usuario, antes de construir:** las excepciones de la decisión 15 (2b) y el correo a la clienta cuando la tienda escribe primero (sección 9, «Cuando la tienda escribe primero»).
+**Confirmado por el usuario el 2026-12-28 («sí a todo»):** las excepciones de la decisión 15 (2b), «Saskesita te escribió» cuando la tienda escribe primero (sección 9), nunca registrar una CLABE ni la elección de una compensación por mensaje (17.3, sección 19), y dos arreglos aparte, después de este PR y antes de encender (sección 19). El contrato del plan (`docs/superpowers/plans/2026-12-28-chat-00-contrato.md`, secciones 7 a 9) precisa este diseño en 41 decisiones de construcción y 5 problemas resueltos; donde lo precisa, manda el contrato.
 
 Las rutas de código son relativas a `saskesita/`. Las de `docs/`, `scripts/` y `.github/` son de la raíz del repositorio; `.superpowers/` está fuera de git. Las líneas citadas se revisaron en `feat/chat` sobre `main` 3b8d062. El documento legal (`docs/legal/2026-12-16-textos-legales-para-abogado.md`) no está en esta rama: sus líneas son de `docs/plano-reorganizacion` (aa5d8a0). Los ejemplos («Ana», «Luz», «SK-01023») son inventados.
 
@@ -53,12 +53,11 @@ Se quedan como se aprobaron. Las marcadas «(cambia con la N)» las ajusta una d
 
 15. **Cancelar o devolver por chat.** Lo que aprobó el usuario: «Hoy, cuando la dueña registra que una clienta pidió cancelar o devolver, el sistema solo acepta «correo» o «WhatsApp» como medio. Se agrega «chat» como medio en el mismo PR del chat, en una migración aparte (la 0054), para que el cambio en las funciones de dinero quede aislado. Así WhatsApp sale por completo de «Mi pedido», incluido CancelarCompra.»
     - **Cómo lo aplica este diseño** (sección 17): el mensaje sirve para cuatro cosas que pide la clienta (cancelar su compra, cancelar solo su preventa, que le manden lo de existencia y una devolución). La dueña lo registra eligiendo ese mensaje y la base toma de él la fecha.
-    - **Excepciones que confirma el usuario.** Con la tienda encendida, en la página de «Mi pedido» siguen nombrando WhatsApp estas cosas. Ninguna es un botón para escribir sobre el pedido:
+    - **Excepciones, confirmadas por el usuario el 2026-12-28.** Con la tienda encendida, en la página de «Mi pedido» siguen nombrando WhatsApp estas cosas. Ninguna es un botón para escribir sobre el pedido:
       - el aviso de contra entrega, «Te escribimos por WhatsApp para acordar la entrega.» (`LoQueSigue.tsx:330-331`): la T&C 5.3 dice que la entrega se coordina por WhatsApp;
       - el pie de la tienda, con su enlace `wa.me` (`src/components/tienda/Footer.tsx:198-203`). Lo pone el layout de `(tienda)` en todas sus páginas (`src/app/(tienda)/layout.tsx:21`), también en `/pedido/*` y `/cuenta/*`. Es el contacto de todo el sitio, como en producto y contacto (decisión 6);
       - el ticket imprimible (`VistaMiPedido.tsx:235-237`), que dice «· WhatsApp {número}» (`src/components/tienda/TicketCompra.tsx:164`). Es la constancia impresa de la compra;
       - el error de Mercado Pago (`boton-pagar-mp.tsx:29`), que solo sale con pagos de Mercado Pago (fase 2).
-    - **Si el usuario dice que «por completo» incluye el pie y el ticket,** se hace lo de la sección 13 («Si no se aceptan las excepciones»).
 16. **Mensaje con solo una foto.** Se puede mandar solo la foto, sin texto (por ejemplo, la de la pieza dañada). Un mensaje sin fotos sigue necesitando texto.
 17. **Borrado.** Cada mensaje y sus fotos se borran 12 meses después de mandado, aunque la conversación siga activa. El tope de 50 fotos por conversación cuenta las fotos vivas.
 18. **Correos de después de la compra.** Los que todavía dicen «escríbenos por WhatsApp» llevan al chat. Esos textos van al abogado con lo demás (13.3 y sección 18).
@@ -561,9 +560,9 @@ Dos tipos nuevos en `TIPOS_AVISO` (`src/lib/avisos/plantillas/index.ts:11-31`; h
   ```
   Por la regla de 12 meses no pasa que el mensaje ya no exista (el aviso caduca a los 7 días y `tomar_avisos` descarta los caducados antes, `0036:8635`). Sí pasa con una cascada: si se borra la fila de `clientes` entre el mensaje y el correo.
 - **Un correo por ronda:** mientras el otro lado no lea, los mensajes que siguen no encolan nada. Al leer, la ronda se cierra, y el siguiente mensaje abre otra.
-- **Cuando la tienda escribe primero** («Escribirle a la clienta», 5.5): ese mensaje abre una ronda y encola `te_contestamos`. Si la clienta nunca ha escrito en esa conversación, «Saskesita te contestó», «Tienes una respuesta…», «Leer la respuesta» y el aviso «Saskesita te contestó · Leer» de «Mi pedido» (4.2) dicen algo que no pasó. **Lo decide el usuario**, porque el asunto viene de la decisión 8:
-  - **Propuesta:** si en esa conversación no hay un mensaje de la clienta anterior a ese, el asunto es «Saskesita te escribió», el cuerpo «Tienes un mensaje de Saskesita sobre tu pedido SK-01023. Por seguridad, el mensaje no viene en este correo: léelo en «Mi pedido».» (de cuenta: «… léelo en Mi cuenta → Mensajes.»), el botón «Leer el mensaje», y el aviso de «Mi pedido», «Saskesita te escribió · Leer». Para eso, la rama nueva de `_render_aviso` suma `tienda_primero` (no hay un mensaje de la clienta con id menor que `mensaje_id`) y `mensajes_clienta` suma `clienta_escribio` a `conversacion` (7.1).
-  - **La otra:** dejar el texto de la decisión 8 para los dos casos y anotarlo como aceptado.
+- **Cuando la tienda escribe primero** («Escribirle a la clienta», 5.5): ese mensaje abre una ronda y encola `te_contestamos`. Si la clienta nunca ha escrito en esa conversación, «Saskesita te contestó», «Tienes una respuesta…», «Leer la respuesta» y el aviso «Saskesita te contestó · Leer» de «Mi pedido» (4.2) dicen algo que no pasó. **El usuario eligió la opción 1 el 2026-12-28:**
+  - si en esa conversación no hay un mensaje de la clienta anterior a ese, el asunto es «Saskesita te escribió», el cuerpo «Tienes un mensaje de Saskesita sobre tu pedido SK-01023. Por seguridad, el mensaje no viene en este correo: léelo en «Mi pedido».» (de cuenta: «… léelo en Mi cuenta → Mensajes.»), el botón «Leer el mensaje», y el aviso de «Mi pedido», «Saskesita te escribió · Leer». Para eso, la rama nueva de `_render_aviso` suma `tienda_primero` (no hay un mensaje de la clienta con id menor que `mensaje_id`) y `mensajes_clienta` suma `clienta_escribio` a `conversacion` (7.1).
+  - Sin número de pedido (la conversación de una cuenta), el cuerpo omite «sobre tu pedido…»: «Tienes una respuesta de Saskesita. Por seguridad, el mensaje no viene en este correo: léelo en Mi cuenta → Mensajes.», o «Tienes un mensaje de Saskesita. …» si la tienda escribió primero (contrato, D36). Va al abogado.
   - En los dos casos, `chat-avisos.test.ts` prueba el correo de una conversación que abrió la tienda (15.1).
 - **Lo que lleva el correo:** lo arma la rama nueva de `_render_aviso` (`0039:245-288`), y queda congelado al tomarlo (`0036:8680`).
   - Va como el de «Avísame»: `tienda.whatsapp` nulo (sin línea de WhatsApp en el pie, `componer.ts:392`; «Avísame» lo pone nulo en `0039:267-268`) y `renglones` vacíos.
@@ -749,8 +748,7 @@ Dos tipos nuevos en `TIPOS_AVISO` (`src/lib/avisos/plantillas/index.ts:11-31`; h
 **La regla:** con la tienda encendida, en «Mi pedido» y «Mi cuenta», los botones y textos que mandan a WhatsApp después de comprar se cambian por «Escribir un mensaje». En el enlace, el botón baja a `#mensajes`; en la cuenta, lleva a `/cuenta/mensajes?pedido=SK-01023`. Con `ctx.chat` nulo (tienda apagada), «Mi pedido» queda como hoy, salvo los textos que pierden el canal y valen igual con la tienda encendida o apagada (`REGRESO_SIN_COSTO` y cuatro códigos de error, 13.2).
 - Con el chat, lo que pinta `VistaMiPedido` no lleva ningún enlace `wa.me`, incluido `CancelarCompra` (decisión 15).
 - Dentro de `VistaMiPedido`, en la fase 1, el único texto que sigue nombrando WhatsApp es el de contra entrega (`LoQueSigue.tsx:330-331`): la tienda le escribe para acordar la entrega en persona (T&C 5.3). No es un enlace ni un canal para que ella escriba. El error de Mercado Pago (`boton-pagar-mp.tsx:29`) solo sale en la fase 2.
-- Fuera de `VistaMiPedido`, la página conserva el pie de la tienda, con su enlace `wa.me`, y el ticket imprimible, con «WhatsApp {número}». Son las excepciones de la decisión 15, que confirma el usuario.
-- **Si no se aceptan las excepciones:** con la tienda encendida, el pie esconde su enlace de WhatsApp en `/pedido/*` y `/cuenta/*` y el ticket deja de llevarlo. Las pruebas de 13.2 y 15.2 revisan entonces la página entera, no solo `VistaMiPedido`.
+- Fuera de `VistaMiPedido`, la página conserva el pie de la tienda, con su enlace `wa.me`, y el ticket imprimible, con «WhatsApp {número}». Son las excepciones de la decisión 15, que el usuario confirmó el 2026-12-28.
 - Los correos de después de la compra van en 13.3 (decisión 18).
 
 ### 13.1 Lo que encuentra `git grep -nE "whatsapp|wa\.me" -- saskesita/src` (sin `src/types/supabase.ts`)
@@ -778,8 +776,8 @@ Dos tipos nuevos en `TIPOS_AVISO` (`src/lib/avisos/plantillas/index.ts:11-31`; h
 | `src/components/pedido/SinAcceso.tsx:5, 6` | Sin acceso | Se queda |
 | `src/components/pedido/VistaMiPedido.tsx:127` | Arma `ctx.whatsapp` | Se queda y suma `ctx.chat` |
 | `src/components/tienda/CompartirProducto.tsx:77` | Compartir un producto | Se queda (no es contacto) |
-| `src/components/tienda/Footer.tsx:62, 63, 156, 198, 200` | Pie de página. Sale en todas las páginas de `(tienda)` (`src/app/(tienda)/layout.tsx:21`), también en «Mi pedido» y «Mi cuenta» | Se queda: excepción de la decisión 15, la confirma el usuario |
-| `src/components/tienda/TicketCompra.tsx:164` | Contacto en el ticket impreso, que «Mi pedido» monta en `<body>` (`VistaMiPedido.tsx:235-237`) | Se queda (constancia de compra): excepción de la decisión 15, la confirma el usuario |
+| `src/components/tienda/Footer.tsx:62, 63, 156, 198, 200` | Pie de página. Sale en todas las páginas de `(tienda)` (`src/app/(tienda)/layout.tsx:21`), también en «Mi pedido» y «Mi cuenta» | Se queda: excepción de la decisión 15, confirmada por el usuario |
+| `src/components/tienda/TicketCompra.tsx:164` | Contacto en el ticket impreso, que «Mi pedido» monta en `<body>` (`VistaMiPedido.tsx:235-237`) | Se queda (constancia de compra): excepción de la decisión 15, confirmada por el usuario |
 | `src/lib/avisos/plantillas/componer.ts:100, 386` | WhatsApp del pie de los correos | Se queda (13.3); los dos correos nuevos lo llevan nulo |
 | `src/lib/datos/acciones-cancelacion.ts:42`, `acciones-devoluciones.ts:101`, `pedido-detalle-admin.ts:250` y `reembolsos-admin.ts:394` | El medio de las constancias en el panel | Se quedan y suman el mensaje (17.6) |
 | `src/lib/comprobantes/revision.ts:130`, `src/lib/contacto.ts:5, 12, 22`, `acciones-config.ts:146, 166, 169, 173, 176, 182`, `config-publica.ts:66` y `src/lib/hoy/tareas.ts:2, 267, 284, 286, 310` | Funciones de apoyo, configuración y panel | Se quedan |
@@ -1033,7 +1031,7 @@ Todo corre en la pila local; los correos se leen en Mailpit (`tests/helpers/mail
   - **C4:** `*_sin_leer_desde is distinct from _chat_sin_leer_desde(…)`.
   - **C5:** `esperando_desde` no nulo y alguna de estas: la conversación no está abierta, el último mensaje no es de la clienta, o no existe un mensaje de la clienta con `creado_en = esperando_desde`.
   - **C6:** un mensaje con `creado_en < now() - interval '12 months 2 days'` (dos días de holgura, porque el cron corre una vez al día).
-- **Simulación:** la simulación de 10,000 operaciones (después del chat) incluye mensajes de clientas y del personal, fotos, mensajes de solo fotos, lecturas y resoluciones. Siembra algunos mensajes de hace 13 meses antes de llamar a `mantenimiento_diario` (`tests/helpers/simulacion-bd.ts:161`). Además de C1 a C6, revisa:
+- **Simulación:** no va en este PR. En este PR, C1 a C6 entran en `invariantesDelDia` (`tests/helpers/simulacion-bd.ts`), así que `simulacion-mes.test.ts` las revisa cada día. La simulación de 10,000 operaciones de toda la tienda web, que el usuario pidió para después del chat, incluye mensajes de clientas y del personal, fotos, mensajes de solo fotos, lecturas y resoluciones. Siembra algunos mensajes de hace 13 meses antes de llamar a `mantenimiento_diario` (`tests/helpers/simulacion-bd.ts:161`). Además de C1 a C6, revisa:
   - una clienta nunca ve la conversación de otra;
   - cada ronda sin leer de más de 15 minutos tiene exactamente un aviso;
   - no hay fotos sin fila después del borrado.
@@ -1281,7 +1279,7 @@ Lección del 26-12: la previa c de la 0052 esperaba un comentario que producció
 - La clienta puede pedir por un mensaje de la tienda web cuatro cosas: cancelar su compra, cancelar solo su preventa, que le manden lo de existencia o una devolución. También puede decir por ahí qué elige cuando la tienda cancela: saldo a favor sí; un reembolso por transferencia no, porque pide su CLABE en «Mi pedido» (17.3).
 - La dueña lo registra eligiendo ese mensaje: «Por mensaje en la tienda web».
 - La base revisa que el mensaje sea de la clienta y de ese pedido. La fecha y la hora las toma del mensaje; nadie las teclea.
-- Con esto, WhatsApp sale por completo de «Mi pedido», incluido `CancelarCompra` (17.7), salvo las excepciones de la decisión 15, que confirma el usuario (2b).
+- Con esto, WhatsApp sale por completo de «Mi pedido», incluido `CancelarCompra` (17.7), salvo las excepciones de la decisión 15, que el usuario confirmó (2b).
 - Correo y WhatsApp siguen como hoy.
 
 ### 17.1 Cómo está hoy
@@ -1702,11 +1700,12 @@ Las referencias son del documento legal `docs/legal/2026-12-16-textos-legales-pa
 - Registrar por mensaje la elección de una compensación ofrecida (`registrar_eleccion_compensacion`, 17.1): la clienta elige sola en «Mi pedido», y el respaldo por WhatsApp de la política 6.1 y 6.3 sigue igual.
 - Registrar por mensaje una CLABE para un reembolso (17.3).
 - Marcar sola «Me escribió a tiempo» con un mensaje: la marca sigue manual (17.4); automatizarla sería una regla de dinero nueva.
+- **Dos arreglos aparte, después de este PR y antes de encender** (el usuario, 2026-12-28): la cuota de MB de los comprobantes, que solo suma lo registrado (riesgo 16), y una forma de borrar desde el panel una cuenta que la clienta pide cancelar (el Aviso de privacidad promete borrarla; con ella se va su conversación, sección 12).
 
 ## 20. Riesgos y preguntas abiertas
 
 ### Resueltas el 2026-12-28
-1. **Constancias de cancelación y devolución por chat:** sí; la 0054 suma el mensaje como medio, en el mismo PR (decisión 15, sección 17). Sus excepciones en «Mi pedido» siguen abiertas (pregunta 17).
+1. **Constancias de cancelación y devolución por chat:** sí; la 0054 suma el mensaje como medio, en el mismo PR (decisión 15, sección 17). Sus excepciones en «Mi pedido» se confirmaron (punto 11).
 2. **Mensajes solo con fotos:** se permiten; sin fotos hace falta texto (decisión 16).
 3. **La conversación de una cuenta no tenía fin:** cada mensaje se borra a los 12 meses y el tope cuenta las fotos vivas (decisión 17).
 4. **Correo de la tienda:** «Correos de la tienda» o, si está vacío, las administradoras activas; no el correo público de contacto (decisión 19).
@@ -1716,6 +1715,12 @@ Las referencias son del documento legal `docs/legal/2026-12-16-textos-legales-pa
 8. **Semáforo de «Hoy»:** ámbar a las 24 h y rojo a las 48 h (aceptado).
 9. **Invitada en la bandeja:** «Ana · invitada», o «Invitada» si no hay nombre (aceptado).
 10. **Correos de después de la compra:** llevan al chat y sus textos van al abogado (decisión 18, 13.3).
+11. **Excepciones de la decisión 15:** se quedan el aviso de contra entrega, el pie, el ticket y el error de Mercado Pago (2b; el usuario, «sí a todo»).
+12. **Cuando la tienda escribe primero:** «Saskesita te escribió», «Leer el mensaje» y «Saskesita te escribió · Leer» (sección 9).
+13. **CLABE y elección de compensación por mensaje:** no (17.3, sección 19).
+14. **Cuota de MB de los comprobantes y borrar una cuenta:** PR aparte, después de este y antes de encender (sección 19).
+15. **«Mensajes sin contestar», segunda en «Hoy»** (contrato D8): la cola va en el orden 2 y las de hoy del 2 al 23 pasan al 3 a 24.
+16. **La simulación de 10,000 operaciones con el chat** va en la simulación general de la tienda web, después de este PR; aquí, C1 a C6 entran en `invariantesDelDia` (contrato D38, 15.3).
 
 ### Riesgos y preguntas que siguen
 1. **Un comprobante mandado por el chat** no cuenta como pago. La caja pide subirlo en «Subir comprobante» y, solo si el sitio ya no la deja, mandar una captura (4.3). La tienda lo adjunta con `adjuntar_comprobante_panel` (`0047_pagos_comprobantes.sql:1417`) para que se guarde como comprobante.
@@ -1738,6 +1743,4 @@ Las referencias son del documento legal `docs/legal/2026-12-16-textos-legales-pa
 14. **Los riesgos de la 0054** (dinero, plazos, identidad del enlace, huellas que ya fijó la cadena, orden de las reversas y tamaño) están en 17.9.
 15. **Huellas que ya fijó la cadena (0053).** Después de la 0053, `aplicar-0046.sh verificar` y `aplicar-0051.sh verificar` darían «otra definición» para `mantenimiento_diario` (`.superpowers/prod/0046/verificar/14-huella.sql:10`) y para `tareas_hoy` (`.superpowers/prod/0051/verificar/12-huella.sql:9`). Ya están verificadas (marcas `0046-verificada` y `0051-verificada`), y §0053 lo deja escrito (16.6). Esos archivos no se tocan: describen la base justo después de cada una.
 16. **Los comprobantes tienen el mismo hueco de la cuota.** Su cuota de MB solo suma lo registrado (`0036_pedido_confiable.sql:4055-4060`): un archivo subido con la URL firmada que nunca se registra no cuenta. Allá hace falta un pedido con pago pendiente, y cada pago da 6 subidas al día (`subidas_dia_pago`, `0036:625`, `:4049`). Arreglarlo queda fuera de este PR.
-17. **Pendientes del usuario, antes de construir:**
-    - ¿«Por completo» incluye el pie y el ticket? Las excepciones de la decisión 15 están en 2b; si no se aceptan, se hace lo de la sección 13.
-    - El correo a la clienta cuando la tienda escribe primero (sección 9): «Saskesita te escribió» o el texto de la decisión 8.
+17. **Lo que el usuario confirmó el 2026-12-28 («sí a todo»):** las excepciones de la decisión 15 (2b); «Saskesita te escribió» cuando la tienda escribe primero (sección 9); la CLABE y la elección de una compensación no se registran por mensaje (sección 19); el riesgo 16 y el borrado de una cuenta van en un PR aparte, antes de encender (sección 19).
