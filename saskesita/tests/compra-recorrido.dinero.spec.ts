@@ -335,7 +335,8 @@ test.describe("E2E · la compra de la pantalla a la base (B7-bis T4, área 3)", 
     await expect(page.getByText("CLABE", { exact: true })).toHaveCount(0);
     await expect(page.getByRole("heading", { name: "Completa tu transferencia" })).toHaveCount(0);
     await expect(page.getByRole("button", { name: /Subir comprobante/ })).toHaveCount(0);
-    await expect(page.locator('input[type="file"]')).toHaveCount(0);
+    // En «Lo que sigue»: con la tienda encendida, la caja de «Mensajes con la tienda» trae su propio input de fotos.
+    await expect(sigue.locator('input[type="file"]')).toHaveCount(0);
   });
 
   test("cupón vencido y cupón agotado: el checkout dice por qué y no los aplica (F5/4)", async ({ page }) => {
@@ -478,7 +479,8 @@ test.describe("E2E · la compra de la pantalla a la base (B7-bis T4, área 3)", 
     await expect(page.getByRole("main").getByText("Saldo a favor aplicado").first()).toBeVisible();
     await expect(page.getByRole("heading", { name: "Completa tu transferencia" })).toHaveCount(0);
     await expect(page.getByText("CLABE", { exact: true })).toHaveCount(0);
-    await expect(page.locator('input[type="file"]')).toHaveCount(0);
+    // En «Lo que sigue»: con la tienda encendida, la caja de «Mensajes con la tienda» trae su propio input de fotos.
+    await expect(sigue.locator('input[type="file"]')).toHaveCount(0);
   });
 
   test("dos compras en el mismo navegador no se pisan: cada «Mi pedido» abre el suyo (F11/4)", async ({ page }) => {
