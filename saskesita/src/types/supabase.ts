@@ -2739,6 +2739,45 @@ export type Database = {
         Returns: string
       }
       _cerrar_envio_extra: { Args: { p_pedido_id: string }; Returns: string[] }
+      _chat_conversacion_clienta: {
+        Args: {
+          p_auth_uid: string
+          p_crear: boolean
+          p_numero: string
+          p_token: string
+        }
+        Returns: Json
+      }
+      _chat_crear_conversacion: {
+        Args: { p_cliente_id: string; p_pedido_id: string }
+        Returns: string
+      }
+      _chat_fotos_vivas: {
+        Args: { p_conversacion_id: string }
+        Returns: number
+      }
+      _chat_registrar_mensaje: {
+        Args: {
+          p_acceso_id: string
+          p_autor: string
+          p_conversacion_id: string
+          p_fotos: string[]
+          p_pedido_id: string
+          p_personal_id: string
+          p_texto: string
+          p_visto_hasta: number
+        }
+        Returns: Json
+      }
+      _chat_sin_leer_desde: {
+        Args: {
+          p_autor: string
+          p_conversacion_id: string
+          p_leido_hasta: number
+        }
+        Returns: string
+      }
+      _chat_texto: { Args: { p_texto: string }; Returns: string }
       _clabe_valida: { Args: { p_clabe: string }; Returns: boolean }
       _comprobante_propio: {
         Args: {

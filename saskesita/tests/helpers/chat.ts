@@ -15,7 +15,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { Client } from "pg";
 import type { Database } from "@/types/supabase";
 import { admin } from "./clientes";
-import { consultaPg } from "./pedido-confiable";
+import { comoPostgres, comoServicio, comoUsuario, consultaPg } from "./pedido-confiable";
 
 type Tablas = Database["public"]["Tables"];
 
@@ -196,5 +196,59 @@ export async function borrarFotosChatDePrueba(otras: string[] = []): Promise<voi
   const rutas = [...rutasSubidas.splice(0), ...otras];
   for (let i = 0; i < rutas.length; i += 100) {
     await admin().storage.from("mensajes").remove(rutas.slice(i, i + 100));
+  }
+}
+
+// P1·T2
+/** Los avisos con `datos->>'conversacion_id'` igual a esa conversación, por `id`. */
+export async function avisosChat(conversacionId: string, c?: Client): Promise<Tablas["avisos"]["Row"][]> {
+  const r = await filas<{ fila: Tablas["avisos"]["Row"] }>(
+    "select to_jsonb(a) as fila from public.avisos a where a.datos->>'conversacion_id' = $1 order by a.id",
+    [conversacionId],
+    c,
+  );
+  return r.map((x) => x.fila);
+}
+
+/** Enciende la tienda dentro de la transacción `c`: se deshace con ella (G6). */
+export async function encenderEn(c: Client): Promise<void> {
+  await c.query(
+    "update public.configuracion set valor = jsonb_set(valor, '{activo}', 'true') where clave = 'pedido_confiable'",
+  );
+}
+
+/** Quién llama en `rpcEn`: postgres, el service role (la tienda web) o una usuaria con sesión. */
+export type QuienLlama = "postgres" | "servidor" | { userId: string };
+
+/**
+ * Llama `public.<fn>(arg => valor, …)` dentro de la transacción `c`, como `quien`, en un savepoint:
+ * un error no tumba la transacción. Regresa el resultado o el mensaje del error. Los `bigint` que
+ * regresa una función llegan como texto (pg); los de un `jsonb`, como número.
+ */
+export async function rpcEn<T = unknown>(
+  c: Client,
+  quien: QuienLlama,
+  fn: string,
+  args: Record<string, unknown>,
+): Promise<{ data: T | null; error: string | null }> {
+  const nombres = Object.keys(args);
+  for (const n of [fn, ...nombres]) {
+    if (!/^[a-z_][a-z0-9_]*$/.test(n)) throw new Error(`rpcEn: nombre inválido «${n}»`);
+  }
+  await c.query("savepoint rpc_en");
+  try {
+    if (quien === "servidor") await comoServicio(c);
+    else if (quien !== "postgres") await comoUsuario(c, quien.userId);
+    const r = await c.query<{ r: T }>(
+      `select public.${fn}(${nombres.map((n, i) => `${n} => $${i + 1}`).join(", ")}) as r`,
+      nombres.map((n) => args[n]),
+    );
+    await comoPostgres(c);
+    await c.query("release savepoint rpc_en");
+    return { data: r.rows[0].r, error: null };
+  } catch (e) {
+    await c.query("rollback to savepoint rpc_en");
+    await comoPostgres(c);
+    return { data: null, error: (e as Error).message };
   }
 }

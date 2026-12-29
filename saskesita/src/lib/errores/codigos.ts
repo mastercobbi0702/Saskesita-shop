@@ -244,6 +244,13 @@ const MENSAJES = {
   MOTIVO_CORRECCION_INVALIDO: "Escribe el motivo (de 5 a 500 caracteres).",
   // Chat (0053): diseño 7.6.
   MENSAJE_INMUTABLE: "Los mensajes no se pueden cambiar.",
+  CHAT_ESPERA: "Espera unos minutos antes de mandar otro mensaje.",
+  CHAT_MENSAJE_VACIO: "Escribe un mensaje o agrega una foto.",
+  CHAT_TEXTO_LARGO: "Tu mensaje pasa de 2,000 caracteres. Acórtalo o mándalo en dos partes.",
+  CHAT_FOTOS_MAXIMO: "Puedes mandar hasta 3 fotos por mensaje.",
+  CHAT_FOTO_VENCIDA: "No pudimos adjuntar tus fotos. Quítalas y vuelve a agregarlas.",
+  CHAT_NO_EXISTE: "Esa conversación ya no existe. Recarga la página.",
+  CHAT_EN_TU_CUENTA: "Este pedido es de una cuenta: escríbenos desde Mi cuenta → Mensajes.",
 } as const satisfies Record<string, string>;
 
 export type CodigoError = keyof typeof MENSAJES;
