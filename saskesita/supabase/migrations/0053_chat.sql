@@ -1448,6 +1448,139 @@ end;
 $$;
 revoke all on function public._render_aviso(public.avisos) from public, anon, authenticated, service_role;
 
+-- ── §8 · mantenimiento_diario
+-- Copiada completa de la 0046 (0046_checkout_precios_saldo.sql:1026-1090). 0053: el bloque del chat
+-- (diseño 12, literal) va AL PRINCIPIO, por el orden de los candados: _chat_registrar_mensaje bloquea
+-- la conversación y luego consume rate_limits; si aquí se borrara antes rate_limits y después se
+-- esperara una conversación, cada uno esperaría al otro. El jsonb suma sus seis contadores al final.
+create or replace function public.mantenimiento_diario()
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_codigos int; v_accesos int; v_avisos int; v_disparos int; v_clabes int; v_cron int;
+  v_saldos int; v_avisame int; v_rate int;  -- 0046
+  v_corte timestamptz := now() - interval '12 months';  -- 0053
+  v_conv uuid[];
+  v_chat_mensajes int; v_chat_fotos int; v_chat_pendientes int;
+  v_chat_conversaciones int; v_chat_vacias int; v_chat_recalculadas int;
+begin
+  -- 0053 (diseño 12): cada mensaje se borra con sus fotos 12 meses después de mandado.
+  -- 1) Fotos de los mensajes vencidos (primero, para contarlas) y los mensajes.
+  delete from public.mensajes_fotos f
+   using public.mensajes m
+   where f.mensaje_id = m.id and m.creado_en < v_corte;
+  get diagnostics v_chat_fotos = row_count;
+
+  with borrados as (
+    delete from public.mensajes m where m.creado_en < v_corte
+    returning m.conversacion_id)
+  select count(*), coalesce(array_agg(distinct b.conversacion_id), '{}')
+    into v_chat_mensajes, v_conv
+    from borrados b;
+
+  -- 2) Candado en su propia sentencia: las que perdieron mensajes y las vacías viejas.
+  perform 1 from public.conversaciones c
+   where c.id = any (v_conv)
+      or (c.ultimo_mensaje_en is null and c.creada_en < now() - interval '7 days')
+   order by c.id
+   for update;
+
+  -- 3) Fotos autorizadas (confirmadas o no) y no mandadas en 24 h.
+  delete from public.mensajes_fotos
+   where mensaje_id is null and subida_en < now() - interval '24 hours';
+  get diagnostics v_chat_pendientes = row_count;
+
+  -- 4) Se quedaron sin mensajes. Una foto recién subida (< 24 h) la salva hoy.
+  delete from public.conversaciones c
+   where c.id = any (v_conv)
+     and not exists (select 1 from public.mensajes m where m.conversacion_id = c.id)
+     and not exists (select 1 from public.mensajes_fotos f where f.conversacion_id = c.id);
+  get diagnostics v_chat_conversaciones = row_count;
+
+  -- 5) Vacías de más de 7 días: las que dejó una foto sin mensaje o un «Escribirle a la clienta»
+  --    que no se mandó (y las del paso 4 que salvó una foto en otra corrida).
+  delete from public.conversaciones c
+   where c.ultimo_mensaje_en is null and c.creada_en < now() - interval '7 days'
+     and not exists (select 1 from public.mensajes m where m.conversacion_id = c.id)
+     and not exists (select 1 from public.mensajes_fotos f where f.conversacion_id = c.id);
+  get diagnostics v_chat_vacias = row_count;
+
+  -- 6) Las que siguen: se recalculan las marcas que apuntaban a un mensaje borrado (6.2).
+  update public.conversaciones c
+     set (ultimo_mensaje_en, ultimo_autor) =
+           (select m.creado_en, m.autor from public.mensajes m
+             where m.conversacion_id = c.id order by m.id desc limit 1),
+         esperando_desde = case when c.esperando_desde is not null then
+           (select min(m.creado_en) from public.mensajes m
+             where m.conversacion_id = c.id and m.autor = 'clienta'
+               and m.creado_en >= c.esperando_desde) end,
+         tienda_sin_leer_desde  = public._chat_sin_leer_desde(c.id, 'clienta', c.tienda_leyo_hasta),
+         clienta_sin_leer_desde = public._chat_sin_leer_desde(c.id, 'tienda',  c.clienta_leyo_hasta)
+   where c.id = any (v_conv);
+  get diagnostics v_chat_recalculadas = row_count;
+
+  delete from public.codigos_acceso where creado_en < now() - interval '30 days';
+  get diagnostics v_codigos = row_count;
+
+  -- Los accesos con comprobantes que los citan se quedan (fk de comprobantes.acceso_id).
+  delete from public.pedido_accesos a
+   where a.expira_en < now() - interval '180 days'
+     and not exists (select 1 from public.comprobantes c where c.acceso_id = a.id);
+  get diagnostics v_accesos = row_count;
+
+  delete from public.avisos av
+   where (av.enviado_en < now() - interval '180 days' or av.descartado_en < now() - interval '180 days')
+     and not exists (select 1 from public.pedido_accesos a where a.aviso_id = av.id);
+  get diagnostics v_avisos = row_count;
+
+  delete from public.avisos_disparos where creado_en < now() - interval '7 days';
+  get diagnostics v_disparos = row_count;
+
+  -- CLABE: 60 días después de transferir, salvo que se haya reabierto (ya no estaría en 'transferido').
+  update public.compensacion_cuentas cc set clabe = null, purgada_en = now()
+    from public.compensaciones c
+   where c.id = cc.compensacion_id and cc.purgada_en is null
+     and c.estado = 'transferido' and c.transferido_en < now() - interval '60 days';
+  get diagnostics v_clabes = row_count;
+
+  -- pg_cron no limpia su historial y la base Free es de 500 MB.
+  delete from cron.job_run_details where end_time < now() - interval '14 days';
+  get diagnostics v_cron = row_count;
+
+  -- 0046 (FX-02): el saldo vencido deja de estar 'disponible'. Vence al final
+  -- del día de expira_en en hora del Centro (D11); crear_pedido ya no lo toma.
+  update public.saldos_a_favor set estado = 'expirado'
+   where estado = 'disponible' and expira_en is not null
+     and expira_en < (now() at time zone 'America/Mexico_City')::date;
+  get diagnostics v_saldos = row_count;
+
+  -- 0046 (E/P-12): «Avísame» avisado hace más de 90 días, o pendiente desde hace más de 12 meses.
+  delete from public.avisame
+   where avisado_en < now() - interval '90 days'
+      or (avisado_en is null and creado_en < now() - interval '12 months');
+  get diagnostics v_avisame = row_count;
+
+  -- 0046 (E/P-12): ventanas de rate_limits de más de 1 día (la más larga en uso es de 1 día).
+  delete from public.rate_limits where ventana_inicio < now() - interval '1 day';
+  get diagnostics v_rate = row_count;
+
+  -- shortcut: comprobantes y comprobantes de reembolso no se purgan; se agrega cuando el abogado
+  -- y el contador fijen la conservación (§3.7, p. ej. 10 años por el art. 49 del Código de Comercio).
+  return jsonb_build_object('codigos', v_codigos, 'accesos', v_accesos, 'avisos', v_avisos,
+           'disparos', v_disparos, 'clabes', v_clabes, 'cron_detalles', v_cron,
+           'saldos_expirados', v_saldos,                                      -- 0046
+           'avisame_borrados', v_avisame, 'rate_limits_borrados', v_rate,     -- 0046
+           'tamano_cron_detalles', pg_size_pretty(pg_total_relation_size('cron.job_run_details')),
+           'chat_mensajes', v_chat_mensajes, 'chat_fotos', v_chat_fotos,                       -- 0053
+           'chat_fotos_pendientes', v_chat_pendientes, 'chat_conversaciones', v_chat_conversaciones,
+           'chat_vacias', v_chat_vacias, 'chat_recalculadas', v_chat_recalculadas);
+end;
+$$;
+revoke all on function public.mantenimiento_diario() from public, anon, authenticated, service_role;
+
 -- ── Cierre
 notify pgrst, 'reload schema';
 

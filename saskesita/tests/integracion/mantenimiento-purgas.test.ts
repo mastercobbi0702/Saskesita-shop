@@ -9,6 +9,7 @@
  *   banco y últimos 4 (Aviso de privacidad §5);
  * - «Avísame»: lo avisado, a los 90 días; lo pendiente, a los 12 meses;
  * - `rate_limits`: las ventanas de más de 1 día.
+ * - chat (0053): los mensajes a los 12 meses, las fotos sin mandar a las 24 h y las conversaciones vacías a los 7 días.
  * Una segunda corrida da 0 en todos.
  *
  * Todo dentro de una transacción que se deshace (`enTransaccion`), en lectura
@@ -137,6 +138,50 @@ describe.skipIf(!HAY_DB)("mantenimiento_diario: purgas a cada lado del límite (
         [`${MARCA}:viejo`, `${MARCA}:nuevo`],
       );
 
+      // 0053 (chat): un mensaje a cada lado de los 12 meses, una foto sin mandar a cada lado de las 24 h y
+      // una conversación vacía a cada lado de los 7 días.
+      const { rows: conv } = await c.query<{ id: string }>(
+        `insert into public.conversaciones (pedido_id, creada_en) values ($1, ${hace("13 months")}) returning id`,
+        [p.id],
+      );
+      const charla = conv[0].id;
+      const mensaje = async (intervalo: string) =>
+        (
+          await c.query<{ id: string }>(
+            `insert into public.mensajes (conversacion_id, autor, texto, creado_en)
+             values ($1, 'clienta', 'QA purga', ${hace(intervalo)})
+             returning id`,
+            [charla],
+          )
+        ).rows[0].id;
+      const msjViejo = await mensaje("12 months 1 day");
+      const msjNuevo = await mensaje("12 months -1 day");
+      const foto = async (horas: string) =>
+        (
+          await c.query<{ id: string }>(
+            `insert into public.mensajes_fotos (conversacion_id, ruta, mime, tamano_bytes, subida_por, subida_en)
+             values ($1, $2 || '/' || gen_random_uuid()::text || '.jpg', 'image/jpeg', 5242880, 'clienta', ${hace(horas)})
+             returning id`,
+            [charla, charla],
+          )
+        ).rows[0].id;
+      const fotoVieja = await foto("25 hours");
+      const fotoNueva = await foto("23 hours");
+      const vacia = async (dias: string) => {
+        const { rows: cl } = await c.query<{ id: string }>(
+          "insert into public.clientes (nombre, email) values ('QA purga chat', $1) returning id",
+          [`${MARCA}-purga-chat-${dias.replace(" ", "-")}@saskesita.test`],
+        );
+        return (
+          await c.query<{ id: string }>(
+            `insert into public.conversaciones (cliente_id, creada_en) values ($1, ${hace(dias)}) returning id`,
+            [cl[0].id],
+          )
+        ).rows[0].id;
+      };
+      const vaciaVieja = await vacia("8 days");
+      const vaciaNueva = await vacia("6 days");
+
       const r = await mantenimiento(c);
       expect(contadores(r)).toEqual({
         codigos: 1,
@@ -148,6 +193,12 @@ describe.skipIf(!HAY_DB)("mantenimiento_diario: purgas a cada lado del límite (
         saldos_expirados: 0,
         avisame_borrados: 2,
         rate_limits_borrados: 1,
+        chat_mensajes: 1,
+        chat_fotos: 0,
+        chat_fotos_pendientes: 1,
+        chat_conversaciones: 0,
+        chat_vacias: 1,
+        chat_recalculadas: 1,
       });
 
       expect(await existe(c, "public.codigos_acceso", "id", codViejo)).toBe(false);
@@ -164,6 +215,13 @@ describe.skipIf(!HAY_DB)("mantenimiento_diario: purgas a cada lado del límite (
       expect(await existe(c, "public.avisame", "id", pendienteNuevo)).toBe(true);
       expect(await existe(c, "public.rate_limits", "clave", `${MARCA}:viejo`)).toBe(false);
       expect(await existe(c, "public.rate_limits", "clave", `${MARCA}:nuevo`)).toBe(true);
+      expect(await existe(c, "public.mensajes", "id", msjViejo)).toBe(false);
+      expect(await existe(c, "public.mensajes", "id", msjNuevo)).toBe(true);
+      expect(await existe(c, "public.mensajes_fotos", "id", fotoVieja)).toBe(false);
+      expect(await existe(c, "public.mensajes_fotos", "id", fotoNueva)).toBe(true);
+      expect(await existe(c, "public.conversaciones", "id", vaciaVieja)).toBe(false);
+      expect(await existe(c, "public.conversaciones", "id", vaciaNueva)).toBe(true);
+      expect(await existe(c, "public.conversaciones", "id", charla)).toBe(true);
 
       const { rows: cuentas } = await c.query<{
         compensacion_id: string;
@@ -198,6 +256,12 @@ describe.skipIf(!HAY_DB)("mantenimiento_diario: purgas a cada lado del límite (
         saldos_expirados: 0,
         avisame_borrados: 0,
         rate_limits_borrados: 0,
+        chat_mensajes: 0,
+        chat_fotos: 0,
+        chat_fotos_pendientes: 0,
+        chat_conversaciones: 0,
+        chat_vacias: 0,
+        chat_recalculadas: 0,
       });
     });
   }, 60_000);

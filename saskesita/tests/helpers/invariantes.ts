@@ -33,3 +33,18 @@ export async function violacionesInvariantes(desde: Date, c?: Client): Promise<V
     if (propia) await cx.end();
   }
 }
+
+/** C1 a C6 del chat (diseño 15.3; supabase/snippets/invariantes_chat.sql). */
+export const SQL_INVARIANTES_CHAT = readFileSync(resolve(process.cwd(), "supabase/snippets/invariantes_chat.sql"), "utf8");
+
+/** C1 a C6 (diseño 15.3) en toda la base. `clave` es siempre el id de la conversación. */
+export async function violacionesChat(c?: Client): Promise<Violacion[]> {
+  const propia = !c;
+  const cx = c ?? new Client({ connectionString: DB_URL });
+  if (propia) await cx.connect();
+  try {
+    return (await cx.query<Violacion>(SQL_INVARIANTES_CHAT)).rows;
+  } finally {
+    if (propia) await cx.end();
+  }
+}

@@ -1522,3 +1522,59 @@ describe.skipIf(!HAY_DB)("0053 · las nueve del personal (P1·T4)", () => {
     });
   }, 120_000);
 });
+
+describe.skipIf(!HAY_DB)("0053 · un mensaje de la tienda no cambia el estado (diseño 6.2; revisión final de P1)", () => {
+  let jefa: UsuarioPrueba;
+  let ana: UsuarioPrueba;
+
+  beforeAll(async () => {
+    [jefa, ana] = await Promise.all([crearAdmin(), crearUsuario()]);
+  }, 90_000);
+
+  afterAll(async () => {
+    await limpiarTodo();
+  }, 120_000);
+
+  it("contestar una conversación resuelta la deja resuelta, con quién y cuándo la resolvió", async () => {
+    const [{ id: jefaId }] = await consultaPg<{ id: string }>(
+      "select id from public.usuarios_admin where auth_user_id = $1",
+      [jefa.userId],
+    );
+    await enTransaccion(async (c) => {
+      await encenderEn(c);
+      const conv = await sembrarConversacion({ clienteId: ana.clienteId! }, c);
+      const hace2h = (await c.query<{ f: Date }>("select now() - interval '2 hours' as f")).rows[0].f;
+      const m1 = await sembrarMensaje({ conversacionId: conv, autor: "clienta", creadoEn: hace2h }, c);
+      await fijarMarcas(
+        conv,
+        { estado: "resuelta", ultimo_mensaje_en: hace2h, ultimo_autor: "clienta", tienda_leyo_hasta: m1 },
+        c,
+      );
+      await c.query(
+        "update public.conversaciones set resuelta_en = now() - interval '1 hour', resuelta_por = $2 where id = $1",
+        [conv, jefaId],
+      );
+      const antes = (await conversacion(conv, c))!;
+
+      const r = await rpcEn<string>(c, { userId: jefa.userId }, "enviar_mensaje_panel", {
+        p_conversacion_id: conv,
+        p_pedido_id: null,
+        p_texto: "Por si te sirve: ya salió tu paquete",
+        p_fotos: [],
+        p_visto_hasta: m1,
+      });
+      expect(r.error).toBeNull();
+
+      const cv = (await conversacion(conv, c))!;
+      expect(cv).toMatchObject({
+        estado: "resuelta",
+        resuelta_en: antes.resuelta_en,
+        resuelta_por: jefaId,
+        ultimo_autor: "tienda",
+        esperando_desde: null,
+      });
+      expect(cv.resuelta_en).not.toBeNull();
+      expect((await mensajesDe(conv, c)).map((m) => m.id)).toEqual([m1, Number(r.data)]);
+    });
+  }, 120_000);
+});
