@@ -2600,3 +2600,32 @@ describe("Constancia por mensaje en la tienda web (P6·T7)", () => {
     });
   });
 });
+
+// P6·T8 · Lo que se muestra después en «Reembolsos» (diseño 17.6).
+const { origenDeAviso } = await import("@/app/panel/reembolsos/_componentes/tarjeta-devolucion");
+const { quienRegistro } = await import("@/app/panel/reembolsos/_componentes/tarjeta-compensacion");
+
+describe("Reembolsos · la constancia por mensaje en las tarjetas (P6·T8)", () => {
+  it("la devolución dice por dónde avisó, con el número del mensaje", () => {
+    expect(origenDeAviso({ origen_aviso: "chat", mensaje_id: 42 })).toBe("mensaje en la tienda web (n.º 42)");
+    expect(origenDeAviso({ origen_aviso: "chat", mensaje_id: null })).toBe("mensaje en la tienda web");
+    expect(origenDeAviso({ origen_aviso: "whatsapp" })).toBe("WhatsApp");
+    expect(origenDeAviso({ origen_aviso: "correo" })).toBe("correo");
+    expect(origenDeAviso({ origen_aviso: "mi_pedido" })).toBe("«Mi pedido»");
+  });
+
+  it("la compensación que registró la tienda dice por qué medio (ya no «WhatsApp» con correo)", () => {
+    expect(quienRegistro({ elegido_por: "tienda_whatsapp", medio_constancia: "chat" })).toBe(
+      " (lo registró la tienda por mensaje en la tienda web)",
+    );
+    expect(quienRegistro({ elegido_por: "tienda_whatsapp", medio_constancia: "correo" })).toBe(
+      " (lo registró la tienda por correo)",
+    );
+    expect(quienRegistro({ elegido_por: "tienda_whatsapp", medio_constancia: "whatsapp" })).toBe(
+      " (lo registró la tienda por WhatsApp)",
+    );
+    expect(quienRegistro({ elegido_por: "tienda_whatsapp", medio_constancia: null })).toBe(" (lo registró la tienda)");
+    expect(quienRegistro({ elegido_por: "clienta", medio_constancia: "chat" })).toBe("");
+    expect(quienRegistro({ elegido_por: null })).toBe("");
+  });
+});

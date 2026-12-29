@@ -10,6 +10,23 @@ import {
   titularCoincide,
 } from "@/lib/reembolsos/presentacion";
 
+const MEDIO_REGISTRO: Record<string, string> = {
+  whatsapp: "WhatsApp",
+  correo: "correo",
+  chat: "mensaje en la tienda web",
+};
+
+/**
+ * P6 (diseño 17.6): «(lo registró la tienda por …)», con el medio de la constancia. `elegido_por` es
+ * `tienda_whatsapp` con WhatsApp, con correo y con mensaje (0049:3294), así que el «(registrado por WhatsApp)»
+ * de antes salía mal con correo.
+ */
+export function quienRegistro(fila: Pick<FilaCompensacion, "elegido_por" | "medio_constancia">): string {
+  if (fila.elegido_por !== "tienda_whatsapp") return "";
+  const medio = fila.medio_constancia ? (MEDIO_REGISTRO[fila.medio_constancia] ?? fila.medio_constancia) : null;
+  return medio ? ` (lo registró la tienda por ${medio})` : " (lo registró la tienda)";
+}
+
 /** Borde del semáforo y su texto; el texto lo lee también el lector de pantalla. */
 export const SEMAFORO: Record<Semaforo, { borde: string; texto: string | null }> = {
   normal: { borde: "border-linea", texto: null },
@@ -85,7 +102,7 @@ export function TarjetaCompensacion({
           <Dato etiqueta="Eligió">
             {ETIQUETA_OPCION[fila.opcion_elegida]}
             {fila.elegido_en ? ` el ${fechaHoraPanel(fila.elegido_en)}` : ""}
-            {fila.elegido_por === "tienda_whatsapp" ? " (registrado por WhatsApp)" : ""}
+            {quienRegistro(fila)}
           </Dato>
         ) : (
           <Dato etiqueta="Puede elegir">{fila.opciones.map((o) => ETIQUETA_OPCION[o]).join(" · ")}</Dato>
