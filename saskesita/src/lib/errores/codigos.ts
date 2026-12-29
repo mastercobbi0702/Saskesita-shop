@@ -257,6 +257,11 @@ const MENSAJES = {
     "Por ahora no podemos recibir más fotos. Manda tu mensaje sin foto o inténtalo más tarde.",
   CHAT_PEDIDO_AJENO: "Ese pedido no es de esta cuenta.",
   CHAT_NO_DISPONIBLE: "Los mensajes todavía no están disponibles. Escríbenos por WhatsApp.",
+  // Constancia por mensaje (0054): diseño 7.6 y 17.
+  CONSTANCIA_CHAT_INVALIDA:
+    "Elige un mensaje que la clienta haya escrito sobre este pedido, después de comprarlo.",
+  REEMBOLSO_POR_MENSAJE:
+    "Con un mensaje de la tienda web no se registra su cuenta: elige «Ofrecerle elegir» y ella pone su CLABE en «Mi pedido», con un código a su correo.",
 } as const satisfies Record<string, string>;
 
 export type CodigoError = keyof typeof MENSAJES;
