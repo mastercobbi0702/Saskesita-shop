@@ -29,3 +29,41 @@ export function revisarMensaje(texto: string, fotos: number): ErrorMensaje | nul
   if (t === "" && fotos === 0) return "CHAT_MENSAJE_VACIO";
   return null;
 }
+
+/** `fotosPendientes`: las agregadas que no están listas (subiendo o con error). */
+export function puedeEnviar(e: {
+  texto: string;
+  fotosListas: number;
+  fotosPendientes: number;
+  enviando: boolean;
+}): boolean {
+  if (e.enviando || e.fotosPendientes > 0) return false;
+  const t = normalizarTextoChat(e.texto);
+  if (largoChat(t) > MAX_TEXTO) return false;
+  return t !== "" || e.fotosListas > 0;
+}
+
+/** Los textos con que puede empezar la caja (diseño 7.4). Nunca texto de la URL. */
+export const BORRADORES = {
+  comprobante: "Ya subí mi comprobante.",
+  cancelar: "Quiero cancelar mi pedido {numero}.",
+} as const;
+export type ClaveBorrador = keyof typeof BORRADORES;
+
+export function esClaveBorrador(v: unknown): v is ClaveBorrador {
+  return typeof v === "string" && Object.hasOwn(BORRADORES, v);
+}
+
+/** Cambia `{numero}` por el número; sin número, «Quiero cancelar mi pedido.». */
+export function textoBorrador(clave: ClaveBorrador, numero: string | null): string {
+  const t: string = BORRADORES[clave];
+  return numero ? t.replace("{numero}", numero) : t.replace(" {numero}", "");
+}
+
+/** Agrega `escribir=<clave>` antes del `#`, con `?` o `&` (diseño 7.4). */
+export function hrefConBorrador(href: string, borrador: ClaveBorrador): string {
+  const gato = href.indexOf("#");
+  const ruta = gato === -1 ? href : href.slice(0, gato);
+  const ancla = gato === -1 ? "" : href.slice(gato);
+  return `${ruta}${ruta.includes("?") ? "&" : "?"}escribir=${borrador}${ancla}`;
+}

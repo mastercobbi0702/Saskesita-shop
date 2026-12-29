@@ -82,3 +82,75 @@ describe("reglas del chat: texto, largo y revisión (P1·T2)", () => {
     expect(UUID.test("no-es-un-uuid")).toBe(false);
   });
 });
+
+import {
+  BORRADORES,
+  esClaveBorrador,
+  hrefConBorrador,
+  puedeEnviar,
+  textoBorrador,
+} from "@/lib/chat/reglas";
+
+describe("reglas de la caja de la clienta (P3·T1)", () => {
+  const base = { texto: "", fotosListas: 0, fotosPendientes: 0, enviando: false };
+
+  it("puedeEnviar: con texto sí; vacío y sin fotos no", () => {
+    expect(puedeEnviar({ ...base, texto: "Hola" })).toBe(true);
+    expect(puedeEnviar(base)).toBe(false);
+  });
+
+  it("puedeEnviar: lo que se quita al normalizar no cuenta como texto", () => {
+    expect(puedeEnviar({ ...base, texto: "  ​\n\t " })).toBe(false);
+    expect(puedeEnviar({ ...base, texto: "\r\n" })).toBe(false);
+  });
+
+  it("puedeEnviar: con solo fotos listas sí", () => {
+    expect(puedeEnviar({ ...base, fotosListas: 1 })).toBe(true);
+    expect(puedeEnviar({ ...base, fotosListas: 3 })).toBe(true);
+  });
+
+  it("puedeEnviar: no mientras envía ni con una foto pendiente", () => {
+    expect(puedeEnviar({ ...base, texto: "Hola", enviando: true })).toBe(false);
+    expect(puedeEnviar({ ...base, texto: "Hola", fotosListas: 1, fotosPendientes: 1 })).toBe(false);
+  });
+
+  it("puedeEnviar: 2,000 puntos de código sí, 2,001 no; un emoji cuenta 1", () => {
+    expect(puedeEnviar({ ...base, texto: "a".repeat(2000) })).toBe(true);
+    expect(puedeEnviar({ ...base, texto: "a".repeat(2001) })).toBe(false);
+    expect(puedeEnviar({ ...base, texto: "\u{1F600}".repeat(2000) })).toBe(true);
+    expect(puedeEnviar({ ...base, texto: "\u{1F600}".repeat(2001) })).toBe(false);
+  });
+
+  it("BORRADORES: los dos textos del diseño 7.4", () => {
+    expect(BORRADORES).toEqual({
+      comprobante: "Ya subí mi comprobante.",
+      cancelar: "Quiero cancelar mi pedido {numero}.",
+    });
+  });
+
+  it("esClaveBorrador: solo las dos claves", () => {
+    expect(esClaveBorrador("comprobante")).toBe(true);
+    expect(esClaveBorrador("cancelar")).toBe(true);
+    for (const v of ["", "Cancelar", "toString", "constructor", "__proto__", "hola", 1, null, undefined, ["cancelar"]]) {
+      expect(esClaveBorrador(v)).toBe(false);
+    }
+  });
+
+  it("textoBorrador: con número lo pone; sin número, la frase sin hueco", () => {
+    expect(textoBorrador("cancelar", "SK-01023")).toBe("Quiero cancelar mi pedido SK-01023.");
+    expect(textoBorrador("cancelar", null)).toBe("Quiero cancelar mi pedido.");
+    expect(textoBorrador("comprobante", "SK-01023")).toBe("Ya subí mi comprobante.");
+    expect(textoBorrador("comprobante", null)).toBe("Ya subí mi comprobante.");
+  });
+
+  it("hrefConBorrador: antes del #, con ? o con &", () => {
+    expect(hrefConBorrador("/pedido/SK-01023#mensajes", "cancelar")).toBe("/pedido/SK-01023?escribir=cancelar#mensajes");
+    expect(hrefConBorrador("/cuenta/mensajes?pedido=SK-01023", "cancelar")).toBe(
+      "/cuenta/mensajes?pedido=SK-01023&escribir=cancelar",
+    );
+    expect(hrefConBorrador("/pedido/SK-01023", "comprobante")).toBe("/pedido/SK-01023?escribir=comprobante");
+    expect(hrefConBorrador("/cuenta/mensajes?pedido=SK-01023#mensajes", "comprobante")).toBe(
+      "/cuenta/mensajes?pedido=SK-01023&escribir=comprobante#mensajes",
+    );
+  });
+});
