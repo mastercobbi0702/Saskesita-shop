@@ -4825,6 +4825,27 @@ describe("«Mi pedido» con el chat: sin WhatsApp (diseño 13.2)", () => {
     for (const x of [h, revision, cancelar]) expect(x).not.toContain('target="_blank"');
   });
 
+  it("un pedido de cuenta abierto con su enlace: los enlaces van a «Mi cuenta → Mensajes» (contrato 5.9)", () => {
+    // ctx.chat de la rama enlace + { enCuenta: true } (VistaMiPedido): «underline» sola lo separa del enlace de la sección («font-semibold underline»).
+    const enCuenta = (mi: Partial<MiPedido>) =>
+      renderToStaticMarkup(
+        createElement(VistaMiPedido, {
+          mi: { ...base, ...mi } as MiPedido,
+          config,
+          contexto: "enlace",
+          haySesion: false,
+          chat: { enCuenta: true },
+        }),
+      );
+    const h = enCuenta({ pago: sinIntentos() });
+    expect(h).toContain('<a href="/cuenta/mensajes?pedido=SK-01023" class="underline">Escribir un mensaje</a>');
+    expect(h).not.toContain('href="/pedido/SK-01023#mensajes"');
+    expect(h).not.toContain("wa.me");
+    const cancelar = enCuenta(CASOS[7][1]);
+    expect(cancelar).toContain('href="/cuenta/mensajes?pedido=SK-01023&amp;escribir=cancelar"');
+    expect(cancelar).not.toContain("wa.me");
+  });
+
   it("contra entrega por pagar: lo único que sigue nombrando WhatsApp es acordar la entrega (T&C 5.3)", () => {
     const h = vista({
       paso: "pagas_al_recibir", tipo: "contra_entrega", metodo_pago: "contra_entrega",
@@ -4966,7 +4987,7 @@ En `saskesita/tests/unit/plantillas-avisos.test.ts`:
 
 Run: `npx vitest run --project unit tests/unit/whatsapp-mi-pedido.test.ts tests/unit/lo-que-sigue-pago.test.ts tests/unit/lo-que-sigue-acciones.test.ts tests/unit/plantillas-pago.test.ts tests/unit/plantillas-avisos.test.ts`
 Expected: FAIL.
-- `whatsapp-mi-pedido`: los 9 casos con el chat y «los enlaces al chat…» fallan (todavía dicen WhatsApp). Pasan los 9 sin el chat, «los enlaces siguen siendo los de wa.me» y el de contra entrega.
+- `whatsapp-mi-pedido`: los 9 casos con el chat, «los enlaces al chat…» y «un pedido de cuenta abierto con su enlace…» fallan (todavía dicen WhatsApp). Pasan los 9 sin el chat, «los enlaces siguen siendo los de wa.me» y el de contra entrega.
 - `lo-que-sigue-pago`: fallan las que esperan «un mensaje» o `ENLACE_CHAT`.
 - `lo-que-sigue-acciones`: fallan `:434` y las 5 de «CancelarCompra con el chat»; `tsc` también marca la prop `chat` que `CancelarCompra` aún no tiene.
 - `plantillas-pago` y `plantillas-avisos`: fallan las 10 líneas cambiadas.
@@ -5302,7 +5323,7 @@ por:
 - [ ] **Step 4: Correrlas y verlas pasar**
 
 Run: `npx vitest run --project unit tests/unit/whatsapp-mi-pedido.test.ts tests/unit/lo-que-sigue-pago.test.ts tests/unit/lo-que-sigue-acciones.test.ts tests/unit/plantillas-pago.test.ts tests/unit/plantillas-avisos.test.ts tests/unit/mi-pedido-chat.test.ts tests/unit/mi-pedido-vista.test.ts tests/unit/errores-codigos.test.ts`
-Expected: PASS (`whatsapp-mi-pedido`: 21 pruebas).
+Expected: PASS (`whatsapp-mi-pedido`: 22 pruebas).
 
 Run: `npx vitest run --project integracion tests/integracion/preventa-revertir-pena.test.ts`
 Expected: PASS (su `ctx` no trae `chat`: sigue con WhatsApp; su `:445` es la fila 2, de P5·T3).
