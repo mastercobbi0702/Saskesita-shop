@@ -1299,6 +1299,155 @@ grant execute on function public.fotos_mensajes_por_borrar(integer) to service_r
 comment on function public.fotos_mensajes_por_borrar(integer) is
   '0053: las rutas del depósito mensajes sin fila en mensajes_fotos y con más de 24 h, para que el cron las borre con la API de Storage; con más del tope, ninguna y una alerta.';
 
+-- ── §7 · _premisa_aviso y _render_aviso
+-- Copiadas completas de la 0039 (0039_avisame.sql:227-288). 0053: la rama de los dos avisos del chat
+-- (diseño 9; contrato 5.5) y con_cuenta en la rama de pedido.
+create or replace function public._premisa_aviso(p_aviso public.avisos)
+returns boolean
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+begin
+  -- 0053: el mensaje y su conversación existen y el otro lado no lo ha leído (diseño 9).
+  if p_aviso.tipo in ('tienda_mensaje_nuevo', 'te_contestamos') then
+    return exists (
+             select 1
+               from public.mensajes m
+               join public.conversaciones c on c.id = m.conversacion_id
+              where m.id = nullif(p_aviso.datos->>'mensaje_id', '')::bigint
+                and c.id = nullif(p_aviso.datos->>'conversacion_id', '')::uuid
+                and m.id > case when p_aviso.tipo = 'tienda_mensaje_nuevo'
+                                then c.tienda_leyo_hasta else c.clienta_leyo_hasta end)
+       and public._premisa_aviso_pedido(p_aviso);  -- pedido y enlace propio (0047:753-758); sin pedido, true (0047:817)
+  end if;
+  if p_aviso.tipo = 'avisame_disponible' then
+    return coalesce((select a.avisado_en is null and public._avisame_comprable(a)
+                       from public.avisame a
+                      where a.id = nullif(p_aviso.datos->>'avisame_id', '')::uuid), false);
+  end if;
+  return public._premisa_aviso_pedido(p_aviso);
+end;
+$$;
+revoke all on function public._premisa_aviso(public.avisos) from public, anon, authenticated, service_role;
+
+create or replace function public._render_aviso(p_aviso public.avisos)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_proveedor jsonb := coalesce(public._config('proveedor'), '{}'::jsonb);
+  v_contacto  jsonb := coalesce(public._config('contacto'), '{}'::jsonb);
+  v_render    jsonb;
+  v_conv      public.conversaciones;  -- 0053
+  v_pedido    public.pedidos;         -- 0053: el del aviso; vacío si no tiene
+  v_para      text[];                 -- 0053
+  v_nombre    text;                   -- 0053
+begin
+  -- 0053: los avisos del chat (diseño 9; contrato 5.5). Nunca llevan el texto ni las fotos.
+  if p_aviso.tipo in ('tienda_mensaje_nuevo', 'te_contestamos') then
+    select * into v_conv
+      from public.conversaciones c
+     where c.id = nullif(p_aviso.datos->>'conversacion_id', '')::uuid;
+    if v_conv.id is null then
+      return null;
+    end if;
+    if p_aviso.pedido_id is not null then
+      select * into v_pedido from public.pedidos pe where pe.id = p_aviso.pedido_id;
+    end if;
+    if p_aviso.tipo = 'tienda_mensaje_nuevo' then
+      -- La regla de _render_aviso_pedido (0049:1739-1747): «Correos de la tienda» y, si está vacío,
+      -- las administradoras activas.
+      select array_agg(e) into v_para
+        from jsonb_array_elements_text(coalesce(public._config('avisos')->'correos_tienda', '[]'::jsonb)) e;
+      if coalesce(cardinality(v_para), 0) = 0 then
+        select array_agg(ua.email order by ua.email) into v_para
+          from public.usuarios_admin ua
+         where ua.activo and ua.rol = 'administradora' and ua.email is not null;
+      end if;
+    elsif v_conv.cliente_id is not null then
+      select array_remove(array[cl.email], null) into v_para
+        from public.clientes cl where cl.id = v_conv.cliente_id;
+    else
+      select array_remove(array[pe.email], null) into v_para
+        from public.pedidos pe where pe.id = v_conv.pedido_id;
+    end if;
+    v_para := coalesce(v_para, '{}');
+    if v_conv.cliente_id is not null then
+      select nullif(btrim(cl.nombre), '') into v_nombre
+        from public.clientes cl where cl.id = v_conv.cliente_id;
+    else
+      select nullif(btrim(pe.direccion_envio->>'nombre_destinatario'), '') into v_nombre
+        from public.pedidos pe where pe.id = v_conv.pedido_id;
+    end if;
+    return jsonb_build_object(
+             'v', 1,
+             'tipo', p_aviso.tipo,
+             'para', to_jsonb(v_para),
+             'tienda', jsonb_build_object(
+                'nombre', coalesce(v_proveedor->>'nombre_comercial', 'Saskesita'),
+                'horario', public._config('horario_atencion')->>'texto',
+                -- Como «Avísame»: sin línea de WhatsApp en el pie (diseño 9).
+                'whatsapp', null,
+                'correo', coalesce(v_proveedor->>'correo', v_contacto->>'email')),
+             'proveedor', v_proveedor,
+             'datos', p_aviso.datos || jsonb_build_object(
+                'nombre', v_nombre,
+                'pedido_numero', v_pedido.numero,
+                'ruta', case when p_aviso.tipo = 'tienda_mensaje_nuevo' then '/panel/mensajes/' || v_conv.id::text
+                             when v_conv.cliente_id is not null then '/cuenta/mensajes' end,
+                'tienda_primero', p_aviso.tipo = 'te_contestamos' and not exists (
+                   select 1 from public.mensajes m
+                    where m.conversacion_id = v_conv.id and m.autor = 'clienta'
+                      and m.id < nullif(p_aviso.datos->>'mensaje_id', '')::bigint)),
+             'pedido', case when v_pedido.id is not null
+                            then jsonb_build_object('id', v_pedido.id, 'numero', v_pedido.numero) end,
+             'con_cuenta', v_conv.cliente_id is not null,
+             'terminos_vigentes', null, 'pago', null, 'datos_bancarios', null, 'preventa', null,
+             'devolucion', null, 'saldo', null, 'tiempos_entrega', null,
+             'renglones', '[]'::jsonb, 'compensaciones', '[]'::jsonb);
+  end if;
+  if p_aviso.tipo <> 'avisame_disponible' then
+    -- 0053: con_cuenta (diseño 9): el botón del chat de un pedido de una cuenta va a Mi cuenta → Mensajes.
+    return public._render_aviso_pedido(p_aviso)
+        || jsonb_build_object('con_cuenta', exists (
+             select 1 from public.pedidos pe
+              where pe.id = p_aviso.pedido_id and pe.cliente_id is not null));
+  end if;
+  select jsonb_build_object(
+           'v', 1,
+           'tipo', p_aviso.tipo,
+           'para', jsonb_build_array(a.email),
+           'tienda', jsonb_build_object(
+              'nombre', coalesce(v_proveedor->>'nombre_comercial', 'Saskesita'),
+              'horario', public._config('horario_atencion')->>'texto',
+              -- Sin pedido no hay mensaje de WhatsApp prellenado que tenga sentido.
+              'whatsapp', null,
+              'correo', coalesce(v_proveedor->>'correo', v_contacto->>'email')),
+           'proveedor', v_proveedor,
+           'datos', p_aviso.datos || jsonb_build_object(
+              'tipo_avisame', a.tipo,
+              'producto', p.nombre,
+              'slug', p.slug,
+              'variante', nullif(btrim(concat_ws(' · ', v.talla, v.color)), ''),
+              'baja_token', a.baja_token),
+           'pedido', null, 'terminos_vigentes', null, 'renglones', '[]'::jsonb, 'pago', null,
+           'datos_bancarios', null, 'preventa', null, 'compensaciones', '[]'::jsonb,
+           'devolucion', null, 'saldo', null, 'tiempos_entrega', null)
+    into v_render
+    from public.avisame a
+    left join public.variantes v on v.id = a.variante_id
+    join public.productos p on p.id = coalesce(a.producto_id, v.producto_id)
+   where a.id = nullif(p_aviso.datos->>'avisame_id', '')::uuid;
+  return v_render;
+end;
+$$;
+revoke all on function public._render_aviso(public.avisos) from public, anon, authenticated, service_role;
+
 -- ── Cierre
 notify pgrst, 'reload schema';
 
