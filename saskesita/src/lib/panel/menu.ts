@@ -28,7 +28,7 @@ interface DefEnlace {
   href: string;
   icono: string;
   grupo: TituloGrupo;
-  contador?: "porRevisar" | "porTransferir";
+  contador?: "porRevisar" | "porTransferir" | "sinLeer";
 }
 
 const GRUPOS: TituloGrupo[] = ["Hoy", "Ventas", "Catálogo", "Tienda", "Ajustes"];
@@ -44,6 +44,7 @@ export const ENLACES_PANEL: DefEnlace[] = [
     grupo: "Ventas",
     contador: "porRevisar",
   },
+  { seccion: "mensajes", etiqueta: "Mensajes", href: "/panel/mensajes", icono: "💬", grupo: "Ventas", contador: "sinLeer" },
   { seccion: "envios", etiqueta: "Envíos", href: "/panel/envios", icono: "🚚", grupo: "Ventas" },
   {
     seccion: "reembolsos",
@@ -83,7 +84,7 @@ const BARRA: Record<Rol, string[]> = {
   almacen: ["/panel", "/panel/inventario"],
 };
 
-const LEYENDA = { porRevisar: "por revisar", porTransferir: "por transferir" } as const;
+const LEYENDA = { porRevisar: "por revisar", porTransferir: "por transferir", sinLeer: "sin leer" } as const;
 
 function agrupar(enlaces: EnlacePanel[]): GrupoMenu[] {
   return GRUPOS.map((titulo) => ({ titulo, enlaces: enlaces.filter((e) => e.grupo === titulo) })).filter(
@@ -93,7 +94,7 @@ function agrupar(enlaces: EnlacePanel[]): GrupoMenu[] {
 
 export function menuPara(
   rol: Rol,
-  contadores: { porRevisar: number; porTransferir: number },
+  contadores: { porRevisar: number; porTransferir: number; sinLeer: number },
 ): { grupos: GrupoMenu[]; barra: EnlacePanel[]; mas: GrupoMenu[] } {
   const enlaces: EnlacePanel[] = ENLACES_PANEL.filter((e) => PERMISOS_POR_SECCION[e.seccion].includes(rol)).map(
     (e) => ({

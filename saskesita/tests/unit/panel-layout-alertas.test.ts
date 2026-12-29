@@ -12,9 +12,21 @@ const m = vi.hoisted(() => ({
   leerAlertasPanel: vi.fn(),
 }));
 vi.mock("@/lib/auth/roles", () => ({ obtenerUsuarioAdmin: m.obtenerUsuarioAdmin }));
-// El contador de reembolsos por transferir (solo la administradora) lee `compensaciones`.
+// El contador de reembolsos por transferir (solo la administradora) lee `compensaciones` con `.eq(…)`; el de
+// «Mensajes» (administradora y auxiliar), `conversaciones` con `.not(…)` (chat, diseño 5.2).
+const sinLeer = vi.hoisted(() => ({ tablas: [] as string[], count: 4 as number | null, error: null as unknown }));
 vi.mock("@/lib/supabase/server", () => ({
-  createClient: async () => ({ from: () => ({ select: () => ({ eq: async () => ({ count: 0 }) }) }) }),
+  createClient: async () => ({
+    from: (tabla: string) => {
+      sinLeer.tablas.push(tabla);
+      return {
+        select: () => ({
+          eq: async () => ({ count: 0, error: null }),
+          not: async () => ({ count: sinLeer.count, error: sinLeer.error }),
+        }),
+      };
+    },
+  }),
 }));
 vi.mock("@/lib/datos/alertas-panel", () => ({ leerAlertasPanel: m.leerAlertasPanel }));
 vi.mock("next/image", () => ({ default: () => null }));
@@ -26,6 +38,7 @@ vi.mock("@/app/panel/_componentes/boton-cerrar-sesion", () => ({ BotonCerrarSesi
 
 import LayoutPanel, { generateMetadata } from "@/app/panel/layout";
 import { BannerAlertas } from "@/app/panel/_componentes/banner-alertas";
+import type { GrupoMenu } from "@/lib/panel/menu";
 
 const html = (lectura: Parameters<typeof BannerAlertas>[0]["lectura"]) =>
   renderToStaticMarkup(createElement(BannerAlertas, { lectura }));
@@ -95,5 +108,52 @@ describe("layout del panel · rama de almacén", () => {
     m.leerAlertasPanel.mockResolvedValue({ ok: false });
     expect(hayBanner(await LayoutPanel({ children: null }))).toBe(true);
     expect(await generateMetadata()).toEqual({ title: "Panel · Saskesita" });
+  });
+});
+
+describe("layout del panel · el contador «Mensajes» (chat, diseño 5.2; D29)", () => {
+  /** Los grupos que el layout le pasa a NavPanel. */
+  function gruposDelMenu(nodo: unknown): GrupoMenu[] | null {
+    if (Array.isArray(nodo)) {
+      for (const n of nodo) {
+        const r = gruposDelMenu(n);
+        if (r) return r;
+      }
+      return null;
+    }
+    if (!nodo || typeof nodo !== "object") return null;
+    const n = nodo as { props?: { grupos?: GrupoMenu[]; children?: unknown } };
+    return n.props?.grupos ?? gruposDelMenu(n.props?.children);
+  }
+  async function mensajesDe(rol: "administradora" | "auxiliar" | "almacen") {
+    m.obtenerUsuarioAdmin.mockResolvedValue({ activo: true, rol, nombre: "A" });
+    const grupos = gruposDelMenu(await LayoutPanel({ children: null })) ?? [];
+    return grupos.flatMap((g) => g.enlaces).find((e) => e.etiqueta === "Mensajes");
+  }
+
+  beforeEach(() => {
+    sinLeer.tablas.length = 0;
+    sinLeer.count = 4;
+    sinLeer.error = null;
+    m.leerAlertasPanel.mockResolvedValue({ ok: true, alertas: [], porRevisar: 0 });
+  });
+
+  it("la administradora y la auxiliar ven cuántas conversaciones tienen mensajes sin leer", async () => {
+    for (const rol of ["administradora", "auxiliar"] as const) {
+      sinLeer.tablas.length = 0;
+      expect(await mensajesDe(rol), rol).toMatchObject({ href: "/panel/mensajes", contador: 4, leyenda: "sin leer" });
+      expect(sinLeer.tablas, rol).toContain("conversaciones");
+    }
+  });
+
+  it("si la lectura falla, el contador vale 0 (como el de por transferir)", async () => {
+    sinLeer.count = null;
+    sinLeer.error = { message: "timeout" };
+    expect(await mensajesDe("auxiliar")).toMatchObject({ contador: 0 });
+  });
+
+  it("el almacén no tiene «Mensajes» ni consulta las conversaciones", async () => {
+    expect(await mensajesDe("almacen")).toBeUndefined();
+    expect(sinLeer.tablas).not.toContain("conversaciones");
   });
 });
