@@ -101,7 +101,7 @@ const intentos = (n: number) => (n === 1 ? "Te queda 1 intento." : `Te quedan ${
 
 /** Borrador legal §4.6, «Tercer rechazo» (T&C 4.5). */
 const tercerRechazo = (cuando: string) =>
-  `Ya no puedes subir comprobantes desde el sitio. Escríbenos por WhatsApp antes del ${cuando}; si nos escribes a tiempo, tu pedido no se cancela hasta que lo resolvamos contigo.`;
+  `Ya no puedes subir comprobantes desde el sitio. Escríbenos un mensaje antes del ${cuando}; si nos escribes a tiempo, tu pedido no se cancela hasta que lo resolvamos contigo.`;
 
 /**
  * Lo que sigue si ya había transferido, igual que «Mi pedido» (LoQueSigue, `queSigue`):
@@ -230,7 +230,7 @@ export const comprobante_rechazado: Plantilla = (r) => {
     if (sinSubida)
       return correo(false, [
         ...queFallo,
-        `Si ya nos habías transferido, escríbenos por WhatsApp antes del ${hasta} con tu comprobante: ${queSigueTardio(r.pedido?.cancelado_origen)}`,
+        `Si ya nos habías transferido, escríbenos un mensaje antes del ${hasta} con una captura de tu comprobante: ${queSigueTardio(r.pedido?.cancelado_origen)}`,
       ]);
     return correo(
       true,
@@ -327,7 +327,7 @@ export const cancelado_plazo: Plantilla = (r) => {
         "Cancelamos tu pedido porque venció el apartado de 72 horas del pago contra entrega. Tus piezas vuelven a la venta.",
         // A/H4 (T&C 5.5): los 7 días naturales para escribir si se le pasó.
         tardio &&
-          `Si se te pasó, escríbenos por WhatsApp antes del ${fechaHora(tardio)}: si las piezas siguen disponibles, coordinamos la entrega.`,
+          `Si se te pasó, escríbenos un mensaje antes del ${fechaHora(tardio)}: si las piezas siguen disponibles, coordinamos la entrega.`,
       ]),
     };
   const vence = r.pago?.vence_en ? fechaHora(r.pago.vence_en) : "plazo";

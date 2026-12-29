@@ -11,7 +11,7 @@ import type { Page } from "@playwright/test";
 import { test, expect } from "./fixtures";
 import { ipDePrueba } from "./helpers/acceso";
 import { crearAdmin, type UsuarioPrueba } from "./helpers/clientes";
-import { credencialesPresentes } from "./helpers/entorno";
+import { credencialesPresentes, TIENDA_ENCENDIDA } from "./helpers/entorno";
 import { PNG_1X1 } from "./helpers/panel-cobro";
 import { conComprobante, consultaPg, pedidoConToken, type PedidoConToken } from "./helpers/pedido-confiable";
 import { asegurarConfig, limpiarTodo } from "./helpers/siembra";
@@ -91,7 +91,7 @@ test.describe("E2E · los topes de comprobantes en «Mi pedido» (B7-bis T4, F8/
     await conComprobante(p.pagoId);
     await subir(page, "Agregar otro comprobante");
     await expect(
-      sigue(page).getByRole("alert").filter({ hasText: "Ya no puedes subir más comprobantes desde el sitio. Escríbenos por WhatsApp." }),
+      sigue(page).getByRole("alert").filter({ hasText: "Ya no puedes subir más comprobantes desde el sitio. Escríbenos y lo resolvemos contigo." }),
     ).toBeVisible();
     expect(await comprobantes(p.pagoId)).toBe(3);
 
@@ -114,7 +114,7 @@ test.describe("E2E · los topes de comprobantes en «Mi pedido» (B7-bis T4, F8/
     await expect(caja).toContainText("No pudimos aceptar tu comprobante: La imagen no se lee bien.");
     // Borrador legal §4.6, «Tercer rechazo».
     await expect(caja).toContainText(
-      `Ya no puedes subir comprobantes desde el sitio. Escríbenos por WhatsApp antes del ${enCentro(vence)}; si nos escribes a tiempo, tu pedido no se cancela hasta que lo resolvamos contigo.`,
+      `Ya no puedes subir comprobantes desde el sitio. Escríbenos ${TIENDA_ENCENDIDA ? "un mensaje" : "por WhatsApp"} antes del ${enCentro(vence)}; si nos escribes a tiempo, tu pedido no se cancela hasta que lo resolvamos contigo.`,
     );
     await expect(caja).not.toContainText("Te queda");
     await expect(caja.locator('input[type="file"]')).toHaveCount(0);
@@ -122,7 +122,14 @@ test.describe("E2E · los topes de comprobantes en «Mi pedido» (B7-bis T4, F8/
     // Con el WhatsApp de la tienda configurado, el enlace para escribir (no con el de relleno).
     const digitos = (whatsapp ?? "").replace(/\D/g, "");
     const ayuda = caja.getByRole("link", { name: "Escribir por WhatsApp" });
-    if (digitos && digitos !== "527440000000") {
+    if (TIENDA_ENCENDIDA) {
+      // Diseño 13.2: con la tienda encendida, «Mi pedido» lleva al chat, no a WhatsApp.
+      await expect(caja.getByRole("link", { name: "Escribir un mensaje" })).toHaveAttribute(
+        "href",
+        `/pedido/${p.numero}#mensajes`,
+      );
+      await expect(ayuda).toHaveCount(0);
+    } else if (digitos && digitos !== "527440000000") {
       await expect(ayuda).toHaveAttribute("href", new RegExp(`^https://wa\\.me/${digitos}\\?text=`));
     } else {
       await expect(ayuda).toHaveCount(0);
@@ -141,7 +148,7 @@ test.describe("E2E · los topes de comprobantes en «Mi pedido» (B7-bis T4, F8/
     const caja = sigue(page);
     await expect(caja).toContainText(`Recibimos $400.00; faltan $100.00.`);
     await expect(caja).toContainText(
-      `Ya no puedes subir comprobantes desde el sitio. Escríbenos por WhatsApp antes del ${enCentro(vence)}; si nos escribes a tiempo, tu pedido no se cancela hasta que lo resolvamos contigo.`,
+      `Ya no puedes subir comprobantes desde el sitio. Escríbenos ${TIENDA_ENCENDIDA ? "un mensaje" : "por WhatsApp"} antes del ${enCentro(vence)}; si nos escribes a tiempo, tu pedido no se cancela hasta que lo resolvamos contigo.`,
     );
     await expect(caja).not.toContainText("Sube el comprobante del resto");
     await expect(caja.locator('input[type="file"]')).toHaveCount(0);
@@ -194,7 +201,7 @@ test.describe("E2E · los topes de comprobantes en «Mi pedido» (B7-bis T4, F8/
         await expect(
           sigue(page)
             .getByRole("alert")
-            .filter({ hasText: "Por ahora no podemos recibir archivos; envíanos tu comprobante por WhatsApp." }),
+            .filter({ hasText: "Por ahora no podemos recibir archivos. Escríbenos y lo resolvemos contigo." }),
         ).toBeVisible();
         expect(await comprobantes(p.pagoId)).toBe(0);
       } finally {

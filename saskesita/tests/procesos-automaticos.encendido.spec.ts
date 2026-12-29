@@ -223,7 +223,7 @@ test.describe("E2E · procesos automáticos por su ruta real (B7 T9)", () => {
     );
     // La misma fecha que su correo (cancelado_plazo).
     await expect(loQueSigue).toContainText(
-      `Si se te pasó, escríbenos por WhatsApp antes del ${enCentro(avisos[0].tardio_hasta)}: si las piezas siguen disponibles, coordinamos la entrega.`,
+      `Si se te pasó, escríbenos un mensaje antes del ${enCentro(avisos[0].tardio_hasta)}: si las piezas siguen disponibles, coordinamos la entrega.`,
     );
   });
 

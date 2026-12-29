@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { hrefConBorrador } from "@/lib/chat/reglas";
 import { enlaceWhatsApp } from "@/lib/contacto";
 import {
   cancelarCompraAction,
@@ -75,6 +76,8 @@ type Props = {
   porSesion: boolean;
   activo: boolean;
   whatsapp?: string | null;
+  /** Diseño 17.7: con el chat, «escríbenos un mensaje» con el borrador de cancelar; nulo, WhatsApp como hoy. */
+  chat?: { href: string } | null;
   /**
    * Hay una compensación esperando la elección de la clienta (su tarjeta va arriba). Solo decide
    * «elige arriba» en «Tu devolución» si la devolución no trae su `compensacion_id` (B7-ter T2, [4]).
@@ -172,6 +175,7 @@ function CancelarODevolver({
   porSesion,
   activo,
   whatsapp = null,
+  chat = null,
 }: Props) {
   const router = useRouter();
   const [soloPreventa, setSoloPreventa] = useState(false);
@@ -180,8 +184,13 @@ function CancelarODevolver({
   const enCamino = estado === "enviado" || estado === "en_reparto";
   const enviado = enCamino || estado === "entregado";
   const existenciaEnviada = cancelar.existencia_enviada === true;
-  const wa = enlaceWhatsApp(whatsapp, `Hola, necesito cancelar mi pedido ${numero}.`);
-  const escribenos = wa ? (
+  // Diseño 17.7: con el chat no se arma el enlace de WhatsApp; la caja empieza con «Quiero cancelar mi pedido …».
+  const wa = chat ? null : enlaceWhatsApp(whatsapp, `Hola, necesito cancelar mi pedido ${numero}.`);
+  const escribenos = chat ? (
+    <a href={hrefConBorrador(chat.href, "cancelar")} className="underline">
+      escríbenos un mensaje
+    </a>
+  ) : wa ? (
     <a href={wa} target="_blank" rel="noopener noreferrer" className="underline">
       escríbenos por WhatsApp
     </a>
@@ -196,18 +205,26 @@ function CancelarODevolver({
         <h3 className="mb-2 font-serif text-[16px] text-tinta">¿Necesitas cancelar?</h3>
         {estado === "por_validar" ? (
           // B5-bis T14: lo mismo que dice la 8.2 de los T&C.
-          <p className="text-[13.5px] text-tinta">
-            Si ya te enviamos lo de existencia, en línea solo puedes cancelar la preventa; mientras revisamos un
-            comprobante, escríbenos por{" "}
-            {wa ? (
-              <a href={wa} target="_blank" rel="noopener noreferrer" className="underline">
-                WhatsApp
-              </a>
-            ) : (
-              "WhatsApp"
-            )}{" "}
-            o correo.
-          </p>
+          chat ? (
+            // Diseño 17.7 (va al abogado, T&C 8.2).
+            <p className="text-[13.5px] text-tinta">
+              Si ya te enviamos lo de existencia, en línea solo puedes cancelar la preventa; mientras revisamos un
+              comprobante, {escribenos}.
+            </p>
+          ) : (
+            <p className="text-[13.5px] text-tinta">
+              Si ya te enviamos lo de existencia, en línea solo puedes cancelar la preventa; mientras revisamos un
+              comprobante, escríbenos por{" "}
+              {wa ? (
+                <a href={wa} target="_blank" rel="noopener noreferrer" className="underline">
+                  WhatsApp
+                </a>
+              ) : (
+                "WhatsApp"
+              )}{" "}
+              o correo.
+            </p>
+          )
         ) : cancelar.cancelar_hasta ? (
           // B6 T10 (6; T&C 8.1 y 6.9): aquí la BD solo da cancelar_hasta con el saldo por pagar, y sin poder
           // cancelar es que ya pasó (terminó la gracia): no es por lo de existencia.

@@ -104,7 +104,7 @@ describe("recordatorio_pago", () => {
     const { asunto, texto, completo, r } = correo("recordatorio_pago", { datos: { pago_id: "p1", sin_subida: true } });
     expect(asunto).toBe("Recuerda escribirnos · SK-01023");
     expect(texto).toContain(
-      `Ya no puedes subir comprobantes desde el sitio. Escríbenos por WhatsApp antes del ${fechaHora(r.pago!.vence_en!)}; si nos escribes a tiempo, tu pedido no se cancela hasta que lo resolvamos contigo.`,
+      `Ya no puedes subir comprobantes desde el sitio. Escríbenos un mensaje antes del ${fechaHora(r.pago!.vence_en!)}; si nos escribes a tiempo, tu pedido no se cancela hasta que lo resolvamos contigo.`,
     );
     expect(completo).not.toContain("CLABE");
     expect(texto).not.toContain("Sube tu comprobante");
@@ -138,7 +138,7 @@ describe("comprobante_rechazado", () => {
   it("con 0 intentos: el texto literal de «Tercer rechazo» (§4.6)", () => {
     const { texto } = abierto({ intentos_restantes: 0 });
     expect(texto).toContain(
-      `Ya no puedes subir comprobantes desde el sitio. Escríbenos por WhatsApp antes del ${fechaHora(VENCE)}; si nos escribes a tiempo, tu pedido no se cancela hasta que lo resolvamos contigo.`,
+      `Ya no puedes subir comprobantes desde el sitio. Escríbenos un mensaje antes del ${fechaHora(VENCE)}; si nos escribes a tiempo, tu pedido no se cancela hasta que lo resolvamos contigo.`,
     );
     expect(texto).not.toContain("Sube otro");
     expect(texto).not.toContain("Te quedan 0");
@@ -207,7 +207,7 @@ describe("comprobante_rechazado", () => {
       datos: { pago_id: "p1", motivo: MOTIVO, intentos_restantes: 0, tardio: true, tardio_hasta: TARDIO },
     });
     expect(texto).toBe(
-      `No pudimos aceptar tu comprobante: ${MOTIVO} Si ya nos habías transferido, escríbenos por WhatsApp antes del ${fechaHora(TARDIO)} con tu comprobante: si las piezas siguen disponibles, reactivamos tu pedido; si no, eliges reembolso o saldo a favor.`,
+      `No pudimos aceptar tu comprobante: ${MOTIVO} Si ya nos habías transferido, escríbenos un mensaje antes del ${fechaHora(TARDIO)} con una captura de tu comprobante: si las piezas siguen disponibles, reactivamos tu pedido; si no, eliges reembolso o saldo a favor.`,
     );
     expect(texto).not.toContain("te devolvemos tu dinero");
     expect(texto).not.toMatch(/sube otro/i);
@@ -220,7 +220,7 @@ describe("comprobante_rechazado", () => {
       datos: { pago_id: "p1", motivo: MOTIVO, intentos_restantes: 0, tardio: true, tardio_hasta: TARDIO },
     });
     expect(texto).toContain(
-      `Si ya nos habías transferido, escríbenos por WhatsApp antes del ${fechaHora(TARDIO)} con tu comprobante: te devolvemos ese dinero o, si lo prefieres, queda como saldo a favor.`,
+      `Si ya nos habías transferido, escríbenos un mensaje antes del ${fechaHora(TARDIO)} con una captura de tu comprobante: te devolvemos ese dinero o, si lo prefieres, queda como saldo a favor.`,
     );
     expect(texto).not.toContain("reactivamos tu pedido");
   });
@@ -232,7 +232,7 @@ describe("comprobante_rechazado", () => {
       pedido: cancelado,
       datos: { pago_id: "p1", motivo: MOTIVO, intentos_restantes: 2, sin_subida: true, tardio: true, tardio_hasta: TARDIO },
     });
-    expect(texto).toContain(`Si ya nos habías transferido, escríbenos por WhatsApp antes del ${fechaHora(TARDIO)}`);
+    expect(texto).toContain(`Si ya nos habías transferido, escríbenos un mensaje antes del ${fechaHora(TARDIO)}`);
     expect(texto).not.toMatch(/sube/i);
     expect(texto).not.toContain("Te quedan");
   });
@@ -241,7 +241,7 @@ describe("comprobante_rechazado", () => {
     const { texto } = abierto({ intentos_restantes: 2, sin_subida: true });
     expect(texto).toContain(`No pudimos aceptar tu comprobante: ${MOTIVO}`);
     expect(texto).toContain(
-      `Ya no puedes subir comprobantes desde el sitio. Escríbenos por WhatsApp antes del ${fechaHora(VENCE)}; si nos escribes a tiempo, tu pedido no se cancela hasta que lo resolvamos contigo.`,
+      `Ya no puedes subir comprobantes desde el sitio. Escríbenos un mensaje antes del ${fechaHora(VENCE)}; si nos escribes a tiempo, tu pedido no se cancela hasta que lo resolvamos contigo.`,
     );
     expect(texto).not.toMatch(/sube/i);
     expect(texto).not.toContain("Te quedan");
@@ -252,7 +252,7 @@ describe("comprobante_rechazado", () => {
   it("con 8 comprobantes (sin_subida) y faltante: cuánto falta y el texto de «Tercer rechazo», sin CLABE ni «sube»", () => {
     const { texto, completo, r } = abierto({ intentos_restantes: 3, faltante: 100, sin_subida: true });
     expect(texto).toBe(
-      `Recibimos ${pesos(r.pago!.monto - 100)}; faltan ${pesos(100)}. Ya no puedes subir comprobantes desde el sitio. Escríbenos por WhatsApp antes del ${fechaHora(VENCE)}; si nos escribes a tiempo, tu pedido no se cancela hasta que lo resolvamos contigo.`,
+      `Recibimos ${pesos(r.pago!.monto - 100)}; faltan ${pesos(100)}. Ya no puedes subir comprobantes desde el sitio. Escríbenos un mensaje antes del ${fechaHora(VENCE)}; si nos escribes a tiempo, tu pedido no se cancela hasta que lo resolvamos contigo.`,
     );
     expect(texto).not.toContain("No pudimos aceptar");
     expect(texto).not.toMatch(/sube/i);
@@ -329,7 +329,7 @@ describe("comprobante_rechazado", () => {
       datos: { pago_id: "p1", motivo: MOTIVO, intentos_restantes: 0, faltante: 100, tardio: true, tardio_hasta: TARDIO },
     });
     expect(texto).toBe(
-      `Recibimos ${pesos(r.pago!.monto - 100)}; faltan ${pesos(100)}. Si ya nos habías transferido, escríbenos por WhatsApp antes del ${fechaHora(TARDIO)} con tu comprobante: si las piezas siguen disponibles, reactivamos tu pedido; si no, eliges reembolso o saldo a favor.`,
+      `Recibimos ${pesos(r.pago!.monto - 100)}; faltan ${pesos(100)}. Si ya nos habías transferido, escríbenos un mensaje antes del ${fechaHora(TARDIO)} con una captura de tu comprobante: si las piezas siguen disponibles, reactivamos tu pedido; si no, eliges reembolso o saldo a favor.`,
     );
     expect(completo).not.toContain("CLABE");
   });

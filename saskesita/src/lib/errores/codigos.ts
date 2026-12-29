@@ -13,7 +13,7 @@ const MENSAJES = {
   PAGO_NO_ACEPTA_COMPROBANTE: "Este pago no se paga con comprobante.",
   PEDIDO_CERRADO: "Este pedido ya no permite este cambio.",
   LIMITE_COMPROBANTES:
-    "Ya no puedes subir más comprobantes desde el sitio. Escríbenos por WhatsApp.",
+    "Ya no puedes subir más comprobantes desde el sitio. Escríbenos y lo resolvemos contigo.",
   BOLSA_EXCEDIDA: "El monto supera lo que se puede devolver de este pedido.",
   DIA_FIJO_INMUTABLE: "Los días inhábiles oficiales no se pueden cambiar.",
   TERMINOS_INMUTABLES: "Una versión publicada de los términos no se puede cambiar.",
@@ -94,7 +94,7 @@ const MENSAJES = {
     "No pudimos leer ese archivo. Sube una foto (JPG, PNG o WEBP) o un PDF de máximo 5 MB.",
   DEMASIADOS_INTENTOS: "Demasiados intentos. Espera unos minutos e inténtalo de nuevo.",
   CUOTA_DIARIA:
-    "Por ahora no podemos recibir archivos; envíanos tu comprobante por WhatsApp.",
+    "Por ahora no podemos recibir archivos. Escríbenos y lo resolvemos contigo.",
   CODIGO_INVALIDO: "El código no es válido o ya venció.",
   RUTA_INVALIDA: "No pudimos registrar ese archivo. Vuelve a subirlo.",
   REEMPLAZO_AJENO: "Solo puedes reemplazar un comprobante que subiste tú.",
@@ -115,8 +115,8 @@ const MENSAJES = {
   FECHA_NO_MOVIDA: "Para descartarla así, primero cambia la fecha estimada.",
   // 3e
   SOLO_PREVENTA_CANCELABLE:
-    "En línea puedes cancelar todo el pedido o solo la preventa. Para otras piezas, escríbenos por WhatsApp.",
-  FUERA_DE_PLAZO: "El plazo para hacer esto ya terminó. Escríbenos por WhatsApp.",
+    "En línea puedes cancelar todo el pedido o solo la preventa. Para otras piezas, escríbenos.",
+  FUERA_DE_PLAZO: "El plazo para hacer esto ya terminó. Escríbenos y lo revisamos.",
   AVISO_FUTURO: "La fecha del aviso no puede ser futura.",
   CLABE_INVALIDA: "La CLABE no es válida. Revisa sus 18 dígitos.",
   OPCION_NO_DISPONIBLE: "Esa opción ya no está disponible.",

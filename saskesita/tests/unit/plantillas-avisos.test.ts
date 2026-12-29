@@ -467,7 +467,7 @@ describe("B3 · plazo_extendido y cancelado_plazo de contra entrega (T&C 5.5)", 
       "Cancelamos tu pedido porque venció el apartado de 72 horas del pago contra entrega. Tus piezas vuelven a la venta.",
     );
     expect(texto).toContain(
-      `Si se te pasó, escríbenos por WhatsApp antes del ${fechaHora(TARDIO)}: si las piezas siguen disponibles, coordinamos la entrega.`,
+      `Si se te pasó, escríbenos un mensaje antes del ${fechaHora(TARDIO)}: si las piezas siguen disponibles, coordinamos la entrega.`,
     );
     expect(texto).not.toMatch(/comprobante|transferiste/);
     expect(textoCompleto("cancelado_plazo", r)).not.toContain("CLABE");
@@ -739,7 +739,7 @@ describe("B4 T5 · devolucion_recibida con descuento por daño (C/H3; T&C 8.5)",
 describe("B4 T6 · devolucion_rechazada: el motivo, el regreso sin costo y Profeco (C/H3; T&C 8.4, D2, D3)", () => {
   const PROFECO =
     "Si no estás de acuerdo, puedes acudir a Profeco: Teléfono del Consumidor 55 5568 8722 o 800 468 8722.";
-  const REGRESO = "Te escribimos por WhatsApp para regresarte tus piezas sin costo para ti.";
+  const REGRESO = "Te escribimos para regresarte tus piezas sin costo para ti.";
   const rechazada = (datos: Record<string, unknown>) => {
     const base = renderCompleto({ tipo: "devolucion_rechazada" });
     const r = { ...base, datos: { devolucion_id: "d1", ...datos } };
