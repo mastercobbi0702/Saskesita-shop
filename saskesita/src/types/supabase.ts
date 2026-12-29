@@ -2978,6 +2978,10 @@ export type Database = {
         Returns: string
       }
       abrir_acceso: { Args: { p_token: string }; Returns: Json }
+      abrir_conversacion_panel: {
+        Args: { p_cliente_id: string; p_pedido_id: string }
+        Returns: string
+      }
       adjuntar_comprobante_panel: {
         Args: {
           p_fecha_transferencia: string
@@ -3027,6 +3031,10 @@ export type Database = {
         }
         Returns: Json
       }
+      autorizar_foto_panel: {
+        Args: { p_conversacion_id: string; p_mime: string; p_tamano: number }
+        Returns: string
+      }
       autorizar_subida_comprobante: {
         Args: {
           p_auth_uid: string
@@ -3041,6 +3049,10 @@ export type Database = {
       }
       baja_avisame: { Args: { p_token: string }; Returns: boolean }
       baja_boletin: { Args: { p_token: string }; Returns: boolean }
+      bandeja_mensajes_panel: {
+        Args: { p_filtro?: string; p_pagina?: number; p_q?: string }
+        Returns: Json
+      }
       buscar_catalogo: { Args: { p_filtros: Json }; Returns: Json }
       buscar_clientas_panel: {
         Args: { p_limite?: number; p_q: string }
@@ -3162,6 +3174,10 @@ export type Database = {
         Args: { p_auth_uid: string; p_numero: string; p_token: string }
         Returns: Json
       }
+      conversacion_panel: {
+        Args: { p_antes_id?: number; p_desde_id?: number; p_id: string }
+        Returns: Json
+      }
       corregir_correo_pedido: {
         Args: { p_email: string; p_motivo: string; p_pedido_id: string }
         Returns: Json
@@ -3253,6 +3269,16 @@ export type Database = {
         }
         Returns: Json
       }
+      enviar_mensaje_panel: {
+        Args: {
+          p_conversacion_id: string
+          p_fotos: string[]
+          p_pedido_id: string
+          p_texto: string
+          p_visto_hasta: number
+        }
+        Returns: number
+      }
       es_admin: { Args: never; Returns: boolean }
       es_administradora: { Args: never; Returns: boolean }
       es_personal: {
@@ -3328,6 +3354,10 @@ export type Database = {
         }
         Returns: Json
       }
+      marcar_leida_panel: {
+        Args: { p_conversacion_id: string; p_hasta_id: number }
+        Returns: undefined
+      }
       marcar_preventa_lista: { Args: { p_pedido_id: string }; Returns: Json }
       mensajes_clienta: {
         Args: {
@@ -3337,6 +3367,10 @@ export type Database = {
           p_numero: string
           p_token: string
         }
+        Returns: Json
+      }
+      mensajes_de_pedido_panel: {
+        Args: { p_limite?: number; p_pedido_id: string }
         Returns: Json
       }
       mi_pedido: {
@@ -3552,6 +3586,10 @@ export type Database = {
         }
         Returns: Json
       }
+      registrar_foto_panel: {
+        Args: { p_conversacion_id: string; p_ruta: string; p_sha256: string }
+        Returns: string
+      }
       registrar_llegada: {
         Args: { p_item_ids?: string[]; p_pedido_id: string }
         Returns: Json
@@ -3594,6 +3632,10 @@ export type Database = {
           p_piezas?: Json
         }
         Returns: Json
+      }
+      resolver_conversacion_panel: {
+        Args: { p_conversacion_id: string }
+        Returns: undefined
       }
       resumen_diario_tienda: { Args: never; Returns: number }
       revertir_pago_externo: {

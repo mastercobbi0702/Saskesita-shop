@@ -760,6 +760,510 @@ grant execute on function public.foto_clienta(text, text, uuid, uuid) to service
 comment on function public.foto_clienta(text, text, uuid, uuid) is
   '0053: la ruta de una foto que la clienta puede ver; la tienda web la firma con el service role.';
 
+-- ── §5 · Funciones del personal
+create or replace function public.bandeja_mensajes_panel(p_filtro text default 'todas', p_q text default null,
+                                                         p_pagina integer default 1)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_filtro  text := case when p_filtro in ('sin_contestar', 'resueltas') then p_filtro else 'todas' end;
+  v_q       text := btrim(coalesce(p_q, ''));
+  v_desde   integer := (greatest(coalesce(p_pagina, 1), 1) - 1) * 25;
+  v_toks    text[] := '{}';
+  v_exacto  text;
+  v_digitos text;
+begin
+  if not public.es_personal('{administradora,auxiliar}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  if v_q <> '' then
+    -- Las palabras, como buscar_pedidos_panel (0051 §1): minúsculas, sin acentos y lo demás a espacio.
+    v_toks := array_remove(string_to_array(
+                btrim(regexp_replace(lower(extensions.unaccent('extensions.unaccent'::regdictionary, v_q)),
+                                     '[^a-z0-9]+', ' ', 'g')), ' '), '');
+    -- Un número de pedido, con la regla de _acceso_pedido: en mayúsculas y sin espacios.
+    v_exacto := upper(regexp_replace(v_q, '\s+', '', 'g'));
+    if v_exacto ~ '^(SK-?|#)?[0-9]+$' then
+      v_digitos := nullif(ltrim(regexp_replace(v_exacto, '[^0-9]', '', 'g'), '0'), '');
+    end if;
+  end if;
+
+  return (
+    with base as (
+      select c.id, c.cliente_id, c.pedido_id, c.estado, c.ultimo_autor, c.ultimo_mensaje_en, c.esperando_desde,
+             c.tienda_sin_leer_desde,
+             case when c.cliente_id is not null then nullif(btrim(cl.nombre), '')
+                  else nullif(btrim(pinv.direccion_envio->>'nombre_destinatario'), '') end as nombre,
+             coalesce(cl.email, pinv.email) as email,
+             pinv.numero as numero_invitada
+        from public.conversaciones c
+        left join public.clientes cl on cl.id = c.cliente_id
+        left join public.pedidos pinv on pinv.id = c.pedido_id
+       where c.ultimo_mensaje_en is not null
+         and case v_filtro
+               when 'sin_contestar' then c.esperando_desde is not null
+               when 'resueltas' then c.estado = 'resuelta'
+               else true
+             end
+    ),
+    elegidas as (
+      select b.*
+        from base b
+       where v_q = ''
+          -- Cada palabra, al principio de una palabra del nombre o del correo.
+          or (cardinality(v_toks) > 0
+              and not exists (
+                select 1 from unnest(v_toks) as k(t)
+                 where strpos(' ' || btrim(regexp_replace(
+                                lower(extensions.unaccent('extensions.unaccent'::regdictionary,
+                                                          concat_ws(' ', b.nombre, b.email))),
+                                '[^a-z0-9]+', ' ', 'g')),
+                              ' ' || k.t) = 0))
+          -- Un número: la conversación de esa invitada o la de la cuenta dueña del pedido.
+          or (v_digitos is not null and exists (
+                select 1 from public.pedidos pe
+                 where pe.eliminado_en is null
+                   and pe.numero in (v_exacto,
+                                     'SK-' || lpad(v_digitos, greatest(5, length(v_digitos)), '0'),
+                                     '#' || v_digitos)
+                   and (pe.id = b.pedido_id or pe.cliente_id = b.cliente_id)))
+    ),
+    numeradas as (
+      select e.*,
+             row_number() over (
+               order by case when v_filtro <> 'resueltas' then e.esperando_desde is null end,
+                        case when v_filtro <> 'resueltas' then e.esperando_desde end,
+                        case when v_filtro <> 'sin_contestar' then e.ultimo_mensaje_en end desc,
+                        e.id) as n
+        from elegidas e
+    )
+    select jsonb_build_object(
+             'total', (select count(*)::int from numeradas),
+             'filas', coalesce((
+               select jsonb_agg(jsonb_build_object(
+                        'id', x.id,
+                        'nombre', x.nombre,
+                        'invitada', x.pedido_id is not null,
+                        'pedido_numero', coalesce(x.numero_invitada, (
+                          select pe.numero
+                            from public.mensajes m join public.pedidos pe on pe.id = m.pedido_id
+                           where m.conversacion_id = x.id and m.pedido_id is not null
+                           order by m.id desc limit 1)),
+                        'extracto', coalesce(left(u.texto, 80), ''),
+                        'fotos', (select count(*)::int from public.mensajes_fotos f where f.mensaje_id = u.id),
+                        'ultimo_autor', x.ultimo_autor,
+                        'ultimo_mensaje_en', x.ultimo_mensaje_en,
+                        'esperando_desde', x.esperando_desde,
+                        'sin_leer', x.tienda_sin_leer_desde is not null,
+                        'estado', x.estado)
+                      order by x.n)
+                 from numeradas x
+                 left join lateral (select m.id, m.texto from public.mensajes m
+                                     where m.conversacion_id = x.id order by m.id desc limit 1) u on true
+                where x.n > v_desde and x.n <= v_desde + 25), '[]'::jsonb))
+  );
+end;
+$$;
+revoke all on function public.bandeja_mensajes_panel(text, text, integer)
+  from public, anon, authenticated, service_role;
+grant execute on function public.bandeja_mensajes_panel(text, text, integer) to authenticated;
+comment on function public.bandeja_mensajes_panel(text, text, integer) is
+  '0053: la bandeja de mensajes del panel: filtro, orden, búsqueda por nombre, correo o número y páginas de 25.';
+
+create or replace function public.conversacion_panel(p_id uuid, p_desde_id bigint default null,
+                                                     p_antes_id bigint default null)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_c   public.conversaciones%rowtype;
+  v_ids bigint[];
+  v_hay boolean := false;
+begin
+  if not public.es_personal('{administradora,auxiliar}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  select c.* into v_c from public.conversaciones c where c.id = p_id;
+  if not found then
+    raise exception 'CHAT_NO_EXISTE';
+  end if;
+
+  -- Las páginas de mensajes_clienta: 50, ascendentes; gana p_desde_id.
+  if p_desde_id is not null then
+    select coalesce(array_agg(x.id order by x.id), '{}') into v_ids
+      from (select m.id from public.mensajes m
+             where m.conversacion_id = p_id and m.id > p_desde_id
+             order by m.id limit 50) x;
+  else
+    select coalesce(array_agg(x.id order by x.id), '{}') into v_ids
+      from (select m.id from public.mensajes m
+             where m.conversacion_id = p_id and (p_antes_id is null or m.id < p_antes_id)
+             order by m.id desc limit 50) x;
+    v_hay := cardinality(v_ids) > 0
+             and exists (select 1 from public.mensajes m where m.conversacion_id = p_id and m.id < v_ids[1]);
+  end if;
+
+  return jsonb_build_object(
+    'conversacion', jsonb_build_object(
+      'id', v_c.id,
+      'estado', v_c.estado,
+      'resuelta_en', v_c.resuelta_en,
+      'resuelta_por_nombre', (select ua.nombre from public.usuarios_admin ua where ua.id = v_c.resuelta_por),
+      'creada_en', v_c.creada_en,
+      'ultimo_mensaje_en', v_c.ultimo_mensaje_en,
+      'ultimo_autor', v_c.ultimo_autor,
+      'esperando_desde', v_c.esperando_desde,
+      'sin_leer', v_c.tienda_sin_leer_desde is not null,
+      'tienda_leyo_hasta', v_c.tienda_leyo_hasta,
+      'fotos_usadas', public._chat_fotos_vivas(v_c.id)),
+    'clienta', case
+      when v_c.cliente_id is not null then
+        (select jsonb_build_object('nombre', nullif(btrim(cl.nombre), ''), 'email', cl.email,
+                                   'telefono', cl.telefono, 'cliente_id', cl.id, 'invitada', false)
+           from public.clientes cl where cl.id = v_c.cliente_id)
+      else
+        (select jsonb_build_object('nombre', nullif(btrim(pe.direccion_envio->>'nombre_destinatario'), ''),
+                                   'email', pe.email, 'telefono', pe.telefono, 'cliente_id', null,
+                                   'invitada', true)
+           from public.pedidos pe where pe.id = v_c.pedido_id)
+    end,
+    'pedidos', coalesce((
+      select jsonb_agg(jsonb_build_object('id', x.id, 'numero', x.numero, 'estado', x.estado,
+                                          'creado_en', x.creado_en)
+                       order by x.creado_en desc, x.id desc)
+        from (select pe.id, pe.numero, pe.estado, pe.creado_en
+                from public.pedidos pe
+               where (v_c.cliente_id is not null and pe.cliente_id = v_c.cliente_id and pe.eliminado_en is null)
+                  or (v_c.pedido_id is not null and pe.id = v_c.pedido_id)
+               order by pe.creado_en desc, pe.id desc
+               limit 10) x), '[]'::jsonb),
+    'mensajes', coalesce((
+      select jsonb_agg(jsonb_build_object(
+               'id', m.id,
+               'autor', m.autor,
+               'personal_nombre', ua.nombre,
+               'texto', m.texto,
+               'creado_en', m.creado_en,
+               'pedido_id', m.pedido_id,
+               'pedido_numero', pe.numero,
+               'fotos', coalesce((select jsonb_agg(f.id order by f.subida_en, f.id)
+                                    from public.mensajes_fotos f where f.mensaje_id = m.id), '[]'::jsonb))
+             order by m.id)
+        from public.mensajes m
+        left join public.usuarios_admin ua on ua.id = m.personal_id
+        left join public.pedidos pe on pe.id = m.pedido_id
+       where m.conversacion_id = p_id and m.id = any(v_ids)), '[]'::jsonb),
+    'hay_anteriores', v_hay);
+end;
+$$;
+revoke all on function public.conversacion_panel(uuid, bigint, bigint) from public, anon, authenticated, service_role;
+grant execute on function public.conversacion_panel(uuid, bigint, bigint) to authenticated;
+comment on function public.conversacion_panel(uuid, bigint, bigint) is
+  '0053: una conversación para el panel: la clienta, sus pedidos y una página de mensajes; no marca leído.';
+
+create or replace function public.enviar_mensaje_panel(p_conversacion_id uuid, p_pedido_id uuid, p_texto text,
+                                                       p_fotos uuid[], p_visto_hasta bigint)
+returns bigint
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  v_c public.conversaciones%rowtype;
+  v_r jsonb;
+begin
+  if not public.es_personal('{administradora,auxiliar}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  if not coalesce((public._config('pedido_confiable')->>'activo')::boolean, false) then
+    raise exception 'CHAT_NO_DISPONIBLE';
+  end if;
+  select c.* into v_c from public.conversaciones c where c.id = p_conversacion_id;
+  if not found then
+    raise exception 'CHAT_NO_EXISTE';
+  end if;
+  -- El pedido marcado: de esa cuenta y sin borrar, o el de la invitada.
+  if p_pedido_id is not null and not exists (
+       select 1 from public.pedidos pe
+        where pe.id = p_pedido_id
+          and ((v_c.cliente_id is not null and pe.cliente_id = v_c.cliente_id and pe.eliminado_en is null)
+               or (v_c.pedido_id is not null and pe.id = v_c.pedido_id))) then
+    raise exception 'CHAT_PEDIDO_AJENO';
+  end if;
+  v_r := public._chat_registrar_mensaje(
+           p_conversacion_id, 'tienda',
+           (select ua.id from public.usuarios_admin ua
+             where ua.auth_user_id = (select auth.uid()) and ua.activo limit 1),
+           null, p_pedido_id, p_texto, p_fotos, p_visto_hasta);
+  if not (v_r->>'ok')::boolean then
+    raise exception '%', v_r->>'error';
+  end if;
+  return (v_r->>'mensaje_id')::bigint;
+end;
+$$;
+revoke all on function public.enviar_mensaje_panel(uuid, uuid, text, uuid[], bigint)
+  from public, anon, authenticated, service_role;
+grant execute on function public.enviar_mensaje_panel(uuid, uuid, text, uuid[], bigint) to authenticated;
+comment on function public.enviar_mensaje_panel(uuid, uuid, text, uuid[], bigint) is
+  '0053: la tienda contesta: revisa el pedido marcado y registra el mensaje con la persona que escribe.';
+
+create or replace function public.abrir_conversacion_panel(p_cliente_id uuid, p_pedido_id uuid)
+returns uuid
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  v_cliente uuid;
+begin
+  if not public.es_personal('{administradora,auxiliar}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  if not coalesce((public._config('pedido_confiable')->>'activo')::boolean, false) then
+    raise exception 'CHAT_NO_DISPONIBLE';
+  end if;
+  if p_pedido_id is not null then
+    select pe.cliente_id into v_cliente from public.pedidos pe where pe.id = p_pedido_id and pe.eliminado_en is null;
+    if not found then
+      raise exception 'PEDIDO_INEXISTENTE';
+    end if;
+    if v_cliente is not null then
+      -- De cuenta: la conversación de su cuenta.
+      if p_cliente_id is not null and p_cliente_id <> v_cliente then
+        raise exception 'CHAT_PEDIDO_AJENO';
+      end if;
+      return public._chat_crear_conversacion(v_cliente, null);
+    end if;
+    -- De invitada: la del pedido.
+    if p_cliente_id is not null then
+      raise exception 'CHAT_PEDIDO_AJENO';
+    end if;
+    return public._chat_crear_conversacion(null, p_pedido_id);
+  end if;
+  if p_cliente_id is null or not exists (select 1 from public.clientes cl where cl.id = p_cliente_id) then
+    raise exception 'CHAT_NO_EXISTE';
+  end if;
+  return public._chat_crear_conversacion(p_cliente_id, null);
+end;
+$$;
+revoke all on function public.abrir_conversacion_panel(uuid, uuid) from public, anon, authenticated, service_role;
+grant execute on function public.abrir_conversacion_panel(uuid, uuid) to authenticated;
+comment on function public.abrir_conversacion_panel(uuid, uuid) is
+  '0053: la conversación de una cuenta o de un pedido de invitada para «Escribirle a la clienta»; la crea si no existe.';
+
+create or replace function public.marcar_leida_panel(p_conversacion_id uuid, p_hasta_id bigint)
+returns void
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  v_leyo bigint;
+begin
+  if not public.es_personal('{administradora,auxiliar}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  select c.tienda_leyo_hasta into v_leyo from public.conversaciones c where c.id = p_conversacion_id for update;
+  if not found then
+    return;
+  end if;
+  v_leyo := greatest(v_leyo, least(coalesce(p_hasta_id, 0),
+                                   coalesce((select max(m.id) from public.mensajes m
+                                              where m.conversacion_id = p_conversacion_id), 0)));
+  update public.conversaciones c
+     set tienda_leyo_hasta = v_leyo,
+         tienda_sin_leer_desde = public._chat_sin_leer_desde(c.id, 'clienta', v_leyo)
+   where c.id = p_conversacion_id;
+end;
+$$;
+revoke all on function public.marcar_leida_panel(uuid, bigint) from public, anon, authenticated, service_role;
+grant execute on function public.marcar_leida_panel(uuid, bigint) to authenticated;
+comment on function public.marcar_leida_panel(uuid, bigint) is
+  '0053: mueve el lado de la tienda de lo leído (6.2); con la tienda apagada también.';
+
+create or replace function public.resolver_conversacion_panel(p_conversacion_id uuid)
+returns void
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  v_estado text;
+begin
+  if not public.es_personal('{administradora,auxiliar}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  select c.estado into v_estado from public.conversaciones c where c.id = p_conversacion_id for update;
+  if not found then
+    raise exception 'CHAT_NO_EXISTE';
+  end if;
+  if v_estado = 'resuelta' then
+    return;
+  end if;
+  update public.conversaciones c
+     set estado = 'resuelta',
+         resuelta_en = now(),
+         resuelta_por = (select ua.id from public.usuarios_admin ua
+                          where ua.auth_user_id = (select auth.uid()) and ua.activo limit 1),
+         esperando_desde = null
+   where c.id = p_conversacion_id;
+end;
+$$;
+revoke all on function public.resolver_conversacion_panel(uuid) from public, anon, authenticated, service_role;
+grant execute on function public.resolver_conversacion_panel(uuid) to authenticated;
+comment on function public.resolver_conversacion_panel(uuid) is
+  '0053: marca una conversación como resuelta (6.2); un mensaje nuevo de la clienta la reabre.';
+
+create or replace function public.autorizar_foto_panel(p_conversacion_id uuid, p_mime text, p_tamano integer)
+returns text
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  v_ruta text;
+begin
+  if not public.es_personal('{administradora,auxiliar}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  if not coalesce((public._config('pedido_confiable')->>'activo')::boolean, false) then
+    raise exception 'CHAT_NO_DISPONIBLE';
+  end if;
+  if p_mime is null or p_mime not in ('image/jpeg', 'image/png', 'image/webp')
+     or p_tamano is null or p_tamano not between 1 and 5242880 then
+    raise exception 'CHAT_FOTO_INVALIDA';
+  end if;
+  perform 1 from public.conversaciones c where c.id = p_conversacion_id for update;
+  if not found then
+    raise exception 'CHAT_NO_EXISTE';
+  end if;
+  if public._chat_fotos_vivas(p_conversacion_id) >= 50 then
+    raise exception 'CHAT_FOTOS_TOPE';
+  end if;
+  -- Sin cuota diaria: la de la sección 10 es de las clientas.
+  v_ruta := p_conversacion_id || '/' || gen_random_uuid() || '.'
+            || case p_mime when 'image/jpeg' then 'jpg' when 'image/png' then 'png' else 'webp' end;
+  insert into public.mensajes_fotos (conversacion_id, ruta, mime, tamano_bytes, subida_por, personal_id)
+  values (p_conversacion_id, v_ruta, p_mime, 5242880, 'tienda',
+          (select ua.id from public.usuarios_admin ua
+            where ua.auth_user_id = (select auth.uid()) and ua.activo limit 1));
+  return v_ruta;
+end;
+$$;
+revoke all on function public.autorizar_foto_panel(uuid, text, integer) from public, anon, authenticated, service_role;
+grant execute on function public.autorizar_foto_panel(uuid, text, integer) to authenticated;
+comment on function public.autorizar_foto_panel(uuid, text, integer) is
+  '0053: autoriza una foto de la tienda (tipo, tamaño y tope de 50) y regresa la ruta donde subirla.';
+
+create or replace function public.registrar_foto_panel(p_conversacion_id uuid, p_ruta text, p_sha256 text)
+returns uuid
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  v_foto public.mensajes_fotos%rowtype;
+  v_obj  record;
+begin
+  if not public.es_personal('{administradora,auxiliar}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  if not coalesce((public._config('pedido_confiable')->>'activo')::boolean, false) then
+    raise exception 'CHAT_NO_DISPONIBLE';
+  end if;
+  if p_sha256 is null or p_sha256 !~ '^[0-9a-f]{64}$' then
+    raise exception 'CHAT_FOTO_INVALIDA';
+  end if;
+  select f.* into v_foto
+    from public.mensajes_fotos f
+   where f.ruta = p_ruta
+     and f.conversacion_id = p_conversacion_id
+     and f.subida_por = 'tienda'
+     and f.sha256 is null
+     and f.mensaje_id is null
+     and f.subida_en >= now() - interval '24 hours'
+     for update;
+  if not found then
+    raise exception 'CHAT_FOTO_VENCIDA';
+  end if;
+  select o.metadata->>'mimetype' as mime, (o.metadata->>'size')::bigint as tamano
+    into v_obj
+    from storage.objects o
+   where o.bucket_id = 'mensajes' and o.name = p_ruta;
+  if not found or v_obj.mime is distinct from v_foto.mime
+     or v_obj.tamano is null or v_obj.tamano not between 1 and 5242880 then
+    raise exception 'CHAT_FOTO_INVALIDA';
+  end if;
+  update public.mensajes_fotos f set sha256 = p_sha256, tamano_bytes = v_obj.tamano where f.id = v_foto.id;
+  return v_foto.id;
+end;
+$$;
+revoke all on function public.registrar_foto_panel(uuid, text, text) from public, anon, authenticated, service_role;
+grant execute on function public.registrar_foto_panel(uuid, text, text) to authenticated;
+comment on function public.registrar_foto_panel(uuid, text, text) is
+  '0053: confirma una foto autorizada de la tienda con su huella, si el archivo del depósito es correcto.';
+
+create or replace function public.mensajes_de_pedido_panel(p_pedido_id uuid, p_limite integer default 5)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_cliente  uuid;
+  v_existe boolean;
+  v_conv   uuid;
+begin
+  if not public.es_personal('{administradora,auxiliar}') then
+    raise exception 'ROL_INSUFICIENTE';
+  end if;
+  select true, pe.cliente_id into v_existe, v_cliente from public.pedidos pe where pe.id = p_pedido_id;
+  if v_existe then
+    if v_cliente is not null then
+      select c.id into v_conv from public.conversaciones c where c.cliente_id = v_cliente;
+    else
+      select c.id into v_conv from public.conversaciones c where c.pedido_id = p_pedido_id;
+    end if;
+  end if;
+  if v_conv is null then
+    return jsonb_build_object('conversacion_id', null, 'mensajes', '[]'::jsonb);
+  end if;
+  -- De cuenta, solo los marcados con este pedido; de invitada, todos los de su conversación.
+  return jsonb_build_object(
+    'conversacion_id', v_conv,
+    'mensajes', coalesce((
+      select jsonb_agg(jsonb_build_object('id', x.id, 'autor', x.autor, 'personal_nombre', x.personal_nombre,
+                                          'texto', x.texto, 'creado_en', x.creado_en, 'fotos', x.fotos)
+                       order by x.id desc)
+        from (select m.id, m.autor, ua.nombre as personal_nombre, m.texto, m.creado_en,
+                     (select count(*)::int from public.mensajes_fotos f where f.mensaje_id = m.id) as fotos
+                from public.mensajes m
+                left join public.usuarios_admin ua on ua.id = m.personal_id
+               where m.conversacion_id = v_conv
+                 and (v_cliente is null or m.pedido_id = p_pedido_id)
+               order by m.id desc
+               limit least(greatest(coalesce(p_limite, 5), 1), 20)) x), '[]'::jsonb));
+end;
+$$;
+revoke all on function public.mensajes_de_pedido_panel(uuid, integer) from public, anon, authenticated, service_role;
+grant execute on function public.mensajes_de_pedido_panel(uuid, integer) to authenticated;
+comment on function public.mensajes_de_pedido_panel(uuid, integer) is
+  '0053: los últimos mensajes sobre un pedido para su ficha del panel: de cuenta, los marcados; de invitada, todos.';
+
 -- ── Cierre
 notify pgrst, 'reload schema';
 

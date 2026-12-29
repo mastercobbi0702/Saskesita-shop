@@ -24,6 +24,7 @@ import {
   sembrarMensaje,
   subirAlDeposito,
   subirFotoClienta,
+  subirFotoPanel,
 } from "../helpers/chat";
 import { admin, crearAdmin, crearUsuario, type UsuarioPrueba } from "../helpers/clientes";
 import { credencialesPresentes } from "../helpers/entorno";
@@ -907,4 +908,617 @@ describe.skipIf(!HAY_DB)("0053 · las seis de la clienta (P1·T3)", () => {
     );
     expect(n.n).toBe(1);
   }, 60_000);
+});
+
+describe.skipIf(!HAY_DB)("0053 · las nueve del personal (P1·T4)", () => {
+  let jefa: UsuarioPrueba;
+  let aux: UsuarioPrueba;
+  let almacen: UsuarioPrueba;
+  let ana: UsuarioPrueba;
+  let bea: UsuarioPrueba;
+  let jefaId = "";
+  let jefaNombre = "";
+  const AHORA = Date.now();
+  const hace = (horas: number) => new Date(AHORA - horas * 3_600_000);
+  const ms = (t: string | null | undefined) => (t == null ? null : new Date(t).getTime());
+
+  beforeAll(async () => {
+    [jefa, aux, almacen, ana, bea] = await Promise.all([
+      crearAdmin(),
+      crearAdmin("auxiliar"),
+      crearAdmin("almacen"),
+      crearUsuario(),
+      crearUsuario(),
+    ]);
+    const [j] = await consultaPg<{ id: string; nombre: string }>(
+      "select id, nombre from public.usuarios_admin where auth_user_id = $1",
+      [jefa.userId],
+    );
+    jefaId = j.id;
+    jefaNombre = j.nombre;
+  }, 90_000);
+
+  afterAll(async () => {
+    await borrarFotosChatDePrueba();
+    await limpiarTodo();
+  }, 120_000);
+
+  /** Una de las nueve como `quien` (la administradora si no se dice), dentro de `c`. */
+  const panel = <T = unknown>(c: Client, fn: string, args: Record<string, unknown>, quien: UsuarioPrueba = jefa) =>
+    rpcEn<T>(c, { userId: quien.userId }, fn, args);
+
+  it("con la tienda apagada, las cuatro que escriben dan CHAT_NO_DISPONIBLE y las demás funcionan", async () => {
+    const propia = await crearUsuario();
+    const conv = await sembrarConversacion({ clienteId: propia.clienteId! });
+    const m = await sembrarMensaje({ conversacionId: conv, autor: "clienta" });
+    const ahora = new Date();
+    await fijarMarcas(conv, {
+      ultimo_mensaje_en: ahora,
+      ultimo_autor: "clienta",
+      esperando_desde: ahora,
+      tienda_sin_leer_desde: ahora,
+    });
+    const escriben = await Promise.all([
+      jefa.sb.rpc("enviar_mensaje_panel", {
+        p_conversacion_id: conv,
+        p_pedido_id: null,
+        p_texto: "Hola",
+        p_fotos: [],
+        p_visto_hasta: m,
+      }),
+      jefa.sb.rpc("abrir_conversacion_panel", { p_cliente_id: propia.clienteId, p_pedido_id: null }),
+      jefa.sb.rpc("autorizar_foto_panel", { p_conversacion_id: conv, p_mime: "image/jpeg", p_tamano: 100 }),
+      jefa.sb.rpc("registrar_foto_panel", { p_conversacion_id: conv, p_ruta: "x", p_sha256: "0".repeat(64) }),
+    ]);
+    for (const r of escriben) expect(r.error?.message ?? "").toMatch(/CHAT_NO_DISPONIBLE/);
+    const leen = await Promise.all([
+      jefa.sb.rpc("bandeja_mensajes_panel", { p_filtro: "todas", p_q: null, p_pagina: 1 }),
+      jefa.sb.rpc("conversacion_panel", { p_id: conv }),
+      jefa.sb.rpc("mensajes_de_pedido_panel", { p_pedido_id: randomUUID() }),
+    ]);
+    for (const r of leen) expect(r.error, r.error?.message).toBeNull();
+    const marca = await jefa.sb.rpc("marcar_leida_panel", { p_conversacion_id: conv, p_hasta_id: m });
+    expect(marca.error, marca.error?.message).toBeNull();
+    const resuelve = await jefa.sb.rpc("resolver_conversacion_panel", { p_conversacion_id: conv });
+    expect(resuelve.error, resuelve.error?.message).toBeNull();
+    expect(await conversacion(conv)).toMatchObject({
+      estado: "resuelta",
+      resuelta_por: jefaId,
+      tienda_leyo_hasta: m,
+      tienda_sin_leer_desde: null,
+      esperando_desde: null,
+    });
+    expect(await mensajesDe(conv)).toHaveLength(1);
+  }, 60_000);
+
+  it("enviar_mensaje_panel: firma con la persona, revisa el pedido marcado y lanza los errores de la base", async () => {
+    const suyo = await pedidoConToken({ sb: ana.sb });
+    const ajeno = await pedidoConToken({ sb: bea.sb });
+    const invitada = await pedidoConToken();
+    await enTransaccion(async (c) => {
+      await encenderEn(c);
+      const conv = await sembrarConversacion({ clienteId: ana.clienteId! }, c);
+      const m1 = await sembrarMensaje({ conversacionId: conv, autor: "clienta" }, c);
+      const enviar = (args: Record<string, unknown>, quien: UsuarioPrueba = jefa) =>
+        panel<string>(
+          c,
+          "enviar_mensaje_panel",
+          { p_conversacion_id: conv, p_pedido_id: null, p_texto: "Hola", p_fotos: [], p_visto_hasta: 0, ...args },
+          quien,
+        );
+      expect((await enviar({ p_pedido_id: ajeno.id })).error).toMatch(/CHAT_PEDIDO_AJENO/);
+      expect((await enviar({ p_pedido_id: invitada.id })).error).toMatch(/CHAT_PEDIDO_AJENO/);
+      expect((await enviar({ p_pedido_id: randomUUID() })).error).toMatch(/CHAT_PEDIDO_AJENO/);
+      expect((await enviar({ p_conversacion_id: randomUUID() })).error).toMatch(/CHAT_NO_EXISTE/);
+      expect((await enviar({ p_texto: " \n " })).error).toMatch(/CHAT_MENSAJE_VACIO/);
+      expect((await enviar({ p_texto: "x".repeat(2001) })).error).toMatch(/CHAT_TEXTO_LARGO/);
+      expect((await enviar({ p_fotos: [randomUUID(), randomUUID(), randomUUID(), randomUUID()] })).error).toMatch(
+        /CHAT_FOTOS_MAXIMO/,
+      );
+      expect((await enviar({ p_fotos: [randomUUID()] })).error).toMatch(/CHAT_FOTO_VENCIDA/);
+      for (const quien of [almacen, ana]) expect((await enviar({}, quien)).error).toMatch(/ROL_INSUFICIENTE/);
+      const r = await enviar({ p_pedido_id: suyo.id, p_visto_hasta: m1 });
+      expect(r.error).toBeNull();
+      const id = Number(r.data);
+      expect((await mensajesDe(conv, c)).find((m) => m.id === id)).toMatchObject({
+        autor: "tienda",
+        personal_id: jefaId,
+        pedido_id: suyo.id,
+        acceso_id: null,
+        texto: "Hola",
+      });
+      expect(await conversacion(conv, c)).toMatchObject({
+        tienda_leyo_hasta: m1,
+        ultimo_autor: "tienda",
+        esperando_desde: null,
+      });
+      expect((await enviar({ p_texto: "Yo también" }, aux)).error).toBeNull();
+      const convInvitada = await sembrarConversacion({ pedidoId: invitada.id }, c);
+      expect((await enviar({ p_conversacion_id: convInvitada, p_pedido_id: invitada.id })).error).toBeNull();
+      expect((await enviar({ p_conversacion_id: convInvitada, p_pedido_id: suyo.id })).error).toMatch(
+        /CHAT_PEDIDO_AJENO/,
+      );
+    });
+  }, 120_000);
+
+  it("abrir_conversacion_panel: la de la cuenta (por pedido o por clienta), la de la invitada, la misma si ya existe y sus errores", async () => {
+    const suyo = await pedidoConToken({ sb: ana.sb });
+    const invitada = await pedidoConToken();
+    await enTransaccion(async (c) => {
+      await encenderEn(c);
+      const abrir = (cliente: string | null, pedido: string | null, quien: UsuarioPrueba = jefa) =>
+        panel<string>(c, "abrir_conversacion_panel", { p_cliente_id: cliente, p_pedido_id: pedido }, quien);
+      const deCuenta = (await abrir(null, suyo.id)).data!;
+      expect(deCuenta).toEqual(expect.any(String));
+      expect((await abrir(ana.clienteId!, null)).data).toBe(deCuenta);
+      expect((await abrir(ana.clienteId!, suyo.id, aux)).data).toBe(deCuenta);
+      expect(await conversacion(deCuenta, c)).toMatchObject({
+        cliente_id: ana.clienteId,
+        pedido_id: null,
+        ultimo_mensaje_en: null,
+      });
+      const deInvitada = (await abrir(null, invitada.id)).data!;
+      expect(await conversacion(deInvitada, c)).toMatchObject({ cliente_id: null, pedido_id: invitada.id });
+      expect((await abrir(null, invitada.id)).data).toBe(deInvitada);
+      expect((await abrir(bea.clienteId!, suyo.id)).error).toMatch(/CHAT_PEDIDO_AJENO/);
+      expect((await abrir(ana.clienteId!, invitada.id)).error).toMatch(/CHAT_PEDIDO_AJENO/);
+      expect((await abrir(null, randomUUID())).error).toMatch(/PEDIDO_INEXISTENTE/);
+      expect((await abrir(randomUUID(), null)).error).toMatch(/CHAT_NO_EXISTE/);
+      expect((await abrir(null, null)).error).toMatch(/CHAT_NO_EXISTE/);
+      expect((await abrir(ana.clienteId!, null, almacen)).error).toMatch(/ROL_INSUFICIENTE/);
+      await c.query("update public.pedidos set eliminado_en = now() where id = $1", [invitada.id]);
+      expect((await abrir(null, invitada.id)).error).toMatch(/PEDIDO_INEXISTENTE/);
+      // Abrir no manda nada ni encola avisos.
+      expect(await mensajesDe(deCuenta, c)).toEqual([]);
+      expect(await avisosChat(deCuenta, c)).toEqual([]);
+    });
+  }, 90_000);
+
+  it("marcar_leida_panel y resolver_conversacion_panel funcionan con la tienda apagada; un mensaje de la clienta reabre", async () => {
+    await enTransaccion(async (c) => {
+      const conv = await sembrarConversacion({ clienteId: ana.clienteId! }, c);
+      const m1 = await sembrarMensaje({ conversacionId: conv, autor: "clienta", creadoEn: hace(2) }, c);
+      const m2 = await sembrarMensaje({ conversacionId: conv, autor: "clienta", creadoEn: hace(1) }, c);
+      await fijarMarcas(
+        conv,
+        { esperando_desde: hace(2), tienda_sin_leer_desde: hace(2), ultimo_mensaje_en: hace(1), ultimo_autor: "clienta" },
+        c,
+      );
+      const marcar = (id: string, hasta: number | null) =>
+        panel(c, "marcar_leida_panel", { p_conversacion_id: id, p_hasta_id: hasta });
+      expect((await marcar(randomUUID(), 1)).error).toBeNull();
+      expect((await marcar(conv, m1)).error).toBeNull();
+      let cv = (await conversacion(conv, c))!;
+      expect(cv.tienda_leyo_hasta).toBe(m1);
+      expect(ms(cv.tienda_sin_leer_desde)).toBe(hace(1).getTime());
+      await marcar(conv, null);
+      expect((await conversacion(conv, c))!.tienda_leyo_hasta).toBe(m1);
+      await marcar(conv, 999_999_999_999);
+      cv = (await conversacion(conv, c))!;
+      expect(cv).toMatchObject({ tienda_leyo_hasta: m2, tienda_sin_leer_desde: null, clienta_leyo_hasta: 0 });
+      // Leer no es contestar.
+      expect(ms(cv.esperando_desde)).toBe(hace(2).getTime());
+
+      const resolver = (id: string, quien: UsuarioPrueba = jefa) =>
+        panel(c, "resolver_conversacion_panel", { p_conversacion_id: id }, quien);
+      expect((await resolver(randomUUID())).error).toMatch(/CHAT_NO_EXISTE/);
+      expect((await resolver(conv, almacen)).error).toMatch(/ROL_INSUFICIENTE/);
+      expect((await resolver(conv)).error).toBeNull();
+      cv = (await conversacion(conv, c))!;
+      expect(cv).toMatchObject({ estado: "resuelta", resuelta_por: jefaId, esperando_desde: null });
+      expect(cv.resuelta_en).not.toBeNull();
+      // Ya resuelta, no cambia: sigue con la primera que la resolvió.
+      expect((await resolver(conv, aux)).error).toBeNull();
+      expect((await conversacion(conv, c))!.resuelta_por).toBe(jefaId);
+
+      const r = await rpcEn<{ ok: boolean }>(c, "postgres", "_chat_registrar_mensaje", {
+        p_conversacion_id: conv,
+        p_autor: "clienta",
+        p_personal_id: null,
+        p_acceso_id: null,
+        p_pedido_id: null,
+        p_texto: "Otra pregunta",
+        p_fotos: [],
+        p_visto_hasta: 0,
+      });
+      expect(r.data?.ok).toBe(true);
+      expect(await conversacion(conv, c)).toMatchObject({ estado: "abierta", resuelta_en: null, resuelta_por: null });
+    });
+  }, 60_000);
+
+  it("autorizar_foto_panel y registrar_foto_panel: tipo, tamaño, sin cuota diaria, archivo del depósito y tope de 50", async () => {
+    await enTransaccion(async (c) => {
+      await encenderEn(c);
+      // La cuota de las clientas, llena: a la tienda no le aplica.
+      await c.query(
+        `insert into public.rate_limits (clave, ventana_inicio, conteo)
+         values ('chat_fotos:global', to_timestamp(floor(extract(epoch from now()) / 86400) * 86400), 200)
+         on conflict (clave, ventana_inicio) do update set conteo = 200`,
+      );
+      const conv = await sembrarConversacion({ clienteId: ana.clienteId! }, c);
+      const autorizar = (args: Record<string, unknown>, quien: UsuarioPrueba = jefa) =>
+        panel<string>(
+          c,
+          "autorizar_foto_panel",
+          { p_conversacion_id: conv, p_mime: "image/jpeg", p_tamano: 1000, ...args },
+          quien,
+        );
+      for (const malo of [{ p_mime: "image/gif" }, { p_mime: null }, { p_tamano: 0 }, { p_tamano: 5_242_881 }]) {
+        expect((await autorizar(malo)).error).toMatch(/CHAT_FOTO_INVALIDA/);
+      }
+      expect((await autorizar({ p_conversacion_id: randomUUID() })).error).toMatch(/CHAT_NO_EXISTE/);
+      expect((await autorizar({}, almacen)).error).toMatch(/ROL_INSUFICIENTE/);
+
+      const foto = await subirFotoPanel({ personal: jefa, conversacionId: conv, mime: "image/webp" }, c);
+      expect(foto.ruta).toMatch(RUTA_FOTO);
+      const {
+        rows: [f],
+      } = await c.query(
+        "select sha256, tamano_bytes, mime, subida_por, personal_id, mensaje_id from public.mensajes_fotos where id = $1",
+        [foto.fotoId],
+      );
+      expect(f).toEqual({
+        sha256: foto.sha256,
+        tamano_bytes: 28,
+        mime: "image/webp",
+        subida_por: "tienda",
+        personal_id: jefaId,
+        mensaje_id: null,
+      });
+
+      const ruta2 = (await autorizar({})).data!;
+      const sha = "b".repeat(64);
+      const registrar = (ruta: string, s: string | null) =>
+        panel<string>(c, "registrar_foto_panel", { p_conversacion_id: conv, p_ruta: ruta, p_sha256: s });
+      expect((await registrar(ruta2, "x")).error).toMatch(/CHAT_FOTO_INVALIDA/);
+      expect((await registrar(`${conv}/${randomUUID()}.jpg`, sha)).error).toMatch(/CHAT_FOTO_VENCIDA/);
+      // Sin el archivo en el depósito.
+      expect((await registrar(ruta2, sha)).error).toMatch(/CHAT_FOTO_INVALIDA/);
+      // La clienta no confirma una foto de la tienda.
+      const deLaClienta = await rpcEn(c, "servidor", "registrar_foto_clienta", {
+        ...accesoChat({ numero: null, authUid: ana.userId }),
+        p_ruta: ruta2,
+        p_sha256: sha,
+      });
+      expect(deLaClienta.data).toEqual({ ok: false, error: "CHAT_FOTO_VENCIDA" });
+
+      const enviado = await panel(c, "enviar_mensaje_panel", {
+        p_conversacion_id: conv,
+        p_pedido_id: null,
+        p_texto: "",
+        p_fotos: [foto.fotoId],
+        p_visto_hasta: 0,
+      });
+      expect(enviado.error).toBeNull();
+      // Tope: la mandada, la de ruta2 y 48 más son 50 vivas.
+      await c.query(
+        `insert into public.mensajes_fotos (conversacion_id, ruta, mime, tamano_bytes, subida_por)
+         select cv.id, cv.id::text || '/' || gen_random_uuid() || '.jpg', 'image/jpeg', 5242880, 'tienda'
+           from public.conversaciones cv, generate_series(1, 48)
+          where cv.id = $1::uuid`,
+        [conv],
+      );
+      expect((await autorizar({})).error).toMatch(/CHAT_FOTOS_TOPE/);
+    });
+  }, 90_000);
+
+  it("bandeja_mensajes_panel: filtros, orden, páginas y búsqueda por nombre, correo y número; nombre, pedido, extracto y fotos", async () => {
+    const suyo = await pedidoConToken({ sb: ana.sb });
+    const invitada = await pedidoConToken();
+    const sinNombre = await pedidoConToken();
+    const sinMensajes = await pedidoConToken();
+    await enTransaccion(async (c) => {
+      const marca = `zq${randomUUID().replace(/-/g, "").slice(0, 10)}`;
+      await c.query("update public.clientes set nombre = $2 where id = $1", [ana.clienteId, `Ana ${marca} Pérez`]);
+      await c.query("update public.clientes set nombre = $2 where id = $1", [bea.clienteId, `Bea ${marca}`]);
+      const destinatario = (id: string, nombre: string) =>
+        c.query(
+          `update public.pedidos
+              set direccion_envio = coalesce(direccion_envio, '{}'::jsonb) || jsonb_build_object('nombre_destinatario', $2::text)
+            where id = $1`,
+          [id, nombre],
+        );
+      await destinatario(invitada.id, `Bety ${marca}`);
+      await destinatario(sinNombre.id, "  ");
+      await destinatario(sinMensajes.id, `Vacía ${marca}`);
+      await c.query("update public.pedidos set email = $2 where id = $1", [sinNombre.id, `${marca}.sin@saskesita.test`]);
+
+      // A: cuenta de Ana, sin contestar desde hace 3 h; su último mensaje es solo de 2 fotos.
+      const a = await sembrarConversacion({ clienteId: ana.clienteId! }, c);
+      await sembrarMensaje({ conversacionId: a, autor: "clienta", texto: "Hola", creadoEn: hace(5) }, c);
+      await sembrarMensaje(
+        { conversacionId: a, autor: "tienda", texto: "Dime", pedidoId: suyo.id, personalId: jefaId, creadoEn: hace(4) },
+        c,
+      );
+      const a3 = await sembrarMensaje({ conversacionId: a, autor: "clienta", texto: "", creadoEn: hace(3) }, c);
+      await sembrarFoto({ conversacionId: a, mensajeId: a3 }, c);
+      await sembrarFoto({ conversacionId: a, mensajeId: a3 }, c);
+      await fijarMarcas(
+        a,
+        { esperando_desde: hace(3), ultimo_mensaje_en: hace(3), ultimo_autor: "clienta", tienda_sin_leer_desde: hace(3) },
+        c,
+      );
+      // B: invitada «Bety», sin contestar desde hace 6 h, con un texto de 90 caracteres.
+      const b = await sembrarConversacion({ pedidoId: invitada.id }, c);
+      await sembrarMensaje({ conversacionId: b, autor: "clienta", texto: "Á".repeat(90), creadoEn: hace(6) }, c);
+      await fijarMarcas(b, { esperando_desde: hace(6), ultimo_mensaje_en: hace(6), ultimo_autor: "clienta" }, c);
+      // C: invitada sin nombre, contestada hace 1 h.
+      const cc = await sembrarConversacion({ pedidoId: sinNombre.id }, c);
+      await sembrarMensaje(
+        { conversacionId: cc, autor: "tienda", texto: "Listo", personalId: jefaId, creadoEn: hace(1) },
+        c,
+      );
+      await fijarMarcas(cc, { ultimo_mensaje_en: hace(1), ultimo_autor: "tienda" }, c);
+      // D: cuenta de Bea, resuelta, último mensaje hace 2 h.
+      const d = await sembrarConversacion({ clienteId: bea.clienteId! }, c);
+      await sembrarMensaje({ conversacionId: d, autor: "clienta", texto: "Gracias", creadoEn: hace(2) }, c);
+      await fijarMarcas(d, { estado: "resuelta", ultimo_mensaje_en: hace(2), ultimo_autor: "clienta" }, c);
+      // E: sin mensajes; no sale.
+      await sembrarConversacion({ pedidoId: sinMensajes.id }, c);
+
+      const bandeja = async (
+        filtro: string | null,
+        q: string | null,
+        pagina: number | null = 1,
+        quien: UsuarioPrueba = jefa,
+      ) => {
+        const r = await panel<{ total: number; filas: Record<string, unknown>[] }>(
+          c,
+          "bandeja_mensajes_panel",
+          { p_filtro: filtro, p_q: q, p_pagina: pagina },
+          quien,
+        );
+        if (r.error) throw new Error(r.error);
+        return r.data!;
+      };
+      const ids = (x: { filas: Record<string, unknown>[] }) => x.filas.map((f) => f.id);
+
+      const todas = await bandeja("todas", marca);
+      expect(todas.total).toBe(4);
+      expect(ids(todas)).toEqual([b, a, cc, d]);
+      expect(ids(await bandeja(null, marca))).toEqual([b, a, cc, d]);
+      expect(ids(await bandeja("otra_cosa", marca))).toEqual([b, a, cc, d]);
+      expect(ids(await bandeja("sin_contestar", marca))).toEqual([b, a]);
+      expect(ids(await bandeja("resueltas", marca))).toEqual([d]);
+      expect(await bandeja("todas", marca, 2)).toEqual({ total: 4, filas: [] });
+      expect(ids(await bandeja("todas", marca, 0))).toEqual([b, a, cc, d]);
+      expect(ids(await bandeja("todas", marca, null))).toEqual([b, a, cc, d]);
+      expect((await bandeja("todas", marca, 1, aux)).total).toBe(4);
+
+      const fila = (id: string) => todas.filas.find((f) => f.id === id)!;
+      expect(fila(a)).toEqual({
+        id: a,
+        nombre: `Ana ${marca} Pérez`,
+        invitada: false,
+        pedido_numero: suyo.numero,
+        extracto: "",
+        fotos: 2,
+        ultimo_autor: "clienta",
+        ultimo_mensaje_en: expect.any(String),
+        esperando_desde: expect.any(String),
+        sin_leer: true,
+        estado: "abierta",
+      });
+      expect(ms(fila(a).esperando_desde as string)).toBe(hace(3).getTime());
+      expect(fila(b)).toMatchObject({
+        nombre: `Bety ${marca}`,
+        invitada: true,
+        pedido_numero: invitada.numero,
+        extracto: "Á".repeat(80),
+        fotos: 0,
+        sin_leer: false,
+      });
+      expect(fila(cc)).toMatchObject({
+        nombre: null,
+        invitada: true,
+        pedido_numero: sinNombre.numero,
+        extracto: "Listo",
+        ultimo_autor: "tienda",
+        esperando_desde: null,
+      });
+      expect(fila(d)).toMatchObject({ nombre: `Bea ${marca}`, estado: "resuelta", pedido_numero: null });
+
+      // Búsqueda: sin acentos ni mayúsculas y por el principio de cada palabra; correo; número.
+      expect(ids(await bandeja("todas", `PÉREZ ${marca}`))).toEqual([a]);
+      expect(ids(await bandeja("todas", `${marca}.sin`))).toEqual([cc]);
+      expect(ids(await bandeja("todas", `bet ${marca.slice(0, 7)}`))).toEqual([b]);
+      expect(ids(await bandeja("todas", suyo.numero))).toEqual([a]);
+      expect(ids(await bandeja("todas", invitada.numero.toLowerCase().replace("-", "")))).toEqual([b]);
+      expect(ids(await bandeja("todas", ` ${invitada.numero} `))).toEqual([b]);
+
+      for (const quien of [almacen, ana]) {
+        const r = await panel(c, "bandeja_mensajes_panel", { p_filtro: "todas", p_q: null, p_pagina: 1 }, quien);
+        expect(r.error).toMatch(/ROL_INSUFICIENTE/);
+      }
+    });
+  }, 120_000);
+
+  it("conversacion_panel: la clienta, sus pedidos, los mensajes con el nombre del personal y las páginas; CHAT_NO_EXISTE", async () => {
+    const p1 = await pedidoConToken({ sb: ana.sb });
+    const invitada = await pedidoConToken();
+    await enTransaccion(async (c) => {
+      const conv = await sembrarConversacion({ clienteId: ana.clienteId! }, c);
+      const m1 = await sembrarMensaje({ conversacionId: conv, autor: "clienta", texto: "Hola", pedidoId: p1.id }, c);
+      const m2 = await sembrarMensaje(
+        { conversacionId: conv, autor: "tienda", texto: "Hola, Ana", personalId: jefaId },
+        c,
+      );
+      const f = await sembrarFoto({ conversacionId: conv, mensajeId: m2, subidaPor: "tienda" }, c);
+      await fijarMarcas(
+        conv,
+        { estado: "resuelta", ultimo_mensaje_en: new Date(AHORA), ultimo_autor: "tienda", tienda_leyo_hasta: m1 },
+        c,
+      );
+      await c.query("update public.conversaciones set resuelta_en = now(), resuelta_por = $2 where id = $1", [
+        conv,
+        jefaId,
+      ]);
+      const {
+        rows: [cl],
+      } = await c.query(
+        "select nullif(btrim(nombre), '') as nombre, email, telefono from public.clientes where id = $1",
+        [ana.clienteId],
+      );
+      const r = await panel<Record<string, unknown>>(
+        c,
+        "conversacion_panel",
+        { p_id: conv, p_desde_id: null, p_antes_id: null },
+        aux,
+      );
+      expect(r.error).toBeNull();
+      expect(r.data).toEqual({
+        conversacion: {
+          id: conv,
+          estado: "resuelta",
+          resuelta_en: expect.any(String),
+          resuelta_por_nombre: jefaNombre,
+          creada_en: expect.any(String),
+          ultimo_mensaje_en: expect.any(String),
+          ultimo_autor: "tienda",
+          esperando_desde: null,
+          sin_leer: false,
+          tienda_leyo_hasta: m1,
+          fotos_usadas: 1,
+        },
+        clienta: { ...cl, cliente_id: ana.clienteId, invitada: false },
+        pedidos: expect.arrayContaining([
+          { id: p1.id, numero: p1.numero, estado: expect.any(String), creado_en: expect.any(String) },
+        ]),
+        mensajes: [
+          {
+            id: m1,
+            autor: "clienta",
+            personal_nombre: null,
+            texto: "Hola",
+            creado_en: expect.any(String),
+            pedido_id: p1.id,
+            pedido_numero: p1.numero,
+            fotos: [],
+          },
+          {
+            id: m2,
+            autor: "tienda",
+            personal_nombre: jefaNombre,
+            texto: "Hola, Ana",
+            creado_en: expect.any(String),
+            pedido_id: null,
+            pedido_numero: null,
+            fotos: [f.id],
+          },
+        ],
+        hay_anteriores: false,
+      });
+      const pedidos = (r.data as { pedidos: { creado_en: string }[] }).pedidos;
+      expect(pedidos.length).toBeLessThanOrEqual(10);
+      const tiempos = pedidos.map((p) => ms(p.creado_en)!);
+      expect(tiempos).toEqual([...tiempos].sort((x, y) => y - x));
+
+      // La invitada: quien recibe, el correo y el teléfono del pedido, y solo su pedido.
+      const convInv = await sembrarConversacion({ pedidoId: invitada.id }, c);
+      const {
+        rows: [pi],
+      } = await c.query(
+        `select nullif(btrim(direccion_envio->>'nombre_destinatario'), '') as nombre, email, telefono, numero,
+                estado::text as estado
+           from public.pedidos where id = $1`,
+        [invitada.id],
+      );
+      const ri = (await panel<Record<string, unknown>>(c, "conversacion_panel", { p_id: convInv })).data!;
+      expect(ri.clienta).toEqual({
+        nombre: pi.nombre,
+        email: pi.email,
+        telefono: pi.telefono,
+        cliente_id: null,
+        invitada: true,
+      });
+      expect(ri.pedidos).toEqual([
+        { id: invitada.id, numero: pi.numero, estado: pi.estado, creado_en: expect.any(String) },
+      ]);
+      expect(ri.mensajes).toEqual([]);
+
+      // Páginas de 50, como mensajes_clienta.
+      await c.query(
+        `insert into public.mensajes (conversacion_id, autor, texto)
+         select $1, 'clienta', 'Mensaje ' || g from generate_series(1, 60) g`,
+        [convInv],
+      );
+      const todos = (await mensajesDe(convInv, c)).map((m) => m.id);
+      const pag = async (args: Record<string, unknown>) => {
+        const x = (
+          await panel<{ mensajes: { id: number }[]; hay_anteriores: boolean }>(c, "conversacion_panel", {
+            p_id: convInv,
+            ...args,
+          })
+        ).data!;
+        return { ids: x.mensajes.map((m) => m.id), hay: x.hay_anteriores };
+      };
+      expect(await pag({})).toEqual({ ids: todos.slice(10), hay: true });
+      expect(await pag({ p_antes_id: todos[10] })).toEqual({ ids: todos.slice(0, 10), hay: false });
+      expect(await pag({ p_desde_id: todos[49], p_antes_id: todos[1] })).toEqual({ ids: todos.slice(50), hay: false });
+
+      expect((await panel(c, "conversacion_panel", { p_id: randomUUID() })).error).toMatch(/CHAT_NO_EXISTE/);
+      expect((await panel(c, "conversacion_panel", { p_id: conv }, almacen)).error).toMatch(/ROL_INSUFICIENTE/);
+    });
+  }, 120_000);
+
+  it("mensajes_de_pedido_panel: de cuenta, los marcados con ese pedido; de invitada, todos; del más nuevo al más viejo, de 1 a 20", async () => {
+    const p1 = await pedidoConToken({ sb: ana.sb });
+    const p2 = await pedidoConToken({ sb: ana.sb });
+    const invitada = await pedidoConToken();
+    await enTransaccion(async (c) => {
+      const leer = (pedido: string, limite: number | null = null, quien: UsuarioPrueba = jefa) =>
+        panel<{ conversacion_id: string | null; mensajes: { id: number }[] }>(
+          c,
+          "mensajes_de_pedido_panel",
+          { p_pedido_id: pedido, p_limite: limite },
+          quien,
+        );
+      const vacio = { conversacion_id: null, mensajes: [] };
+      expect((await leer(p1.id)).data).toEqual(vacio);
+      expect((await leer(randomUUID())).data).toEqual(vacio);
+      expect((await leer(invitada.id)).data).toEqual(vacio);
+
+      const conv = await sembrarConversacion({ clienteId: ana.clienteId! }, c);
+      const a = await sembrarMensaje(
+        { conversacionId: conv, autor: "clienta", texto: "Sobre el primero", pedidoId: p1.id },
+        c,
+      );
+      const b = await sembrarMensaje(
+        { conversacionId: conv, autor: "tienda", texto: "Ya va", pedidoId: p1.id, personalId: jefaId },
+        c,
+      );
+      await sembrarFoto({ conversacionId: conv, mensajeId: b, subidaPor: "tienda" }, c);
+      await sembrarMensaje({ conversacionId: conv, autor: "clienta", texto: "Sobre el segundo", pedidoId: p2.id }, c);
+      await sembrarMensaje({ conversacionId: conv, autor: "clienta", texto: "Sin pedido" }, c);
+      expect((await leer(p1.id)).data).toEqual({
+        conversacion_id: conv,
+        mensajes: [
+          { id: b, autor: "tienda", personal_nombre: jefaNombre, texto: "Ya va", creado_en: expect.any(String), fotos: 1 },
+          {
+            id: a,
+            autor: "clienta",
+            personal_nombre: null,
+            texto: "Sobre el primero",
+            creado_en: expect.any(String),
+            fotos: 0,
+          },
+        ],
+      });
+      const idsDe = async (pedido: string, limite: number | null) =>
+        (await leer(pedido, limite)).data!.mensajes.map((m) => m.id);
+      expect(await idsDe(p1.id, 1)).toEqual([b]);
+      expect(await idsDe(p1.id, 0)).toEqual([b]);
+
+      const convInv = await sembrarConversacion({ pedidoId: invitada.id }, c);
+      await c.query(
+        `insert into public.mensajes (conversacion_id, autor, texto)
+         select $1, 'clienta', 'Mensaje ' || g from generate_series(1, 25) g`,
+        [convInv],
+      );
+      const todos = (await mensajesDe(convInv, c)).map((m) => m.id).reverse();
+      expect(await idsDe(invitada.id, null)).toEqual(todos.slice(0, 5));
+      expect(await idsDe(invitada.id, 50)).toEqual(todos.slice(0, 20));
+      expect((await leer(p1.id, null, almacen)).error).toMatch(/ROL_INSUFICIENTE/);
+    });
+  }, 120_000);
 });

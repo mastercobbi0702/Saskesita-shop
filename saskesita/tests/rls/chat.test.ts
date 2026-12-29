@@ -244,3 +244,88 @@ describe.skipIf(!HAY_DB)("RLS · chat (0053): las seis de la clienta (P1·T3)", 
     expect(r.data).toEqual({ ok: false, error: "CHAT_NO_DISPONIBLE" });
   }, 60_000);
 });
+
+/** Las nueve del personal (5.2, 14 a 22), en el orden de la tabla. */
+const FUNCIONES_PERSONAL = [
+  "public.bandeja_mensajes_panel(text,text,integer)",
+  "public.conversacion_panel(uuid,bigint,bigint)",
+  "public.enviar_mensaje_panel(uuid,uuid,text,uuid[],bigint)",
+  "public.abrir_conversacion_panel(uuid,uuid)",
+  "public.marcar_leida_panel(uuid,bigint)",
+  "public.resolver_conversacion_panel(uuid)",
+  "public.autorizar_foto_panel(uuid,text,integer)",
+  "public.registrar_foto_panel(uuid,text,text)",
+  "public.mensajes_de_pedido_panel(uuid,integer)",
+];
+const LECTURAS_PERSONAL = new Set([
+  "public.bandeja_mensajes_panel(text,text,integer)",
+  "public.conversacion_panel(uuid,bigint,bigint)",
+  "public.mensajes_de_pedido_panel(uuid,integer)",
+]);
+
+describe.skipIf(!HAY_DB)("RLS · chat (0053): las nueve del personal y las internas (P1·T4)", () => {
+  let jefa: UsuarioPrueba;
+  let aux: UsuarioPrueba;
+  let almacen: UsuarioPrueba;
+  let ana: UsuarioPrueba;
+
+  beforeAll(async () => {
+    [jefa, aux, almacen, ana] = await Promise.all([
+      crearAdmin(),
+      crearAdmin("auxiliar"),
+      crearAdmin("almacen"),
+      crearUsuario(),
+    ]);
+  }, 60_000);
+
+  afterAll(async () => {
+    await limpiarTodo();
+  }, 120_000);
+
+  it("authenticated las ejecuta (revisan el rol adentro); anon y el service role no; security definer y search_path vacío", async () => {
+    expect(await atributos(FUNCIONES_PERSONAL)).toEqual(
+      FUNCIONES_PERSONAL.map((firma) => ({
+        firma,
+        definer: true,
+        vol: LECTURAS_PERSONAL.has(firma) ? "s" : "v",
+        config: ['search_path=""'],
+        anon: false,
+        autenticada: true,
+        servidor: false,
+      })),
+    );
+  });
+
+  it("las siete internas no las ejecuta nadie, ni el service role", async () => {
+    const internas = [
+      "public._mensajes_inmutables()",
+      "public._chat_texto(text)",
+      "public._chat_crear_conversacion(uuid,uuid)",
+      "public._chat_conversacion_clienta(text,text,uuid,boolean)",
+      "public._chat_fotos_vivas(uuid)",
+      "public._chat_sin_leer_desde(uuid,text,bigint)",
+      "public._chat_registrar_mensaje(uuid,text,uuid,uuid,uuid,text,uuid[],bigint)",
+    ];
+    const filas = await atributos(internas);
+    expect(filas.map((f) => [f.firma, f.anon, f.autenticada, f.servidor])).toEqual(
+      internas.map((firma) => [firma, false, false, false]),
+    );
+  });
+
+  it("por la API: anon y el service role reciben permission denied; la clienta y el almacén, ROL_INSUFICIENTE; la administradora y la auxiliar leen", async () => {
+    const args = { p_filtro: "todas", p_q: null, p_pagina: 1 };
+    for (const sb of [anonimo(), admin()]) {
+      const r = await sb.rpc("bandeja_mensajes_panel", args);
+      expect(r.error?.message ?? "").toMatch(/permission denied/i);
+    }
+    for (const quien of [ana, almacen]) {
+      const r = await quien.sb.rpc("bandeja_mensajes_panel", args);
+      expect(r.error?.message ?? "").toMatch(/ROL_INSUFICIENTE/);
+    }
+    for (const quien of [jefa, aux]) {
+      const r = await quien.sb.rpc("bandeja_mensajes_panel", args);
+      expect(r.error, r.error?.message).toBeNull();
+      expect(r.data).toEqual({ total: expect.any(Number), filas: expect.any(Array) });
+    }
+  }, 60_000);
+});

@@ -14,7 +14,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { Client } from "pg";
 import type { Database } from "@/types/supabase";
-import { admin } from "./clientes";
+import { admin, type UsuarioPrueba } from "./clientes";
 import { comoPostgres, comoServicio, comoUsuario, consultaPg } from "./pedido-confiable";
 
 type Tablas = Database["public"]["Tables"];
@@ -322,4 +322,37 @@ export async function subirFotoClienta(
   );
   if (!r.ok || !r.foto_id) throw new Error(`registrar_foto_clienta: ${r.error}`);
   return { fotoId: r.foto_id, ruta: a.ruta, sha256 };
+}
+
+// P1·T4
+/**
+ * autorizar_foto_panel y registrar_foto_panel con la sesión de `personal`; sube con el service
+ * role. Con `c`, las dos corren en esa transacción como `personal` (la tienda encendida con
+ * `encenderEn`); sin `c`, por la API con `personal.sb`.
+ */
+export async function subirFotoPanel(
+  o: {
+    personal: UsuarioPrueba;
+    conversacionId: string;
+    mime?: MimeFoto;
+    bytes?: Buffer;
+  },
+  c?: Client,
+): Promise<{ fotoId: string; ruta: string; sha256: string }> {
+  const mime = o.mime ?? "image/jpeg";
+  const bytes = o.bytes ?? bytesFoto(mime);
+  const quien: QuienLlama = { userId: o.personal.userId };
+  const ruta = await llamarChat<string>(c, quien, o.personal.sb, "autorizar_foto_panel", {
+    p_conversacion_id: o.conversacionId,
+    p_mime: mime,
+    p_tamano: bytes.length,
+  });
+  await subirAlDeposito(ruta, bytes, mime);
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  const fotoId = await llamarChat<string>(c, quien, o.personal.sb, "registrar_foto_panel", {
+    p_conversacion_id: o.conversacionId,
+    p_ruta: ruta,
+    p_sha256: sha256,
+  });
+  return { fotoId, ruta, sha256 };
 }
