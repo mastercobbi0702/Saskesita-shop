@@ -42,6 +42,7 @@ describe("colas, tarjetas y roles", () => {
     expect(colasVisibles("administradora")).toEqual(TODAS);
     expect(colasVisibles("auxiliar")).toEqual([
       "comprobantes",
+      "mensajes_sin_contestar",
       "pagos_tardios",
       "cancelaciones_clienta",
       "contra_entrega",
@@ -56,6 +57,23 @@ describe("colas, tarjetas y roles", () => {
     ]);
     // El almacén no entra a Preventas mientras el usuario no lo decida: solo su inventario.
     expect(colasVisibles("almacen")).toEqual(["stock_bajo", "avisame"]);
+  });
+
+  it("Mensajes sin contestar (0053, D8): segunda tarjeta y segunda cola; la sección es de la administradora y la auxiliar", () => {
+    expect(TARJETAS[1]).toEqual({
+      clave: "mensajes",
+      titulo: "Mensajes sin contestar",
+      accion: "Ver",
+      colas: ["mensajes_sin_contestar"],
+    });
+    expect(TODAS.slice(0, 2)).toEqual(["comprobantes", "mensajes_sin_contestar"]);
+    expect(COLAS.mensajes_sin_contestar).toMatchObject({
+      seccion: "mensajes",
+      href: "/panel/mensajes?filtro=sin_contestar",
+      caso: "conversacion",
+    });
+    expect(COLAS.mensajes_sin_contestar.parte(3)).toBe("3 sin contestar");
+    expect(PERMISOS_POR_SECCION.mensajes).toEqual(["administradora", "auxiliar"]);
   });
 });
 

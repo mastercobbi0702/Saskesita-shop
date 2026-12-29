@@ -10,6 +10,7 @@ import { formatearInstante } from "@/lib/fechas";
 
 export type ClaveCola =
   | "comprobantes"
+  | "mensajes_sin_contestar"
   | "pagos_tardios"
   | "cancelaciones_clienta"
   | "contra_entrega"
@@ -67,7 +68,7 @@ interface DefCola {
   parte: (n: number) => string;
   href: string;
   /** A qué apunta el caso más viejo. */
-  caso: "pedido" | "producto";
+  caso: "pedido" | "producto" | "conversacion";
   /** Cómo se lee `caso.vence`; sin esto el caso dice su antigüedad. */
   vence?: string;
 }
@@ -88,6 +89,12 @@ export const COLAS: Record<ClaveCola, DefCola> = {
     parte: (n) => pl(n, "ronda por revisar", "rondas por revisar"),
     href: "/panel/validacion-pagos/rapida",
     caso: "pedido",
+  },
+  mensajes_sin_contestar: {
+    seccion: "mensajes",
+    parte: (n) => `${n} sin contestar`,
+    href: "/panel/mensajes?filtro=sin_contestar",
+    caso: "conversacion",
   },
   pagos_tardios: {
     seccion: "validacion_pagos",
@@ -232,6 +239,7 @@ export interface DefTarjeta {
 /** Orden fijo de la maqueta (spec §1; Anexo A agrega cancelaciones, devoluciones, reclamaciones y enviados). */
 export const TARJETAS: DefTarjeta[] = [
   { clave: "comprobantes", titulo: "Comprobantes por revisar", accion: "Revisar", colas: ["comprobantes"] },
+  { clave: "mensajes", titulo: "Mensajes sin contestar", accion: "Ver", colas: ["mensajes_sin_contestar"] },
   { clave: "pagos_tardios", titulo: "Pagos tardíos por decidir", accion: "Decidir", colas: ["pagos_tardios"] },
   { clave: "cancelaciones", titulo: "La clienta canceló: no enviar", accion: "Ver", colas: ["cancelaciones_clienta"] },
   { clave: "contra_entrega", titulo: "Contra entregas por coordinar", accion: "Ver", colas: ["contra_entrega"] },

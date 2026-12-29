@@ -24,6 +24,7 @@ export type Seccion =
   | "reembolsos"
   | "preventas"
   | "portada"
+  | "mensajes"
   | "seguridad";
 
 /**
@@ -50,6 +51,7 @@ export const PERMISOS_POR_SECCION: Record<Seccion, Rol[]> = {
   // panel-hoy §2 pone Preventas en la barra del almacén: decisión abierta del usuario, no se toma aquí.
   preventas: ["administradora", "auxiliar"],
   portada: ["administradora"],
+  mensajes: ["administradora", "auxiliar"],
   seguridad: ["administradora"],
 };
 

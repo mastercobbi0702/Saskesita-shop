@@ -280,4 +280,35 @@ describe.skipIf(!HAY_DB)("tareas_hoy(): las colas sin prueba de conteo (B7 T6)",
       expect(de(await tareas(c, aux.userId), "stock_bajo")).toBeUndefined();
     });
   }, 60_000);
+
+  it("mensajes sin contestar (0053): cuenta la que espera respuesta; la contestada, la que solo está sin leer y la resuelta no", async () => {
+    await enTransaccion(async (c) => {
+      await c.query("set transaction isolation level repeatable read");
+      const antes = await tareas(c, jefa.userId);
+      const antesAux = await tareas(c, aux.userId);
+      const sembrar = async (
+        sufijo: string,
+        o: { esperando: string | null; sinLeer: string | null; estado: "abierta" | "resuelta"; autor: "clienta" | "tienda" },
+      ) => {
+        const { rows: cl } = await c.query<{ id: string }>(
+          "insert into public.clientes (nombre, email) values ('QA Hoy', $1) returning id",
+          [`${MARCA}-colas-chat-${sufijo}@saskesita.test`],
+        );
+        await c.query(
+          `insert into public.conversaciones (cliente_id, estado, esperando_desde, tienda_sin_leer_desde,
+                                              ultimo_mensaje_en, ultimo_autor)
+           values ($1, $2, $3::timestamptz, $4::timestamptz, now(), $5)`,
+          [cl[0].id, o.estado, o.esperando, o.sinLeer, o.autor],
+        );
+      };
+      await sembrar("espera", { esperando: hace(2), sinLeer: hace(2), estado: "abierta", autor: "clienta" }); // cuenta
+      await sembrar("contestada", { esperando: null, sinLeer: null, estado: "abierta", autor: "tienda" });
+      await sembrar("sin-leer", { esperando: null, sinLeer: hace(3), estado: "abierta", autor: "tienda" }); // contestó sin leer
+      await sembrar("resuelta", { esperando: null, sinLeer: null, estado: "resuelta", autor: "clienta" });
+
+      expect(subio(antes, await tareas(c, jefa.userId), "mensajes_sin_contestar")).toEqual({ total: 1, rojos: 0, ambar: 0 });
+      expect(subio(antesAux, await tareas(c, aux.userId), "mensajes_sin_contestar").total).toBe(1);
+      expect(de(await tareas(c, almacen.userId), "mensajes_sin_contestar")).toBeUndefined();
+    });
+  }, 60_000);
 });
