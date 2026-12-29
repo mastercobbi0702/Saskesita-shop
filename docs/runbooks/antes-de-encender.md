@@ -3254,7 +3254,7 @@ Las referencias son del documento legal `docs/legal/2026-12-16-textos-legales-pa
   «Menos de 3 días»: la fila se borra entre 24 y 48 h después de autorizar la foto (6.1), y el archivo con el cron siguiente de las 07:00 UTC; el peor caso es de unas 68 h. «Si pides cancelar tu cuenta» sigue al renglón de la cuenta (`:749`): la tienda web no tiene un botón para borrarla (sección 12). Con la cuenta se va solo su conversación (`conversaciones.cliente_id`, `on delete cascade`). Los pedidos hechos sin cuenta no son de la cuenta (`pedidos.cliente_id` vacío, 4.2), así que su conversación sigue con su enlace y se borra mensaje por mensaje, a los 12 meses.
 
   «Copiamos su texto»: es la nota que llena `notaDeMensaje` (7.4). La guardan las constancias de cancelación y de devolución (17.3), la bitácora `PEDIR_ENVIO_EXISTENCIA` de «que le manden lo de existencia» (17.1) y la bitácora `CLIENTA_ESCRIBIO` de «Me escribió a tiempo» (`0047_pagos_comprobantes.sql:284-286`; 17.4). El número es el `mensaje_id`: va en la constancia o, en «Me escribió a tiempo», dentro de la nota («n.º 123»).
-- **Aviso simplificado junto a la caja:** `src/components/legal/AvisoSimplificado.tsx:9-16` suma `mensajes`:
+- **Aviso simplificado junto a la caja:** `src/components/legal/AvisoSimplificado.tsx:16-17` (`TEXTOS.mensajes`, ya en el código desde la parte 3 del chat) suma `mensajes`:
   > Tus mensajes y fotos solo los ve la tienda; los usamos para atenderte y cada uno se borra 12 meses después de enviarse, como explica nuestro
 
 **Términos y políticas que nombran WhatsApp como canal después de comprar.**
@@ -3269,7 +3269,7 @@ Las referencias son del documento legal `docs/legal/2026-12-16-textos-legales-pa
   - **T&C 14.4** (`:309`), en lugar de su texto de hoy:
     > Un mensaje nuestro por WhatsApp o por los mensajes de la tienda web no arranca ningún plazo para ti: tus plazos siempre cuentan desde nuestro correo (cláusula 14.2). Tus mensajes sí cuentan como aviso: la fecha y hora de tu mensaje es la de tu aviso o tu solicitud.
   - **Política 1.2** (`:350`): el mismo cambio que la T&C 8.2. La **1.4** (`:354`) acuerda por WhatsApp la entrega en persona: se queda, salvo que el abogado diga otra cosa.
-  - **Política 3.3** (`:384`) y **T&C 9.4** (`:245`), la bonificación: «Pídela con un mensaje desde «Mi pedido», por correo o por WhatsApp: …». Los correos la copian sin parafrasear (13.3, filas 10 y 11; `componer.ts:330`, `dinero.ts:102`, `src/lib/legales/politica-fase3.ts:76`): no cambian hasta su versión (R12).
+  - **Política 3.3** (`:384`) y **T&C 9.4** (`:245`), la bonificación: «Pídela con un mensaje desde «Mi pedido», por correo o por WhatsApp: …». Los correos la copian sin parafrasear (13.3, filas 10 y 11; `componer.ts:334`, `dinero.ts:102`, `src/lib/legales/politica-fase3.ts:76`): no cambian hasta su versión (R12).
   - **T&C 4.1** (`:108`): «…Paga solo a esa cuenta: nunca te pediremos por teléfono, por WhatsApp ni por los mensajes de la tienda web que pagues a otra.». Ahora la tienda puede escribirle primero por el chat (5.5), y el aviso contra fraudes lo nombra.
   - **T&C 6.15** (`:197`): «Si nos lo pides con un mensaje o por WhatsApp, podemos guardar tu pedido pagado hasta 2 semanas…». Es una petición de la clienta después de comprar, como la 6.14.
   - **Se quedan con WhatsApp**, cada una por su razón:
@@ -3286,9 +3286,32 @@ Las referencias son del documento legal `docs/legal/2026-12-16-textos-legales-pa
 - **Checkout:** 4.1 (`:528`, `:530`): se queda (antes de comprar).
 - **Correos de después de la compra (decisión 18, 13.3):** los que invitaban a escribir por WhatsApp ahora dicen «escríbenos un mensaje». Van al abogado:
   - «Tercer rechazo» (§4.6, `:589`) y la T&C 4.5 (`:116`);
-  - los textos nuevos, nacidos en el código: `pago.ts:218, 227, 233, 292, 330, 360`, `dinero.ts:273` y `REGRESO_SIN_COSTO` (`src/lib/legales/textos-checkout.ts:58`);
+  - los textos nuevos, nacidos en el código: `pago.ts:233, 242, 248, 307, 346, 378`, `dinero.ts:273` y `REGRESO_SIN_COSTO` (`src/lib/legales/textos-checkout.ts:58`);
   - la bonificación (arriba);
-  - se quedan con WhatsApp: `pago.ts:56, 301` (T&C 5.3; §4.6 «Contra entrega», `:591`), `dinero.ts:360` (efectivo), `dinero.ts:216` (T&C 8.4, literal), `seguridad.ts:33, 57` (alertas) y el pie (`componer.ts:392`; ficha 3.6, `:503`).
+  - se quedan con WhatsApp: `pago.ts:56, 316` (T&C 5.3; §4.6 «Contra entrega», `:591`), `dinero.ts:360` (efectivo), `dinero.ts:216` (T&C 8.4, literal), `seguridad.ts:33, 57` (alertas) y el pie (`componer.ts:402`; ficha 3.6, `:503`).
+  - **Los correos del chat y las filas de 13.3 (P5)**, del plan de la parte 5 (`docs/superpowers/plans/2026-12-28-chat-parte5-correos-limpieza.md`, «Textos nuevos para el abogado»), tal cual:
+
+    **Los correos del chat** (T2; tabla «Los textos de los correos»):
+    - `te_contestamos` de invitada. Asunto: «Saskesita te contestó». Párrafo: «Tienes una respuesta de Saskesita sobre tu pedido {número}. Por seguridad, el mensaje no viene en este correo: léelo en «Mi pedido».». Botón: «Leer la respuesta».
+    - `te_contestamos` de cuenta (D36). Asunto: «Saskesita te contestó». Párrafo: «Tienes una respuesta de Saskesita. Por seguridad, el mensaje no viene en este correo: léelo en Mi cuenta → Mensajes.». Botón: «Leer la respuesta».
+    - `te_contestamos` cuando la tienda escribió primero (opción 1, aprobada el 2026-12-28), de invitada. Asunto: «Saskesita te escribió». Párrafo: «Tienes un mensaje de Saskesita sobre tu pedido {número}. Por seguridad, el mensaje no viene en este correo: léelo en «Mi pedido».». Botón: «Leer el mensaje».
+    - Lo mismo, de cuenta. Asunto: «Saskesita te escribió». Párrafo: «Tienes un mensaje de Saskesita. Por seguridad, el mensaje no viene en este correo: léelo en Mi cuenta → Mensajes.». Botón: «Leer el mensaje».
+    - `tienda_mensaje_nuevo` (lo lee la tienda, no la clienta; va para que el abogado vea que tampoco lleva el texto ni las fotos). Asunto: «Tienes un mensaje nuevo de {nombre}» (sin nombre, «… de una clienta»; con pedido, «… (pedido {número})»). Párrafo: «{nombre o «Una clienta»} te escribió en la tienda web y nadie lo ha leído desde hace 15 minutos. Por seguridad, el mensaje no viene en este correo.». Botón: «Abrir en el panel».
+    - En los cuatro de la clienta, el pie no lleva la línea de WhatsApp (`tienda.whatsapp` nulo, diseño 9).
+
+    **Las filas de 13.3 que cambia esta parte** (T3):
+    - Fila 2 (`pago.ts`, `comprobante_rechazado` de la preventa cancelada): «Tu preventa ya se canceló porque su saldo no se liquidó a tiempo. Si sí nos transferiste ese saldo, escríbenos un mensaje con una captura de tu comprobante: te devolvemos tu dinero.»
+    - Fila 3 (`pago.ts`, `comprobante_rechazado` con el pedido ya cancelado y sin ventana: pasaron los 7 días): «Si sí nos transferiste, escríbenos un mensaje con una captura de tu comprobante: te devolvemos tu dinero.»
+    - Fila 5 (`pago.ts`, `plazo_extendido` con plazo nuevo de la preventa, cuando ya no puede subir): «Ya no puedes subir comprobantes desde el sitio: escríbenos un mensaje con una captura de tu comprobante antes del {fecha y hora}.» Sin fecha: «… antes de la fecha que ves en «Mi pedido».» (hoy dice «antes del la fecha…»).
+    - Fila 7 (`pago.ts`, `cancelado_plazo` de transferencia con `tardio` y sin intentos): «¿Ya habías transferido? Escríbenos un mensaje con una captura de tu comprobante antes del {fecha y hora}: {lo que sigue}»
+    - Fila 9 (`dinero.ts`): «Si ya nos mandaste tus piezas, te escribimos para regresártelas sin costo para ti.»
+    - El tercer rechazo sin fecha (`pago.ts`, `tercerRechazo`, en `recordatorio_pago` con `sin_subida` y en `comprobante_rechazado` sin poder subir; el texto con fecha es de P3·T8): «Ya no puedes subir comprobantes desde el sitio. Escríbenos un mensaje antes de la fecha que ves en «Mi pedido»; si nos escribes a tiempo, tu pedido no se cancela hasta que lo resolvamos contigo.» (hoy dice «antes del la fecha…»).
+    - `comprobante_rechazado` sin fecha, cuando todavía puede subir (`pago.ts`, «Sube otro» y `subeElResto`; con fecha no cambian): «No pudimos aceptar tu comprobante: {motivo} Sube otro antes de la fecha que ves en «Mi pedido». {intentos}» y, con dinero de menos, «Recibimos {monto}; faltan {faltante}. Sube el comprobante del resto antes de la fecha que ves en «Mi pedido». {intentos}» (hoy dicen «antes del la fecha…»).
+    - El botón nuevo de las cinco ramas de 13.3: «Escribir un mensaje». Abre la conversación del pedido (la invitada, en «Mi pedido» por su enlace privado; la de cuenta, en «Mi cuenta → Mensajes»).
+
+    **Lo que se quita** (T4, fila 19): `correoConfirmacionPedido` y su «Escríbenos por WhatsApp…». No se mandaba a nadie (no tiene quien lo llame); se borra para que la lista del abogado no lo cuente.
+
+  Las líneas de `pago.ts`, `dinero.ts`, `componer.ts`, `seguridad.ts` y `textos-checkout.ts` de esta sección son las de la rama `feat/chat` al cerrar la parte 5 del chat; si el código se mueve, búscalas por el texto citado.
 - **En el código**, los textos que esperan la versión del abogado viven en:
   - `src/lib/legales/ayuda-fase3.ts:34, 42, 50, 54, 58, 66`;
   - `src/lib/legales/politica-fase3.ts:61, 63, 76, 79, 87, 89, 102`;
