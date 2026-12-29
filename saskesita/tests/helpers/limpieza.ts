@@ -79,6 +79,16 @@ export async function limpiarPorMarca(): Promise<void> {
     `delete from public.compensaciones where pedido_id in ${pe}`,
     `delete from public.devoluciones where pedido_id in ${pe}`,
     `delete from public.avisos where pedido_id in ${pe}`,
+    // Chat (0053; contrato D23): en modo `replica` las cascadas no corren; de hijos a padres. Los
+    // avisos del chat de una cuenta no cuelgan de un pedido: se borran por su conversación.
+    `delete from public.avisos where tipo in ('tienda_mensaje_nuevo', 'te_contestamos')
+        and datos->>'conversacion_id' in
+            (select id::text from public.conversaciones where cliente_id in ${cl} or pedido_id in ${pe})`,
+    `delete from public.mensajes_fotos where conversacion_id in
+        (select id from public.conversaciones where cliente_id in ${cl} or pedido_id in ${pe})`,
+    `delete from public.mensajes where conversacion_id in
+        (select id from public.conversaciones where cliente_id in ${cl} or pedido_id in ${pe})`,
+    `delete from public.conversaciones where cliente_id in ${cl} or pedido_id in ${pe}`,
     `delete from public.codigos_acceso where pedido_id in ${pe}`,
     `delete from public.procesos_incidencias where pedido_id in ${pe}`,
     `delete from public.dias_inhabiles where motivo like $1 and not fijo`,
@@ -134,6 +144,25 @@ export async function limpiarPorMarca(): Promise<void> {
     `delete from auth.sessions where user_id in ${au}`,
     `delete from auth.users where email like $1`,
   ];
+
+  // Chat (0053; contrato D23): las fotos de las conversaciones de prueba (bucket `mensajes`, carpeta =
+  // la conversación), antes de borrar las filas que dicen cuáles son. Por la API de Storage, como
+  // las de abajo. Sin la 0053, nada.
+  try {
+    const { rows } = await c.query<{ name: string }>(
+      `select o.name from storage.objects o
+        where o.bucket_id = 'mensajes'
+          and split_part(o.name, '/', 1) in
+              (select id::text from public.conversaciones where cliente_id in ${cl} or pedido_id in ${pe})`,
+      [m],
+    );
+    const rutas = rows.map((r) => r.name);
+    for (let i = 0; i < rutas.length; i += 100) {
+      await admin().storage.from("mensajes").remove(rutas.slice(i, i + 100));
+    }
+  } catch {
+    /* sin la 0053 o sin Storage: no hay fotos que borrar */
+  }
 
   // B4 T5: las fotos del daño de las devoluciones de prueba (bucket `devoluciones`, carpeta = la
   // devolución), antes de borrar las filas que dicen cuáles son. Como los comprobantes, por la

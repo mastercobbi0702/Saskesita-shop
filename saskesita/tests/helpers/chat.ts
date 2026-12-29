@@ -1,0 +1,200 @@
+/**
+ * Ayudantes de las pruebas del chat (0053; contrato 5.12 y D23).
+ *
+ * - Siembran como `postgres`: con `c`, dentro de esa transacción; sin `c`, con su propia
+ *   conexión, que se comete (la borra `limpiarPorMarca`, que conoce las tablas del chat). No
+ *   pasan por las funciones: no mueven marcas ni encolan avisos.
+ * - Las fotos de verdad se suben al depósito `mensajes` con el service role y se anotan para
+ *   `borrarFotosChatDePrueba`: un objeto de Storage no se borra con SQL (lo impide el disparador
+ *   `protect_objects_delete` de `storage.objects`).
+ * - Las lecturas usan `to_jsonb`: así llegan como las da PostgREST (bigint como número y fechas
+ *   como texto), con la forma de `Database`.
+ * - Las tareas 2, 3 y 4 de la Parte 1 agregan sus ayudantes al final.
+ */
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import type { Client } from "pg";
+import type { Database } from "@/types/supabase";
+import { admin } from "./clientes";
+import { consultaPg } from "./pedido-confiable";
+
+type Tablas = Database["public"]["Tables"];
+
+// P1·T1
+export type MimeFoto = "image/jpeg" | "image/png" | "image/webp";
+
+/** Los primeros bytes de cada tipo: los que revisa `firmaCoincide` (src/lib/archivos/firma-archivo.ts). */
+const FIRMA: Record<MimeFoto, number[]> = {
+  "image/jpeg": [0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10],
+  "image/png": [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+  "image/webp": [0x52, 0x49, 0x46, 0x46, 0x04, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50],
+};
+
+/** La extensión que pone la base en la ruta (autorizar_foto_*). */
+const EXTENSION: Record<MimeFoto, "jpg" | "png" | "webp"> = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+};
+
+const rutasSubidas: string[] = [];
+
+async function filas<T>(texto: string, params: unknown[], c?: Client): Promise<T[]> {
+  return c ? ((await c.query(texto, params)).rows as T[]) : consultaPg<T>(texto, params);
+}
+
+/** Bytes que pasan firmaCoincide para ese tipo, más 16 al azar: cada llamada da otro sha256. */
+export function bytesFoto(mime: MimeFoto = "image/jpeg"): Buffer {
+  return Buffer.concat([Buffer.from(FIRMA[mime]), randomBytes(16)]);
+}
+
+/** Sube `bytes` a `ruta` del depósito `mensajes` con el service role y la anota para borrarla. */
+export async function subirAlDeposito(ruta: string, bytes: Buffer, mime: string): Promise<void> {
+  const { error } = await admin().storage.from("mensajes").upload(ruta, bytes, { contentType: mime, upsert: false });
+  if (error) throw new Error(`subirAlDeposito ${ruta}: ${error.message}`);
+  rutasSubidas.push(ruta);
+}
+
+export async function sembrarConversacion(
+  o: { clienteId?: string; pedidoId?: string; creadaEn?: Date },
+  c?: Client,
+): Promise<string> {
+  const [f] = await filas<{ id: string }>(
+    `insert into public.conversaciones (cliente_id, pedido_id, creada_en)
+     values ($1, $2, coalesce($3::timestamptz, now()))
+     returning id`,
+    [o.clienteId ?? null, o.pedidoId ?? null, o.creadaEn ?? null],
+    c,
+  );
+  return f.id;
+}
+
+/** Solo la fila (no mueve marcas ni encola avisos). */
+export async function sembrarMensaje(
+  o: {
+    conversacionId: string;
+    autor: "clienta" | "tienda";
+    texto?: string;
+    personalId?: string | null;
+    pedidoId?: string | null;
+    accesoId?: string | null;
+    creadoEn?: Date;
+  },
+  c?: Client,
+): Promise<number> {
+  const [f] = await filas<{ id: string }>(
+    `insert into public.mensajes (conversacion_id, autor, texto, personal_id, pedido_id, acceso_id, creado_en)
+     values ($1, $2, $3, $4, $5, $6, coalesce($7::timestamptz, now()))
+     returning id`,
+    [
+      o.conversacionId,
+      o.autor,
+      o.texto ?? "Mensaje de prueba",
+      o.personalId ?? null,
+      o.pedidoId ?? null,
+      o.accesoId ?? null,
+      o.creadoEn ?? null,
+    ],
+    c,
+  );
+  return Number(f.id);
+}
+
+/**
+ * Solo la fila, sin archivo en el depósito. `confirmada` pone un sha256 y un tamaño reales; sin
+ * decirlo, una foto con `mensajeId` nace confirmada (el CHECK no deja mandar una sin confirmar) y
+ * una sin `mensajeId` nace solo autorizada (sha256 nulo y 5 MB).
+ */
+export async function sembrarFoto(
+  o: {
+    conversacionId: string;
+    mensajeId?: number | null;
+    subidaPor?: "clienta" | "tienda";
+    confirmada?: boolean;
+    subidaEn?: Date;
+    mime?: MimeFoto;
+  },
+  c?: Client,
+): Promise<{ id: string; ruta: string }> {
+  const mime = o.mime ?? "image/jpeg";
+  const ruta = `${o.conversacionId}/${randomUUID()}.${EXTENSION[mime]}`;
+  const confirmada = o.confirmada ?? o.mensajeId != null;
+  const bytes = bytesFoto(mime);
+  const [f] = await filas<{ id: string }>(
+    `insert into public.mensajes_fotos
+       (conversacion_id, mensaje_id, ruta, sha256, mime, tamano_bytes, subida_por, subida_en)
+     values ($1, $2, $3, $4, $5, $6, $7, coalesce($8::timestamptz, now()))
+     returning id`,
+    [
+      o.conversacionId,
+      o.mensajeId ?? null,
+      ruta,
+      confirmada ? createHash("sha256").update(bytes).digest("hex") : null,
+      mime,
+      confirmada ? bytes.length : 5242880,
+      o.subidaPor ?? "clienta",
+      o.subidaEn ?? null,
+    ],
+    c,
+  );
+  return { id: f.id, ruta };
+}
+
+export interface MarcasConversacion {
+  estado?: "abierta" | "resuelta";
+  esperando_desde?: Date | null;
+  tienda_leyo_hasta?: number;
+  clienta_leyo_hasta?: number;
+  tienda_sin_leer_desde?: Date | null;
+  clienta_sin_leer_desde?: Date | null;
+  ultimo_mensaje_en?: Date | null;
+  ultimo_autor?: "clienta" | "tienda" | null;
+}
+
+const COLUMNAS_MARCAS = [
+  "estado",
+  "esperando_desde",
+  "tienda_leyo_hasta",
+  "clienta_leyo_hasta",
+  "tienda_sin_leer_desde",
+  "clienta_sin_leer_desde",
+  "ultimo_mensaje_en",
+  "ultimo_autor",
+] as const satisfies readonly (keyof MarcasConversacion)[];
+
+/** Pone las marcas que lleguen (las demás no cambian). */
+export async function fijarMarcas(id: string, marcas: MarcasConversacion, c?: Client): Promise<void> {
+  const columnas = COLUMNAS_MARCAS.filter((k) => k in marcas);
+  if (columnas.length === 0) return;
+  const sets = columnas.map((k, i) => `${k} = $${i + 2}`).join(", ");
+  await filas(
+    `update public.conversaciones set ${sets} where id = $1`,
+    [id, ...columnas.map((k) => marcas[k] ?? null)],
+    c,
+  );
+}
+
+export async function conversacion(id: string, c?: Client): Promise<Tablas["conversaciones"]["Row"] | null> {
+  const [f] = await filas<{ fila: Tablas["conversaciones"]["Row"] }>(
+    "select to_jsonb(cv) as fila from public.conversaciones cv where cv.id = $1",
+    [id],
+    c,
+  );
+  return f?.fila ?? null;
+}
+
+export async function mensajesDe(conversacionId: string, c?: Client): Promise<Tablas["mensajes"]["Row"][]> {
+  const r = await filas<{ fila: Tablas["mensajes"]["Row"] }>(
+    "select to_jsonb(m) as fila from public.mensajes m where m.conversacion_id = $1 order by m.id",
+    [conversacionId],
+    c,
+  );
+  return r.map((x) => x.fila);
+}
+
+/** Borra con la API de Storage, en tandas de 100, lo subido por estos ayudantes y `otras`. */
+export async function borrarFotosChatDePrueba(otras: string[] = []): Promise<void> {
+  const rutas = [...rutasSubidas.splice(0), ...otras];
+  for (let i = 0; i < rutas.length; i += 100) {
+    await admin().storage.from("mensajes").remove(rutas.slice(i, i + 100));
+  }
+}

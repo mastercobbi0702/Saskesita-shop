@@ -242,6 +242,8 @@ const MENSAJES = {
     "Este pedido ya salió o está cerrado: sus datos de entrega ya no se pueden cambiar.",
   TELEFONO_INVALIDO: "El teléfono debe tener 10 dígitos.",
   MOTIVO_CORRECCION_INVALIDO: "Escribe el motivo (de 5 a 500 caracteres).",
+  // Chat (0053): diseño 7.6.
+  MENSAJE_INMUTABLE: "Los mensajes no se pueden cambiar.",
 } as const satisfies Record<string, string>;
 
 export type CodigoError = keyof typeof MENSAJES;

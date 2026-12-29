@@ -96,6 +96,7 @@ const DEL_CONTRATO = [
   "SALDO_PREVENTA_PENDIENTE",
   // Parte 2 (0052): corregir los datos de entrega de un pedido.
   "ENTREGA_YA_NO_EDITABLE", "TELEFONO_INVALIDO", "MOTIVO_CORRECCION_INVALIDO",
+  "MENSAJE_INMUTABLE",
 ];
 const GENERICO = mensajeDeError("NO_EXISTE_ESTE_CODIGO");
 
