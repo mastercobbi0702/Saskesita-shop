@@ -12,16 +12,19 @@ const ITEMS: { href: string; icono: NombreIcono; texto: string }[] = [
   { href: "/cuenta/datos", icono: "persona", texto: "Mis datos" },
 ];
 
+/** «Mensajes», segundo, solo con la tienda encendida (diseño 4.1). */
+const MENSAJES: (typeof ITEMS)[number] = { href: "/cuenta/mensajes", icono: "mensaje", texto: "Mensajes" };
+
 /**
  * Navegación del sidebar de la cuenta, con resaltado del item activo
  * según la ruta actual (`usePathname`).
  */
-export function NavLateral() {
+export function NavLateral({ conMensajes = false }: { conMensajes?: boolean }) {
   const pathname = usePathname();
 
   return (
     <nav className="py-3">
-      {ITEMS.map((item) => {
+      {(conMensajes ? [ITEMS[0], MENSAJES, ...ITEMS.slice(1)] : ITEMS).map((item) => {
         // El item de "Mis pedidos" (/cuenta) solo se activa en la ruta exacta.
         const activo =
           item.href === "/cuenta"
