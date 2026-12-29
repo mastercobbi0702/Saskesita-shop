@@ -2258,6 +2258,31 @@ describe("el panel: vistaDePanel, canalPanel y canalDe (P4·T4)", () => {
     await expect(c.marcarLeida(9)).resolves.toBeUndefined();
   });
 
+  it("canalPanel: una marca de leído que falla se reintenta tras la siguiente lectura buena, con la mayor", async () => {
+    const c = canal.canalPanel(CONV);
+    const tanda = () => new Promise((r) => setTimeout(r, 0));
+    a.marcar
+      .mockRejectedValueOnce(new Error("red caída"))
+      .mockResolvedValueOnce({ ok: false, codigo: "ROL_INSUFICIENTE", error: "x" });
+    await c.marcarLeida(3);
+    await c.marcarLeida(5);
+    // Una lectura que falla no reintenta.
+    a.leer.mockResolvedValueOnce({ ok: false, codigo: "ERROR_DESCONOCIDO", error: "x" });
+    await c.leer({});
+    await tanda();
+    expect(a.marcar).toHaveBeenCalledTimes(2);
+    // La siguiente buena reintenta con la mayor; con ok se limpia, y la que sigue ya no marca.
+    a.leer.mockResolvedValue({ ok: true, datos: conversacion() });
+    a.marcar.mockResolvedValue({ ok: true, datos: null });
+    await c.leer({});
+    await tanda();
+    expect(a.marcar).toHaveBeenCalledTimes(3);
+    expect(a.marcar).toHaveBeenLastCalledWith({ conversacionId: CONV, hastaId: 5 });
+    await c.leer({});
+    await tanda();
+    expect(a.marcar).toHaveBeenCalledTimes(3);
+  });
+
   it("canalDe: la clave del panel usa las acciones del panel; la de la clienta sigue igual", async () => {
     a.leer.mockResolvedValue({ ok: true, datos: conversacion() });
     await canal.canalDe({ lado: "panel", conversacionId: CONV }).leer({});
@@ -2273,7 +2298,7 @@ En los `import` del archivo (P4-2): `import type { ConversacionPanel } from "@/l
 - [ ] **Step 2: Correrla y verla fallar**
 
 Run: `npx vitest run --project unit tests/unit/chat-vista.test.ts`
-Expected: FAIL en las 6 nuevas: `vista.vistaDePanel is not a function` y `canal.canalPanel is not a function`. Las de P3·T5 siguen en verde. (`tsc` también fallaría: `canalPanel` y `vistaDePanel` no existen y `{ lado: "panel" }` no es un `ClaveCanal`.)
+Expected: FAIL en las 7 nuevas: `vista.vistaDePanel is not a function` y `canal.canalPanel is not a function`. Las de P3·T5 siguen en verde. (`tsc` también fallaría: `canalPanel` y `vistaDePanel` no existen y `{ lado: "panel" }` no es un `ClaveCanal`.)
 
 - [ ] **Step 3: El código mínimo**
 
@@ -2351,11 +2376,21 @@ En `saskesita/src/lib/chat/canal.ts`:
    * panel, que firma con la sesión.
    */
   export function canalPanel(conversacionId: string): CanalChat {
+    // La marca más alta que falló (0, ninguna). Como en canalClienta, la reintenta la siguiente lectura buena:
+    // si se queda sin marcar, sale el correo «Tienes un mensaje nuevo» a la tienda aunque ya lo leyeron (diseño 9).
+    let pendiente = 0;
+    async function marcar(hastaId: number) {
+      // Nunca falla a la vista: seguroPanel vuelve un rechazo un error más.
+      const r = await seguroPanel(marcarLeidaPanelAction({ conversacionId, hastaId }));
+      if (!r.ok) pendiente = Math.max(pendiente, hastaId);
+      else if (hastaId >= pendiente) pendiente = 0;
+    }
     return {
       async leer(e) {
         const r = await seguroPanel(
           leerConversacionPanelAction({ id: conversacionId, desdeId: e.desdeId, antesId: e.antesId }),
         );
+        if (r.ok && pendiente > 0) void marcar(pendiente);
         return r.ok ? { ok: true, datos: vistaDePanel(r.datos) } : r;
       },
       enviar: (e) =>
@@ -2370,10 +2405,7 @@ En `saskesita/src/lib/chat/canal.ts`:
         ),
       prepararFoto: (e) => seguroPanel(prepararFotoPanelAction({ conversacionId, mime: e.mime, tamano: e.tamano })),
       confirmarFoto: (ruta) => seguroPanel(confirmarFotoPanelAction({ conversacionId, ruta })),
-      async marcarLeida(hastaId) {
-        // Nunca falla a la vista: la siguiente lectura lo vuelve a intentar.
-        await seguroPanel(marcarLeidaPanelAction({ conversacionId, hastaId }));
-      },
+      marcarLeida: marcar,
       urlFoto: (fotoId) => `/panel/mensajes/foto/${fotoId}`,
     };
   }
@@ -2382,7 +2414,7 @@ En `saskesita/src/lib/chat/canal.ts`:
 - [ ] **Step 4: Correrla y verla pasar**
 
 Run: `npx vitest run --project unit tests/unit/chat-vista.test.ts tests/unit/chat-burbuja.test.ts tests/unit/mi-pedido-vista.test.ts tests/unit/mi-pedido-chat.test.ts tests/unit/cuenta-mensajes.test.ts tests/unit/whatsapp-mi-pedido.test.ts`
-Expected: PASS, las de P3 y las 6 nuevas. Si alguna de P3 truena al cargar con `server-only` (o `Failed to resolve import`), le falta el doble del Step 1.
+Expected: PASS, las de P3 y las 7 nuevas. Si alguna de P3 truena al cargar con `server-only` (o `Failed to resolve import`), le falta el doble del Step 1.
 
 Run: `npx tsc --noEmit && npx eslint src/lib/chat/vista.ts src/lib/chat/canal.ts tests/unit/chat-vista.test.ts tests/unit/mi-pedido-vista.test.ts tests/unit/mi-pedido-chat.test.ts tests/unit/cuenta-mensajes.test.ts tests/unit/whatsapp-mi-pedido.test.ts`
 Expected: sin errores. Si `tsc` señala un `switch` o un `if` de `Conversacion` sobre `clave.numero` que ya no compila con la unión nueva, la tarea se detiene y lo reporta (D18: los componentes no se tocan; contrato, «Si algo se rompe», 2).
