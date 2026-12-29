@@ -12,11 +12,13 @@
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { sembrarConversacion, sembrarMensaje } from "../helpers/chat";
-import { crearAdmin, crearUsuario, type UsuarioPrueba } from "../helpers/clientes";
+import { admin, crearAdmin, crearUsuario, type UsuarioPrueba } from "../helpers/clientes";
 import { datos, entregar, hoyCentro, pagar, pedir, sql, type PedidoPrueba } from "../helpers/compensaciones";
 import { leerSql, sinTransaccion } from "../helpers/encendido-bd";
 import { credencialesPresentes } from "../helpers/entorno";
 import { comoPostgres, comoUsuario, enTransaccion, errorSql } from "../helpers/pedido-confiable";
+import { atrasar, pagoSaldo, preventaVerificada, type PedidoPreventa } from "../helpers/preventas";
+import { terminosConL2 } from "../helpers/preventas-bd";
 import { sin0054 } from "../helpers/reversas";
 import { asegurarConfig, limpiarTodo } from "../helpers/siembra";
 
@@ -150,11 +152,16 @@ describe.skipIf(!ACTIVA)("reversa-0054.sql · en la pila (transacción que se de
   let porClienta: PedidoPrueba;
   let porPanel: PedidoPrueba;
   let entregado: PedidoPrueba;
+  /** Una preventa pagada y llegada, con lo de existencia ya enviado, por cancelar (cancelar_solo_preventa_panel). */
+  let conPreventa: PedidoPrueba;
+  /** Un mixto atrasado, por enviar lo de existencia (enviar_existencia_mixto). */
+  let mixto: PedidoPreventa;
   /** Una devolución «chat» de verdad, registrada con la 0054. */
   let devolucionChat = "";
 
   beforeAll(async () => {
     await asegurarConfig();
+    await terminosConL2(true); // el mixto atrasado de enviar_existencia_mixto, como constancia-chat.test.ts
     jefa = await crearAdmin();
     const pagado = async () => {
       const clienta = await crearUsuario();
@@ -167,6 +174,35 @@ describe.skipIf(!ACTIVA)("reversa-0054.sql · en la pila (transacción que se de
     porPanel = (await pagado()).p;
     entregado = (await pagado()).p;
     await entregar(entregado.id);
+
+    // Como constancia-chat.test.ts: lo de existencia sale aparte, llega la preventa y el saldo se aprueba.
+    conPreventa = await pedir([{ precio: 300 }, { precio: 100, preventa: true }], { clienta: await crearUsuario() });
+    await sql("update public.pedidos set creado_en = now() - interval '30 days' where id = $1", [conPreventa.id]);
+    await pagar(jefa, conPreventa.pagoId);
+    await atrasar([conPreventa.itemIds[1]], 1);
+    const cargo = datos<{ pago_id: string }>(
+      await admin().rpc("pedir_envio_existencia", {
+        p_numero: conPreventa.numero,
+        p_token: conPreventa.token,
+        p_auth_uid: null,
+      }),
+    );
+    await pagar(jefa, cargo.pago_id);
+    datos(
+      await jefa.sb.rpc("enviar_lo_de_existencia", {
+        p_pedido_id: conPreventa.id,
+        p_paqueteria: "estafeta",
+        p_guia: "GUIA-0054-REV",
+      }),
+    );
+    datos(await jefa.sb.rpc("registrar_llegada", { p_pedido_id: conPreventa.id, p_item_ids: [conPreventa.itemIds[1]] }));
+    await pagar(jefa, (await pagoSaldo(conPreventa.id))!.id as string);
+
+    mixto = await preventaVerificada(jefa, [{ precio: 300 }, { precio: 1000, preventa: true }], {
+      clienta: await crearUsuario(),
+    });
+    await atrasar([mixto.itemIds[1]], 1);
+
     const conChat = await pagado();
     await entregar(conChat.p.id);
     const conv = await sembrarConversacion({ clienteId: conChat.clienta.clienteId! });
@@ -181,7 +217,7 @@ describe.skipIf(!ACTIVA)("reversa-0054.sql · en la pila (transacción que se de
         p_nota: "Mensaje en la tienda web: «Llegó rota»",
       }),
     ).devolucion_id;
-  }, 180_000);
+  }, 300_000);
   afterAll(async () => {
     await limpiarTodo();
   }, 120_000);
@@ -261,12 +297,12 @@ describe.skipIf(!ACTIVA)("reversa-0054.sql · en la pila (transacción que se de
   it("con correo o WhatsApp, las cinco dejan lo mismo con la 0054 que sin ella, salvo CANCELAR_POR_CLIENTA (17.8)", async () => {
     const avisado = new Date(Date.now() - 3_600_000).toISOString();
     const nota = "Me escribió por WhatsApp";
-    const ids = [porClienta.id, porPanel.id, entregado.id];
+    const ids = [porClienta.id, porPanel.id, entregado.id, conPreventa.id, mixto.id];
     await enTransaccion(async (c) => {
       const { rows: t } = await c.query<{ t: Date }>("select now() as t");
       const desde = t[0].t;
 
-      async function llamarLasTres(): Promise<void> {
+      async function llamarLasCinco(): Promise<void> {
         await comoUsuario(c, jefa.userId);
         await c.query("select public.cancelar_por_clienta_panel($1, 'whatsapp', $2::timestamptz, true, $3, null)", [
           porClienta.id,
@@ -284,6 +320,12 @@ describe.skipIf(!ACTIVA)("reversa-0054.sql · en la pila (transacción que se de
           avisado,
           nota,
         ]);
+        await c.query(
+          "select public.cancelar_solo_preventa_panel($1, 'whatsapp', $2::timestamptz, true, $3, null, null, null)",
+          [conPreventa.id, avisado, nota],
+        );
+        // Sin hora: vale now(), el mismo en las dos corridas (misma transacción).
+        await c.query("select public.enviar_existencia_mixto($1, 'correo', null, $2)", [mixto.id, nota]);
         await comoPostgres(c);
       }
 
@@ -293,6 +335,16 @@ describe.skipIf(!ACTIVA)("reversa-0054.sql · en la pila (transacción que se de
              'pedidos', (select jsonb_agg(jsonb_build_object('estado', p.estado, 'origen', p.cancelado_origen,
                                                              'cancelado_en', p.cancelado_en) order by p.numero)
                            from public.pedidos p where p.id = any($1::uuid[])),
+             'items', (select jsonb_agg(jsonb_build_object('preventa', i.es_preventa, 'cancelado_en', i.cancelado_en,
+                                                           'causa', i.cancelacion_causa)
+                                        order by p.numero, i.precio_unitario)
+                         from public.pedido_items i join public.pedidos p on p.id = i.pedido_id
+                        where i.pedido_id = any($1::uuid[])),
+             'pagos', (select jsonb_agg(jsonb_build_object('tipo', g.tipo, 'estado', g.estado, 'monto', g.monto,
+                                                           'concepto', g.concepto)
+                                        order by p.numero, g.concepto, g.monto, g.estado)
+                         from public.pagos g join public.pedidos p on p.id = g.pedido_id
+                        where g.pedido_id = any($1::uuid[]) and g.creado_en >= $2),
              'compensaciones', (select jsonb_agg(jsonb_build_object('causa', k.causa, 'estado', k.estado,
                                                                      'opcion', k.opcion_elegida, 'pago', k.monto_de_pago,
                                                                      'credito', k.monto_credito, 'elegido_por', k.elegido_por,
@@ -324,18 +376,18 @@ describe.skipIf(!ACTIVA)("reversa-0054.sql · en la pila (transacción que se de
         );
 
       await c.query("savepoint con_0054");
-      await llamarLasTres();
+      await llamarLasCinco();
       const con = await foto();
       expect(await porClientaFilas()).toBe(1);
       await c.query("rollback to savepoint con_0054");
 
       await comoPostgres(c);
       await sin0054(c);
-      await llamarLasTres();
+      await llamarLasCinco();
       const sin = await foto();
       expect(await porClientaFilas()).toBe(0);
 
-      expect((con.pedidos as unknown[]).length).toBe(3);
+      expect((con.pedidos as unknown[]).length).toBe(5);
       expect(con).toEqual(sin);
     });
   }, 120_000);
