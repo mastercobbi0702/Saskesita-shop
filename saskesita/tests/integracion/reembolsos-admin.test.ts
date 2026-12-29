@@ -85,6 +85,8 @@ describe.skipIf(!HAY_DB)("cargadores de «Reembolsos y créditos» (3j)", () => 
       medio_devolucion: "transferencia",
       tiene_comprobante: false,
       cuenta: { clabe_ultimos4: "7899", titular: "Ana Pérez", banco: "BBVA" },
+      elegido_por: "tienda_whatsapp",
+      medio_constancia: "whatsapp",
     });
     expect(fila.disponible_desde).not.toBeNull();
     expect(JSON.stringify(fila)).not.toContain(CLABE);
