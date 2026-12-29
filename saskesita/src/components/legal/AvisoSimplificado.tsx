@@ -13,6 +13,8 @@ const TEXTOS = {
   clabe: "Usamos tu CLABE solo para enviarte tu reembolso, como explica nuestro",
   avisame:
     "Usamos tu correo solo para avisarte cuando llegue esta pieza, como explica nuestro",
+  mensajes:
+    "Tus mensajes y fotos solo los ve la tienda; los usamos para atenderte y cada uno se borra 12 meses después de enviarse, como explica nuestro",
 } as const;
 
 type Contexto = keyof typeof TEXTOS | "boletin" | "registro";

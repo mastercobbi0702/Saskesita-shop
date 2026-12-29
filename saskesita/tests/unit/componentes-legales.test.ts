@@ -74,7 +74,7 @@ describe("AvisoSimplificado", () => {
 
   it("inactiva: nada; activa: una línea por contexto con enlace al aviso", () => {
     expect(html(createElement(AvisoSimplificado, { contexto: "checkout", activo: false }))).toBe("");
-    for (const contexto of ["checkout", "comprobante", "clabe", "boletin", "avisame"] as const) {
+    for (const contexto of ["checkout", "comprobante", "clabe", "boletin", "avisame", "mensajes"] as const) {
       const t = html(createElement(AvisoSimplificado, { contexto, activo: true }));
       expect(t, contexto).toContain('href="/legal/aviso-privacidad"');
       expect(t, contexto).toContain("Aviso de privacidad");
@@ -126,6 +126,16 @@ describe("AvisoSimplificado", () => {
     for (const props of casos) {
       expect(html(createElement(AvisoSimplificado, { contexto: "registro", ...props })), JSON.stringify(props)).toBe("");
     }
+  });
+
+  // Chat (diseño 18): el aviso junto a la caja de mensajes.
+  it("mensajes: el texto del diseño 18 con enlace al aviso; apagada, nada", () => {
+    const t = html(createElement(AvisoSimplificado, { contexto: "mensajes", activo: true }));
+    expect(texto(t)).toBe(
+      "Tus mensajes y fotos solo los ve la tienda; los usamos para atenderte y cada uno se borra 12 meses después de enviarse, como explica nuestro Aviso de privacidad.",
+    );
+    expect(t).toContain('href="/legal/aviso-privacidad"');
+    expect(html(createElement(AvisoSimplificado, { contexto: "mensajes", activo: false }))).toBe("");
   });
 
   it("los demás contextos no cambian (decisión D4)", () => {
