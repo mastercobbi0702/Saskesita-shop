@@ -37,6 +37,31 @@ async function limpiarHuerfanos(supabase: Admin): Promise<number | null> {
   return rutas.length;
 }
 
+// 0053 (diseño 12, paso 2): las fotos del depósito `mensajes` sin fila. Corre antes de liberar_reservas_vencidas.
+async function borrarFotosMensajes(supabase: Admin): Promise<number | null> {
+  try {
+    const { data, error } = await supabase.rpc("fotos_mensajes_por_borrar", { p_tope: 1000 });
+    if (error) {
+      capturarError("cron.fotos_mensajes.fallo", error);
+      return null;
+    }
+    const { rutas, alerta } = (data ?? {}) as { rutas?: string[]; alerta?: string | null };
+    if (alerta) capturarError("cron.fotos_mensajes.alerta", new Error(alerta));
+    if (!rutas?.length) return 0;
+    for (let i = 0; i < rutas.length; i += 100) {
+      const { error: e } = await supabase.storage.from("mensajes").remove(rutas.slice(i, i + 100));
+      if (e) {
+        capturarError("cron.fotos_mensajes.borrado_fallo", e);
+        return null;
+      }
+    }
+    return rutas.length;
+  } catch (e) {
+    capturarError("cron.fotos_mensajes.fallo", e);
+    return null;
+  }
+}
+
 export async function GET(req: Request) {
   const noAutorizado = autorizarCron(req);
   if (noAutorizado) return noAutorizado;
@@ -46,6 +71,7 @@ export async function GET(req: Request) {
     return Response.json({ error: "service role no configurado" }, { status: 503 });
   }
 
+  const fotosMensajes = await borrarFotosMensajes(supabase);
   const { data, error } = await supabase.rpc("liberar_reservas_vencidas");
   if (error) {
     capturarError("cron.liberar_reservas.fallo", error);
@@ -63,5 +89,6 @@ export async function GET(req: Request) {
     recordatorios: recordatorios.data ?? null,
     avisos,
     huerfanos,
+    fotos_mensajes: fotosMensajes,
   });
 }
