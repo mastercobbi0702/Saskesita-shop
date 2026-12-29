@@ -70,4 +70,23 @@ describe("Unit · RPC que el encendido y la 0037 revocan", () => {
     ).map((f) => f.ruta);
     expect(importan).toEqual([]);
   });
+
+  it("las seis funciones de la clienta del chat solo las llaman los archivos del chat con service role (G24)", () => {
+    const acciones = join("lib", "datos", "acciones-chat.ts");
+    expect(llamadas("mensajes_clienta").sort()).toEqual([join("lib", "chat", "leer.ts"), acciones].sort());
+    for (const nombre of [
+      "enviar_mensaje_clienta",
+      "autorizar_foto_clienta",
+      "registrar_foto_clienta",
+      "marcar_leida_clienta",
+    ]) {
+      expect(llamadas(nombre)).toEqual([acciones]);
+    }
+    expect(llamadas("foto_clienta").sort()).toEqual(
+      [
+        join("app", "(tienda)", "cuenta", "mensajes", "foto", "[id]", "route.ts"),
+        join("app", "(tienda)", "pedido", "[numero]", "mensajes", "foto", "[id]", "route.ts"),
+      ].sort(),
+    );
+  });
 });
