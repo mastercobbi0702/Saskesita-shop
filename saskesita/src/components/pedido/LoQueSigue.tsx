@@ -40,6 +40,8 @@ export interface ContextoMiPedido {
   haySesion: boolean;
   /** Casilla de consentimiento expreso de la CLABE (bandera legal; false por omisión). */
   consentimientoClabe?: boolean;
+  /** Con la tienda encendida y el chat leído: a dónde escribir un mensaje. Nulo: WhatsApp, como hoy (diseño 13.2). */
+  chat?: { href: string } | null;
 }
 
 const TEXTO_PASO: Record<PasoMiPedido, string> = {

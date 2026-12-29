@@ -14,6 +14,8 @@ import type { MiPedido } from "@/lib/mi-pedido/tipos";
 import { fechaDia, mesAnio } from "@/lib/plazos/formato";
 import { nombrePaqueteria } from "@/lib/rastreo";
 import { LineaTiempo } from "./LineaTiempo";
+import { AvisoMensajesPedido, SeccionMensajesPedido } from "@/components/chat/SeccionMensajesPedido";
+import type { ChatDeMiPedido } from "@/lib/chat/tipos";
 import { LoQueSigue } from "./LoQueSigue";
 import { SeguridadEnlace } from "./SeguridadEnlace";
 
@@ -36,6 +38,8 @@ export function VistaMiPedido({
   contexto,
   haySesion,
   pago = null,
+  chat = null,
+  borrador = null,
 }: {
   mi: MiPedido;
   config: ConfigCheckout;
@@ -43,7 +47,24 @@ export function VistaMiPedido({
   haySesion: boolean;
   /** Hueco para el bloque de Mercado Pago que monta 3h antes de «Lo que sigue». */
   pago?: React.ReactNode;
+  /** Lo que leyó `leerChatClienta` (solo el enlace); nulo si no se leyó o falló. */
+  chat?: ChatDeMiPedido | null;
+  /** El texto con que empieza la caja (`textoBorrador` de `?escribir=`). */
+  borrador?: string | null;
 }) {
+  // Contrato 5.9: a dónde escribir un mensaje. Nulo deja «Mi pedido» con WhatsApp, como hoy (diseño 4.4 y 13.2).
+  // En el enlace es `${rutaPedido(mi.numero)}#mensajes`, armado aquí: cookie.ts es server-only.
+  const hrefCuenta = `/cuenta/mensajes?pedido=${encodeURIComponent(mi.numero)}`;
+  const ctxChat: { href: string } | null = !config.pedidoConfiableActivo
+    ? null
+    : contexto === "cuenta"
+      ? { href: hrefCuenta }
+      : chat === null
+        ? null
+        : "enCuenta" in chat
+          ? { href: hrefCuenta }
+          : { href: `/pedido/${encodeURIComponent(mi.numero)}#mensajes` };
+  const paginaChat = ctxChat && contexto === "enlace" && chat && !("enCuenta" in chat) ? chat : null;
   const estado = presentacionEstado(mi.estado, mi.paso);
   const momento = momentoDePaso(mi);
   const t = mi.totales;
@@ -78,6 +99,7 @@ export function VistaMiPedido({
 
   return (
     <div className={contexto === "enlace" ? "mx-auto max-w-[820px] px-4 py-10 sm:px-7" : ""}>
+      {paginaChat ? <AvisoMensajesPedido pagina={paginaChat} /> : null}
       {/* Encabezado con fondo que respira y la mascota del paso (Sección 3 §3 y §5).
           Superficie rosa-suave: las manchas son luces (blancas, ver globals.css) y sobre el
           crema casi no se verían; el contraste del texto de encima lo vigila movimiento-css.test.ts. */}
@@ -128,9 +150,23 @@ export function VistaMiPedido({
           graciaDias: config.plazosPublicos?.gracia_liquidar_dias ?? 3,
           haySesion,
           consentimientoClabe: config.consentimientoExpresoClabe === true,
+          chat: ctxChat,
         }}
       />
 
+      {ctxChat && contexto === "enlace" && chat ? (
+        <SeccionMensajesPedido numero={mi.numero} chat={chat} borrador={borrador} horario={config.horario} />
+      ) : null}
+      {ctxChat && contexto === "cuenta" ? (
+        <p className="mb-[22px]">
+          <a
+            href={ctxChat.href}
+            className="inline-flex items-center gap-2 rounded-full border border-rosa-vivo bg-white px-5 py-[10px] text-[13px] font-semibold text-tinta hover:bg-rosa-suave"
+          >
+            Escríbenos sobre este pedido
+          </a>
+        </p>
+      ) : null}
       <section className={`mb-[22px] ${SECCION}`}>
         <h2 className={CABEZA}>Artículos</h2>
         <ul>
