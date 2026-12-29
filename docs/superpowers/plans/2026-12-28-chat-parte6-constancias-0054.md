@@ -49,7 +49,7 @@
   - tipos: `npx tsc --noEmit`; estilo: `npx eslint <rutas>`.
 - **G11 · Playwright (R7).**
   - Siempre con `-c playwright.fase7a.config.ts`: puerto 3100, no versionado, y construye solo salvo `PW_YA_CONSTRUIDO=1`.
-  - Specs encendidas: `PRUEBA_ENCENDIDO=1 npx playwright test -c playwright.fase7a.config.ts --project encendido --workers 1 <spec>`. Con `--project encendido-movil` para las del celular y `--project admin` para las del panel sin encender.
+  - Specs encendidas: `PRUEBA_ENCENDIDO=1 CRON_SECRET=desechable-chat RESEND_API_KEY= npx playwright test -c playwright.fase7a.config.ts --project encendido --workers 1 <spec>`. Con `--project encendido-movil` para las del celular (con las mismas variables) y `--project admin` para las del panel sin encender. Las reglas de esas órdenes y de las pruebas que apagan la tienda están en 5.12 («E2E con la tienda encendida y apagada»).
   - Para correr varias seguidas: `NEXT_PUBLIC_SITE_URL=http://localhost:3100 npm run build` una vez y luego `PW_YA_CONSTRUIDO=1`.
 - **G12 · Reversas y runbook únicos (R8).** `saskesita/supabase/reversa/reversa-0053.sql` y `reversa-0054.sql`; un solo runbook, `docs/runbooks/antes-de-encender.md`.
 - **G13 · Scripts de producción (R9).** Solo P7·T5 a P7·T8 escriben en `.superpowers/`. Ninguna otra tarea lo toca.
@@ -123,7 +123,7 @@ Rutas desde la raíz del worktree. Nada de esta parte vive fuera de git: los scr
 | `saskesita/supabase/reversa/reversa-0054.sql` | 3 | Crear. |
 | `saskesita/tests/integracion/reversa-0054.test.ts` | 3 | Crear. |
 | `saskesita/tests/helpers/reversas.ts` | 3 | Modificar: `sin0054`; el cuerpo de `antesDe0053` pasa a `await sin0054(c);`. |
-| `saskesita/tests/integracion/reversa-0053.test.ts` | 3 | Modificar (lo crea P2·T5): `sin0054` antes de `reversa-0053.sql` y las dos pruebas de «con la 0054 puesta» con la 0054 de verdad (contrato, sección 3, regla 1; no lo lista el contrato). |
+| `saskesita/tests/integracion/reversa-0053.test.ts` | 3 | Modificar (lo crea P2·T5): `sin0054` antes de `reversa-0053.sql` y las dos pruebas de «con la 0054 puesta» con la 0054 de verdad (contrato, sección 3, regla 1; contrato §2, P6·T3, y §6). |
 | `saskesita/tests/integracion/runbook-0053.test.ts` | 3 | Modificar (lo crea P2·T7): su `reversa` pasa por `sin0054` (misma razón). |
 | `saskesita/tests/integracion/guarda-0054.test.ts` | 4 | Crear. |
 | `docs/runbooks/antes-de-encender.md` | 5 | Modificar: §0054, entre §0053 y «Etapa B». |
@@ -146,7 +146,7 @@ Rutas desde la raíz del worktree. Nada de esta parte vive fuera de git: los scr
 | `saskesita/src/app/panel/pedidos/[id]/page.tsx` | 7 | Modificar: `paraConstancia` en el `Promise.all` y a los dos componentes. |
 | `saskesita/tests/contract/acciones-detalle.test.ts` | 7 | Modificar: un `describe` al final. |
 | `saskesita/tests/contract/acciones-devoluciones.test.ts` | 7 | Modificar: el mock de `@/lib/chat/leer`, lo que regresa la búsqueda, el texto de `SOLICITUD_YA_ABIERTA` y un `describe` al final. |
-| `saskesita/tests/unit/panel-vistas.test.ts` | 7, 8 | Modificar: el mock de `@/lib/datos/acciones-chat-panel` (T7) y un `describe` por tarea al final (desviación: el contrato no lo lista). |
+| `saskesita/tests/unit/panel-vistas.test.ts` | 7, 8 | Modificar: el mock de `@/lib/datos/acciones-chat-panel` (T7) y un `describe` por tarea al final (contrato §2, P6·T7 y P6·T8, y §6). |
 | `saskesita/src/lib/datos/pedido-detalle-admin.ts` | 8 | Modificar: `MEDIO_CONSTANCIA` y `CANCELAR_POR_CLIENTA`. |
 | `saskesita/src/lib/datos/reembolsos-admin.ts` | 8 | Modificar: `chat` y `mensaje_id` en devoluciones; `medio_constancia` en compensaciones. |
 | `saskesita/src/app/panel/reembolsos/_componentes/tarjeta-devolucion.tsx` | 8 | Modificar: `ORIGEN` con `chat`. |
@@ -382,7 +382,7 @@ export async function mensajesDe(conversacionId: string, c?: Client): Promise<Da
 export async function borrarFotosChatDePrueba(otras?: string[]): Promise<void>;
 ```
 
-**`tests/helpers/chat-e2e.ts`** (Playwright). P3·T6 lo crea; P4·T10 y P5·T7 agregan al final:
+**`tests/helpers/chat-e2e.ts`** (Playwright). P3·T6 lo crea; P4·T10 (Step 3) y P5·T7 agregan al final. Las firmas de P4·T10 son fijas: P5·T7 las usa tal cual.
 ```ts
 // P3·T6
 /** La región de la conversación: «Mensajes con la tienda» en «Mi pedido» o la de «Mi cuenta → Mensajes». */
@@ -392,6 +392,17 @@ export async function adjuntar(page: Page, archivos: { name: string; mimeType: s
 /** _chat_registrar_mensaje como postgres, del lado de la tienda: el mismo efecto que contestar en el panel. */
 export async function contestarDesdeLaBase(o: { conversacionId: string; texto: string; personalId?: string | null }): Promise<number>;
 export async function conversacionDe(o: { clienteId?: string; pedidoId?: string }): Promise<string | null>;
+// P4·T10
+/** La lista de mensajes (role="log") dentro de #contenido. */
+export function mensajesPanel(page: Page): Locator;
+/** El renglón de la bandeja que enlaza a esa conversación. */
+export function filaBandeja(page: Page, conversacionId: string): Locator;
+/** Escribe en «Tu mensaje» (dentro de #contenido), pulsa «Enviar» y espera el mensaje en la lista. */
+export async function contestarEnPanel(page: Page, texto: string): Promise<void>;
+/** Agrega fotos con el input de «Agregar fotos» (dentro de #contenido) y espera a que «Enviar» se habilite. */
+export async function adjuntarEnPanel(page: Page, archivos: { name: string; mimeType: string; buffer: Buffer }[]): Promise<void>;
+/** _chat_registrar_mensaje como postgres, del lado de la clienta: el mismo efecto que escribir en la tienda web. */
+export async function escribeLaClienta(o: { conversacionId: string; texto: string; pedidoId?: string | null }): Promise<number>;
 // P5·T7
 /**
  * Pone `enviar_desde` en el pasado a los avisos pendientes de esa conversación, quita la pausa de la bandeja
@@ -426,9 +437,14 @@ export async function sin0053(c: Client): Promise<void> {
 - Las dos van inmediatamente antes del comentario de `sin0051` (el que empieza con `/**` y sigue con ` * Si la 0051 está aplicada`).
 - `sin0051` suma como primera línea de su cuerpo `  await sin0053(c); // la cadena se revierte de la más nueva hacia atrás`.
 - El comentario de arriba del archivo suma una frase: encima de la 0051 van la 0053 y la 0054 (sin0054 → sin0053 → sin0051).
-- P6·T3: `export async function sin0054(c: Client)`, gemela de `sin0053` con `_constancia_chat(uuid,text)` y `reversa-0054.sql`, sin nada antes; y el cuerpo de `antesDe0053` pasa a `  await sin0054(c);`.
+- P6·T3: `export async function sin0054(c: Client)`, gemela de `sin0053` con `_constancia_chat(uuid,text)` y `reversa-0054.sql`; y el cuerpo de `antesDe0053` pasa a `  await sin0054(c);`. Antes de correr `reversa-0054.sql`, `sin0054` hace un solo paso de datos, dentro de la transacción de la prueba y con `session_replication_role = replica`, como `sinDatosDe0049`: pasa a `whatsapp` las devoluciones con `origen_aviso = 'chat'` (con `mensaje_id` nulo). No hace nada más (corregido el 2026-12-29; antes decía «sin nada antes»).
 
 **E2E que crecen en varias partes.** La parte que crea un spec deja un solo `test.describe` principal. Las que siguen agregan sus `test(…)` al final de ese `describe`, inmediatamente antes de su `});` de cierre, sin tocar los que ya están.
+
+**E2E con la tienda encendida y apagada.**
+- Toda prueba que llame a `apagarTienda()` (`tests/helpers/encendido.ts`) para comprobar algo «apagado» lleva `test.skip(TIENDA_ENCENDIDA, …)` (`tests/helpers/entorno.ts`). Sin eso, la corrida nocturna (`TIENDA_ENCENDIDA=1`) la rompe, porque `apagarTienda` regresa a la configuración del globalSetup, que ya está encendida.
+- Toda orden que corre los proyectos `encendido` o `encendido-movil` lleva `PRUEBA_ENCENDIDO=1 CRON_SECRET=desechable-chat RESEND_API_KEY=` (G11), y su «Esperado» pide «ninguna saltada». `CRON_SECRET=desechable-chat` es el único valor desechable de todos los planes: no dispara gitleaks.
+- Toda orden con `TIENDA_ENCENDIDA=1` (la pasada encendida de cualquier proyecto, como `compra-topes.dinero.spec.ts` en P3·T8 y P3·T10) lleva también `--workers 1` y `PRUEBA_ENCENDIDO=1 CRON_SECRET=desechable-chat RESEND_API_KEY=`. Sin ellas, el globalSetup (`tests/global-encendida.ts`, que llama a `revisarOrdenEncendida` de `tests/helpers/guardas-encendida.ts`) se niega con «No se encendió nada.» y la orden falla.
 
 **Del contrato, 5.13 (completa hasta las marcas):**
 
@@ -4232,7 +4248,7 @@ MSG
 - Modify (test): `saskesita/tests/contract/acciones-detalle.test.ts` (final del archivo).
 - Modify (test): `saskesita/tests/contract/acciones-devoluciones.test.ts`. Anclas: `vi.mock("@/lib/supabase/admin", () => ({ crearClienteAdmin: m.crearClienteAdmin }));` (`:22`), `        renglones: [{ id: ITEM, descripcion: "Figura Kuromi · Única", cantidad: 1, esPreventa: false }],` (`:74`), el texto de `SOLICITUD_YA_ABIERTA` (`:163`) y el final del archivo.
 - Modify (test): `saskesita/tests/unit/panel-vistas.test.ts`. Anclas: `const chatPanel = vi.hoisted(() => ({` (P4·T7) y el final del archivo.
-- Modify (test): `saskesita/tests/postventa-panel-recorrido.dinero.spec.ts`. Ancla: el texto de `SOLICITUD_YA_ABIERTA` (`:667`), que espera el de hoy y cambia con esta tarea (contrato, sección 3, regla 1; no lo lista el contrato).
+- Modify (test): `saskesita/tests/postventa-panel-recorrido.dinero.spec.ts`. Ancla: el texto de `SOLICITUD_YA_ABIERTA` (`:667`), que espera el de hoy y cambia con esta tarea (contrato, sección 3, regla 1; contrato §2, P6·T7).
 
 **Interfaces:**
 - Consumes: `ElegirMensaje`, `notaDeMensaje`, `MensajeConstancia`, `mensajesParaConstancia` y `mensajesParaConstanciaAction` (T6); `mensajeDeError` y `conFallo` (`src/lib/errores/codigos.ts:253`, `:270`); `REEMBOLSO_POR_MENSAJE` (T2); las variables `mensajesPedido` y `config` del `Promise.all` del detalle (P4·T7).
@@ -5676,8 +5692,8 @@ Crear `saskesita/tests/constancia-chat.encendido.spec.ts`:
  * «La clienta canceló…» eligiendo «Por mensaje en la tienda web» y ese mensaje; la nota se llena sola, no se
  * teclea la hora y la bitácora lo dice. Después, una devolución desde «Reembolsos» con un mensaje. Axe en los dos
  * formularios (G30). Corre con la tienda encendida en la base LOCAL:
- *   PRUEBA_ENCENDIDO=1 npx playwright test -c playwright.fase7a.config.ts --project encendido --workers 1 \
- *     tests/constancia-chat.encendido.spec.ts
+ *   PRUEBA_ENCENDIDO=1 CRON_SECRET=desechable-chat RESEND_API_KEY= \
+ *     npx playwright test -c playwright.fase7a.config.ts --project encendido --workers 1 tests/constancia-chat.encendido.spec.ts
  */
 import "./helpers/setup-ws";
 import AxeBuilder from "@axe-core/playwright";
@@ -5839,8 +5855,8 @@ test.describe("E2E · el mensaje de la tienda web como constancia (P6)", () => {
 
 - [ ] **Step 2: Correrla**
 
-Run: `cd /Users/charlycn/Desktop/Proyectos/saskesitashop/.worktrees/fase7a/saskesita && npx supabase status && NEXT_PUBLIC_SITE_URL=http://localhost:3100 npm run build && PW_YA_CONSTRUIDO=1 npx playwright test -c playwright.fase7a.config.ts --project setup && PRUEBA_ENCENDIDO=1 PW_YA_CONSTRUIDO=1 npx playwright test -c playwright.fase7a.config.ts --project encendido --workers 1 tests/constancia-chat.encendido.spec.ts`
-Expected: `npx supabase status` muestra la API en 54331 y la base en 54332 (G8); la spec PASA, 2 pruebas.
+Run: `cd /Users/charlycn/Desktop/Proyectos/saskesitashop/.worktrees/fase7a/saskesita && npx supabase status && NEXT_PUBLIC_SITE_URL=http://localhost:3100 npm run build && PW_YA_CONSTRUIDO=1 npx playwright test -c playwright.fase7a.config.ts --project setup && PW_YA_CONSTRUIDO=1 PRUEBA_ENCENDIDO=1 CRON_SECRET=desechable-chat RESEND_API_KEY= npx playwright test -c playwright.fase7a.config.ts --project encendido --workers 1 tests/constancia-chat.encendido.spec.ts`
+Expected: `npx supabase status` muestra la API en 54331 y la base en 54332 (G8); la spec PASA, 2 pruebas. Ninguna saltada: si alguna sale «skipped», a la orden le falta una de las tres variables (`PRUEBA_ENCENDIDO=1 CRON_SECRET=desechable-chat RESEND_API_KEY=`).
 
 Si falla:
 - en «la invitada escribe»: el chat de «Mi pedido» (P3) no está o la tienda no quedó encendida (`encenderTienda`);
@@ -5893,8 +5909,8 @@ Expected: sin errores; todas en verde. En `test:db` entran `constancia-chat.test
 Run: `cd /Users/charlycn/Desktop/Proyectos/saskesitashop/.worktrees/fase7a/saskesita && for f in $(ls tests/integracion/reversa-*.test.ts tests/integracion/guarda-*.test.ts tests/integracion/runbook-*.test.ts | sort); do PRUEBA_ENCENDIDO=1 npx vitest run --project integracion --no-file-parallelism "$f" || echo "FALLÓ: $f"; done`
 Expected: ninguna línea `FALLÓ:`. Cada archivo corre solo (G10): las reversas de la 0045 a la 0054, las guardas y los runbooks. Las de la 0045 a la 0053 pasan por `sin0054` antes de su propia reversa (P6-4).
 
-Run: `cd /Users/charlycn/Desktop/Proyectos/saskesitashop/.worktrees/fase7a/saskesita && PRUEBA_ENCENDIDO=1 PW_YA_CONSTRUIDO=1 npx playwright test -c playwright.fase7a.config.ts --project encendido --workers 1 tests/constancia-chat.encendido.spec.ts tests/chat-panel.encendido.spec.ts && PW_YA_CONSTRUIDO=1 npx playwright test -c playwright.fase7a.config.ts --project dinero tests/devoluciones.dinero.spec.ts tests/postventa-panel-recorrido.dinero.spec.ts tests/comprobantes-esperando.dinero.spec.ts tests/detalle-pedido.dinero.spec.ts`
-Expected: PASS. `chat-panel.encendido.spec.ts` (P4) confirma que «Mensajes de este pedido» sigue igual con el `Promise.all` de cinco; `devoluciones.dinero.spec.ts` y `postventa-panel-recorrido.dinero.spec.ts` confirman que «Llegó por» sin mensajes queda como hoy y el texto nuevo de `SOLICITUD_YA_ABIERTA` (T7); `comprobantes-esperando.dinero.spec.ts`, que «Me escribió a tiempo» se sigue llenando a mano; `detalle-pedido.dinero.spec.ts`, que «Cancelar pedido» sin mensajes queda como hoy. (`*.dinero.spec.ts` es del proyecto `dinero`, `playwright.config.ts:95`).
+Run: `cd /Users/charlycn/Desktop/Proyectos/saskesitashop/.worktrees/fase7a/saskesita && PW_YA_CONSTRUIDO=1 PRUEBA_ENCENDIDO=1 CRON_SECRET=desechable-chat RESEND_API_KEY= npx playwright test -c playwright.fase7a.config.ts --project encendido --workers 1 tests/constancia-chat.encendido.spec.ts tests/chat-panel.encendido.spec.ts tests/chat-clienta.encendido.spec.ts tests/chat-invitada.encendido.spec.ts && PW_YA_CONSTRUIDO=1 PRUEBA_ENCENDIDO=1 CRON_SECRET=desechable-chat RESEND_API_KEY= npx playwright test -c playwright.fase7a.config.ts --project encendido-movil --workers 1 tests/chat-movil.encendido-movil.spec.ts && PW_YA_CONSTRUIDO=1 npx playwright test -c playwright.fase7a.config.ts --project dinero tests/devoluciones.dinero.spec.ts tests/postventa-panel-recorrido.dinero.spec.ts tests/comprobantes-esperando.dinero.spec.ts tests/detalle-pedido.dinero.spec.ts`
+Expected: PASS. `chat-panel.encendido.spec.ts` (P4) confirma que «Mensajes de este pedido» sigue igual con el `Promise.all` de cinco; `chat-clienta`, `chat-invitada` y `chat-movil` (P3 a P5) confirman que el chat de la clienta sigue igual con lo que T6 suma a `leer.ts`, `reglas.ts`, `tipos.ts` y `acciones-chat-panel.ts` (este último lo importa `canal.ts`); `devoluciones.dinero.spec.ts` y `postventa-panel-recorrido.dinero.spec.ts` confirman que «Llegó por» sin mensajes queda como hoy y el texto nuevo de `SOLICITUD_YA_ABIERTA` (T7); `comprobantes-esperando.dinero.spec.ts`, que «Me escribió a tiempo» se sigue llenando a mano; `detalle-pedido.dinero.spec.ts`, que «Cancelar pedido» sin mensajes queda como hoy. (`*.dinero.spec.ts` es del proyecto `dinero`, `playwright.config.ts:95`). Ninguna saltada: si alguna sale «skipped», a la orden le falta una de las tres variables (`PRUEBA_ENCENDIDO=1 CRON_SECRET=desechable-chat RESEND_API_KEY=`).
 
 Run: `cd /Users/charlycn/Desktop/Proyectos/saskesitashop/.worktrees/fase7a && git status --short`
 Expected: limpio. Si algo cambió (una prueba que se arregló en esta tarea), va en el Step 4; si no, la tarea termina sin commit (G15).
@@ -5977,8 +5993,8 @@ Hecha con la lista de writing-plans: cobertura del diseño, marcadores, nombres 
 
 **Desviaciones del contrato (la opción mínima, anotada):**
 1. La comparación «los medios de hoy con y sin la 0054» del diseño 17.8 vive en `reversa-0054.test.ts` (T3), no en `constancia-chat.test.ts`: necesita `sin0054`, que nace en T3, y quita funciones dentro de una transacción, así que corre sola (G10).
-2. `mensajesParaConstancia` y `mensajesParaConstanciaAction` se prueban con un `describe` al final de `tests/contract/acciones-chat-panel.test.ts` (P4·T2), como dice el contrato (sección 6, y la lista de P6·T6). Ojo: el plan de P4 dice lo contrario en dos lugares (su Task 2, «Files»: «P6·T6 decidió no tocarlo», y su nota de cierre: «crea su propio `constancia-chat-panel.test.ts`»). Manda el contrato; no se crea `constancia-chat-panel.test.ts`.
-3. `tests/unit/panel-vistas.test.ts` se modifica en T7 (el doble `mensajesParaConstanciaAction` en el `chatPanel` de P4·T7 y un `describe`) y en T8 (un `describe`). El contrato no lo lista, pero sin el doble el archivo no carga `acciones-esperando.tsx`.
+2. `mensajesParaConstancia` y `mensajesParaConstanciaAction` se prueban con un `describe` al final de `tests/contract/acciones-chat-panel.test.ts` (P4·T2), como dice el contrato (sección 6, y la lista de P6·T6). No se crea `constancia-chat-panel.test.ts`.
+3. `tests/unit/panel-vistas.test.ts` se modifica en T7 (el doble `mensajesParaConstanciaAction` en el `chatPanel` de P4·T7 y un `describe`) y en T8 (un `describe`). El contrato lo lista (§2 y §6); sin el doble el archivo no carga `acciones-esperando.tsx`.
 4. `sin0054` pasa las devoluciones «chat» a WhatsApp (con `session_replication_role = replica`, dentro de la transacción) antes de correr la reversa, para que la reversa quite la columna y el CHECK, como `sinDatosDe0049`.
 5. «Me escribió a tiempo» con un mensaje manda `escribioEn = creado_en` del mensaje y esconde el campo de la hora (el diseño dice «llena la hora»; mandarla tal cual evita convertirla a la hora local del navegador y perder los segundos).
 6. Los tipos de `src/types/supabase.ts` se escriben a mano como en T1; si `gen types` (en el scratchpad) da otra forma, se copia la suya (G7).
@@ -5987,7 +6003,7 @@ Hecha con la lista de writing-plans: cobertura del diseño, marcadores, nombres 
 9. `reembolsos-admin.ts` sí lee `devoluciones.mensaje_id`, como pide el diseño (17.6). Con el código nuevo y la base sin la 0054 la pestaña «Devoluciones» no carga: por eso el SQL va primero («Los dos órdenes» de §0054). Ver el problema del diseño 3.
 10. `elegir-mensaje.tsx` no lleva `"use client"`: recibe una función por props y solo lo usan componentes de cliente, así que corre en el navegador con ellos (con la directiva, Next avisa que las props de un componente de entrada deben ser serializables).
 11. `runbook-0054.test.ts`, en «tras la reversa», usa `sin0054` en lugar de leer `reversa-0054.sql` a mano: así también pasa las devoluciones «chat» a WhatsApp, y la verificación iii da el CHECK de tres valores.
-12. T3 modifica dos pruebas de P2 que el contrato no le asigna: `reversa-0053.test.ts` y `runbook-0053.test.ts`. Con la 0054 aplicada en la pila (desde T1), `reversa-0053.sql` se niega («Primero la reversa de la 0054», como debe) y el `create function public._constancia_chat` de mentira de P2 choca con la de verdad. Regla 1 de la sección 3 del contrato: la tarea que rompe una prueba la arregla en la misma tarea. El arreglo es pasar por `sin0054` antes de la reversa (se deshace con la transacción) y probar «se niega» con la 0054 de verdad.
+12. T3 modifica dos pruebas de P2 (contrato §2, P6·T3, y §6): `reversa-0053.test.ts` y `runbook-0053.test.ts`. Con la 0054 aplicada en la pila (desde T1), `reversa-0053.sql` se niega («Primero la reversa de la 0054», como debe) y el `create function public._constancia_chat` de mentira de P2 choca con la de verdad. Regla 1 de la sección 3 del contrato: la tarea que rompe una prueba la arregla en la misma tarea. El arreglo es pasar por `sin0054` antes de la reversa (se deshace con la transacción) y probar «se niega» con la 0054 de verdad.
 13. La previa b de `runbook-0054.test.ts` no exige `ultima = '0054'`: antes del `db reset` de T10 la 0054 se aplicó con `psql` y no está en `schema_migrations` (lo mismo hace `runbook-0052.test.ts:90-91`).
 
 **Problemas del diseño (con evidencia):**

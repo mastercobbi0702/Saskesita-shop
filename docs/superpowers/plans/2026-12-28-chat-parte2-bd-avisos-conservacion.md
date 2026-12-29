@@ -45,7 +45,7 @@
   - tipos: `npx tsc --noEmit`; estilo: `npx eslint <rutas>`.
 - **G11 · Playwright (R7).**
   - Siempre con `-c playwright.fase7a.config.ts`: puerto 3100, no versionado, y construye solo salvo `PW_YA_CONSTRUIDO=1`.
-  - Specs encendidas: `PRUEBA_ENCENDIDO=1 npx playwright test -c playwright.fase7a.config.ts --project encendido --workers 1 <spec>`. Con `--project encendido-movil` para las del celular y `--project admin` para las del panel sin encender.
+  - Specs encendidas: `PRUEBA_ENCENDIDO=1 CRON_SECRET=desechable-chat RESEND_API_KEY= npx playwright test -c playwright.fase7a.config.ts --project encendido --workers 1 <spec>`. Con `--project encendido-movil` para las del celular (con las mismas variables) y `--project admin` para las del panel sin encender. Las reglas de esas órdenes y de las pruebas que apagan la tienda están en 5.12 («E2E con la tienda encendida y apagada»).
   - Para correr varias seguidas: `NEXT_PUBLIC_SITE_URL=http://localhost:3100 npm run build` una vez y luego `PW_YA_CONSTRUIDO=1`.
 - **G12 · Reversas y runbook únicos (R8).** `saskesita/supabase/reversa/reversa-0053.sql` y `reversa-0054.sql`; un solo runbook, `docs/runbooks/antes-de-encender.md`.
 - **G13 · Scripts de producción (R9).** Solo P7·T5 a P7·T8 escriben en `.superpowers/`. Ninguna otra tarea lo toca.
@@ -94,7 +94,7 @@
 - **P2-3 · Copias literales con `sed -n`.** Lo que la reversa devuelve tal cual (las cuatro funciones de antes) y la base de §9 (`tareas_hoy`) salen del archivo de origen por rango de líneas, comprobado antes con `grep -n` y después con el md5 del cuerpo. Si un rango no empieza o no termina donde dice este plan, **detente** (regla 3 de «Si algo se rompe», contrato sección 3).
 - **P2-4 · El mantenimiento en las pruebas.** Siempre en `enTransaccion`, con `set transaction isolation level repeatable read` como primera sentencia y una primera corrida que limpia lo viejo de la base compartida (como `mantenimiento-purgas.test.ts:43-45`). Nunca con `session_replication_role = replica` puesto al llamarlo: apaga las cascadas.
 - **P2-5 · Fechas desde la base.** Las fechas de 12 meses y de días se calculan en SQL (`now() - interval '…'`), no con `Date` de JavaScript: `now()` es fijo dentro de la transacción y la aritmética de meses de Postgres no es la de JavaScript.
-- **P2-6 · La firma de la bandeja es `(text,text,integer)`.** La fila 14 de 5.2 dice `bandeja_mensajes_panel(text,integer,integer)`, pero sus argumentos (5.2, «Nombres de los argumentos», y diseño 7.2) son `p_filtro text, p_q text, p_pagina integer`, y así la crea P1·T4 (`2026-12-28-chat-parte1-bd-chat.md:5253-5254`). En esta parte, todo lo que la nombra (la revisión del Step 1 de la Task 1, la reversa, `reversa-0053.test.ts` y el runbook) usa `(text,text,integer)`. Si al empezar `to_regprocedure('public.bandeja_mensajes_panel(text,text,integer)')` sale nulo, **detente**: P1 la dejó con otra firma.
+- **P2-6 · La firma de la bandeja.** La firma es `(text,text,integer)` (contrato 5.2, fila 14, corregida el 2026-12-29): sus argumentos (5.2, «Nombres de los argumentos», y diseño 7.2) son `p_filtro text, p_q text, p_pagina integer`, y así la crea P1·T4 (`2026-12-28-chat-parte1-bd-chat.md:5333-5334`). En esta parte, todo lo que la nombra (la revisión del Step 1 de la Task 1, la reversa, `reversa-0053.test.ts` y el runbook) usa `(text,text,integer)`. Si al empezar `to_regprocedure('public.bandeja_mensajes_panel(text,text,integer)')` sale nulo, **detente**: P1 la dejó con otra firma.
 
 ## Mapa de archivos
 
@@ -167,7 +167,7 @@ Todas llevan `set search_path = ''`. «definer» quiere decir `security definer`
 | 11 | `public.registrar_foto_clienta(text,text,uuid,text,text)` | `jsonb` | definer, volatile, plpgsql | `service_role` | P1·T3 |
 | 12 | `public.marcar_leida_clienta(text,text,uuid,bigint)` | `jsonb` | definer, volatile, plpgsql | `service_role` | P1·T3 |
 | 13 | `public.foto_clienta(text,text,uuid,uuid)` | `jsonb` | definer, stable, plpgsql | `service_role` | P1·T3 |
-| 14 | `public.bandeja_mensajes_panel(text,integer,integer)` | `jsonb` | definer, stable, plpgsql | `authenticated` | P1·T4 |
+| 14 | `public.bandeja_mensajes_panel(text,text,integer)` | `jsonb` | definer, stable, plpgsql | `authenticated` | P1·T4 |
 | 15 | `public.conversacion_panel(uuid,bigint,bigint)` | `jsonb` | definer, stable, plpgsql | `authenticated` | P1·T4 |
 | 16 | `public.enviar_mensaje_panel(uuid,uuid,text,uuid[],bigint)` | `bigint` | definer, volatile, plpgsql | `authenticated` | P1·T4 |
 | 17 | `public.abrir_conversacion_panel(uuid,uuid)` | `uuid` | definer, volatile, plpgsql | `authenticated` | P1·T4 |
@@ -185,7 +185,7 @@ Todas llevan `set search_path = ''`. «definer» quiere decir `security definer`
 **Nombres de los argumentos y valores por omisión**, los del diseño 7.1 y 7.2:
 - 2 `p_texto`; 3 `p_cliente_id, p_pedido_id`; 4 `p_numero, p_token, p_auth_uid, p_crear`; 5 `p_conversacion_id`; 6 `p_conversacion_id, p_autor, p_leido_hasta`; 7 `p_conversacion_id, p_autor, p_personal_id, p_acceso_id, p_pedido_id, p_texto, p_fotos, p_visto_hasta`.
 - 8 `p_numero, p_token, p_auth_uid, p_desde_id bigint default null, p_antes_id bigint default null`; 9 `p_numero, p_token, p_auth_uid, p_pedido_numero, p_texto, p_fotos, p_visto_hasta`; 10 `p_numero, p_token, p_auth_uid, p_mime, p_tamano`; 11 `p_numero, p_token, p_auth_uid, p_ruta, p_sha256`; 12 `p_numero, p_token, p_auth_uid, p_hasta_id`; 13 `p_numero, p_token, p_auth_uid, p_foto_id`.
-- 14 `p_filtro text default 'todas', p_q text default null, p_pagina integer default 1`; 15 `p_id, p_desde_id bigint default null, p_antes_id bigint default null`; 16 `p_conversacion_id, p_pedido_id, p_texto, p_fotos, p_visto_hasta`; 17 `p_cliente_id, p_pedido_id`; 18 `p_conversacion_id, p_hasta_id`; 19 `p_conversacion_id`; 20 `p_conversacion_id, p_mime, p_tamano`; 21 `p_conversacion_id, p_ruta, p_sha256`; 22 `p_pedido_id, p_limite integer default 5`; 23 `p_tope integer default 1000`.
+- 14 `p_filtro text default 'todas', p_q text default null, p_pagina integer default 1` (por eso la firma de la fila 14 es `(text,text,integer)`, corregida el 2026-12-29); 15 `p_id, p_desde_id bigint default null, p_antes_id bigint default null`; 16 `p_conversacion_id, p_pedido_id, p_texto, p_fotos, p_visto_hasta`; 17 `p_cliente_id, p_pedido_id`; 18 `p_conversacion_id, p_hasta_id`; 19 `p_conversacion_id`; 20 `p_conversacion_id, p_mime, p_tamano`; 21 `p_conversacion_id, p_ruta, p_sha256`; 22 `p_pedido_id, p_limite integer default 5`; 23 `p_tope integer default 1000`.
 
 Cada función nueva lleva `comment on function … is '0053: …';` con una frase de qué hace.
 
@@ -280,6 +280,8 @@ Comprobado el 2026-12-28 en la base local (en la 0052). Las cuatro son de `postg
 export type MimeFoto = "image/jpeg" | "image/png" | "image/webp";
 /** Bytes que pasan firmaCoincide para ese tipo, más 16 al azar: cada llamada da otro sha256. */
 export function bytesFoto(mime?: MimeFoto): Buffer;
+/** Sube `bytes` a `ruta` del depósito `mensajes` con el service role y la anota para borrarla. */
+export async function subirAlDeposito(ruta: string, bytes: Buffer, mime: string): Promise<void>;
 export async function sembrarConversacion(o: { clienteId?: string; pedidoId?: string; creadaEn?: Date }, c?: Client): Promise<string>;
 /** Solo la fila (no mueve marcas ni encola avisos). */
 export async function sembrarMensaje(
@@ -326,30 +328,60 @@ export async function avisosChat(
   conversacionId: string,
   c?: Client,
 ): Promise<Database["public"]["Tables"]["avisos"]["Row"][]>;
+/** Enciende la tienda dentro de la transacción `c`: se deshace con ella (G6). */
+export async function encenderEn(c: Client): Promise<void>;
+/** Quién llama en `rpcEn`: postgres, el service role (la tienda web) o una usuaria con sesión. */
+export type QuienLlama = "postgres" | "servidor" | { userId: string };
+/**
+ * Llama `public.<fn>(arg => valor, …)` dentro de la transacción `c`, como `quien`, en un savepoint:
+ * un error no tumba la transacción. Regresa el resultado o el mensaje del error.
+ */
+export async function rpcEn<T = unknown>(
+  c: Client,
+  quien: QuienLlama,
+  fn: string,
+  args: Record<string, unknown>,
+): Promise<{ data: T | null; error: string | null }>;
 // P1·T3
 export function accesoChat(o: { numero: string | null; token?: string | null; authUid?: string | null }): {
   p_numero: string | null;
   p_token: string | null;
   p_auth_uid: string | null;
 };
-/** autorizar_foto_clienta → sube con el service role → registrar_foto_clienta. */
-export async function subirFotoClienta(o: {
-  numero: string | null;
-  token?: string | null;
-  authUid?: string | null;
-  mime?: MimeFoto;
-  bytes?: Buffer;
-}): Promise<{ fotoId: string; ruta: string; sha256: string }>;
+/**
+ * autorizar_foto_clienta → sube con el service role → registrar_foto_clienta. Con `c`, las dos
+ * funciones corren en esa transacción (la tienda encendida con `encenderEn`); sin `c`, por la API
+ * del service role.
+ */
+export async function subirFotoClienta(
+  o: {
+    numero: string | null;
+    token?: string | null;
+    authUid?: string | null;
+    mime?: MimeFoto;
+    bytes?: Buffer;
+  },
+  c?: Client,
+): Promise<{ fotoId: string; ruta: string; sha256: string }>;
 // P1·T4
-/** autorizar_foto_panel y registrar_foto_panel con la sesión de `personal`; sube con el service role. */
-export async function subirFotoPanel(o: {
-  personal: UsuarioPrueba;
-  conversacionId: string;
-  mime?: MimeFoto;
-  bytes?: Buffer;
-}): Promise<{ fotoId: string; ruta: string; sha256: string }>;
+/**
+ * autorizar_foto_panel y registrar_foto_panel con la sesión de `personal`; sube con el service
+ * role. Con `c`, las dos corren en esa transacción como `personal` (la tienda encendida con
+ * `encenderEn`); sin `c`, por la API con `personal.sb`.
+ */
+export async function subirFotoPanel(
+  o: {
+    personal: UsuarioPrueba;
+    conversacionId: string;
+    mime?: MimeFoto;
+    bytes?: Buffer;
+  },
+  c?: Client,
+): Promise<{ fotoId: string; ruta: string; sha256: string }>;
 ```
 `avisosChat` regresa los avisos con `datos->>'conversacion_id'` igual a esa conversación, por `id`.
+- `subirFotoClienta` y `subirFotoPanel` llevan el segundo argumento opcional `c?: Client`: sin `c` se comportan igual que antes; con `c` corren en la transacción de la prueba, con la tienda encendida dentro de ella (G6). En los dos casos el archivo queda fuera de la transacción y se anota para `borrarFotosChatDePrueba`.
+- `encenderEn`, `QuienLlama` y `rpcEn` (P1·T2) son para las pruebas que encienden la tienda dentro de su transacción. Los `bigint` que regresa una función por `rpcEn` llegan como texto (pg); los de un `jsonb`, como número.
 
 
 **`tests/helpers/invariantes.ts`** (P2·T3):
@@ -386,7 +418,7 @@ export async function sin0053(c: Client): Promise<void> {
 - Las dos van inmediatamente antes del comentario de `sin0051` (el que empieza con `/**` y sigue con ` * Si la 0051 está aplicada`).
 - `sin0051` suma como primera línea de su cuerpo `  await sin0053(c); // la cadena se revierte de la más nueva hacia atrás`.
 - El comentario de arriba del archivo suma una frase: encima de la 0051 van la 0053 y la 0054 (sin0054 → sin0053 → sin0051).
-- P6·T3: `export async function sin0054(c: Client)`, gemela de `sin0053` con `_constancia_chat(uuid,text)` y `reversa-0054.sql`, sin nada antes; y el cuerpo de `antesDe0053` pasa a `  await sin0054(c);`.
+- P6·T3: `export async function sin0054(c: Client)`, gemela de `sin0053` con `_constancia_chat(uuid,text)` y `reversa-0054.sql`; y el cuerpo de `antesDe0053` pasa a `  await sin0054(c);`. Antes de correr `reversa-0054.sql`, `sin0054` hace un solo paso de datos, dentro de la transacción de la prueba y con `session_replication_role = replica`, como `sinDatosDe0049`: pasa a `whatsapp` las devoluciones con `origen_aviso = 'chat'` (con `mensaje_id` nulo). No hace nada más (corregido el 2026-12-29; antes decía «sin nada antes»).
 
 #### 5.13 · Runbook
 
@@ -3951,7 +3983,7 @@ __TEXTOS_0053__
 
 FIN_SECCION
 TEXTOS=$(mktemp)
-sed -n '1628,1688p' docs/superpowers/specs/2026-12-24-chat-tienda-design.md > "$TEXTOS"
+awk '/^Las referencias son del documento legal/{f=1} f{print} f && /[(]pregunta 35 del documento legal[)][?]$/{exit}' docs/superpowers/specs/2026-12-24-chat-tienda-design.md > "$TEXTOS"
 node - "$SECCION" "$TEXTOS" <<'FIN_NODE'
 const fs = require("fs");
 const [seccion, textos] = process.argv.slice(2).map((f) => fs.readFileSync(f, "utf8"));
@@ -3959,7 +3991,7 @@ const ruta = "docs/runbooks/antes-de-encender.md";
 let r = fs.readFileSync(ruta, "utf8");
 if (r.includes("## §0053")) throw new Error("§0053 ya está");
 if (!textos.startsWith("Las referencias son del documento legal") || !textos.trimEnd().endsWith("(pregunta 35 del documento legal)?"))
-  throw new Error("El rango 1628-1688 del diseño no es la sección 18");
+  throw new Error("Lo que se sacó del diseño no es la sección 18 completa");
 const ancla = "## Etapa B · lo que falta para encender";
 if (r.split("\n" + ancla + "\n").length !== 2) throw new Error("El ancla de la Etapa B no sale una sola vez");
 r = r.replace("\n" + ancla + "\n", "\n" + seccion.replace("__TEXTOS_0053__\n", textos) + ancla + "\n");
@@ -4145,7 +4177,7 @@ EOF
 
 ## Textos nuevos para el abogado
 
-Esta parte no agrega textos que vea la clienta. Lo que nace aquí lo lee solo el personal en el panel: la tarjeta de «Hoy» «Mensajes sin contestar» (su texto y su enlace los fija P4·T8) y las claves del aviso, que el trabajador de correos convierte en texto en P5. La Task 7 junta en el runbook §0053 («Textos nuevos para el abogado») la sección 18 del diseño completa, copiada con `sed -n '1628,1688p'`: el Aviso de privacidad, los Términos, las políticas, la ficha de preventa, los correos de después de la compra y las tres preguntas.
+Esta parte no agrega textos que vea la clienta. Lo que nace aquí lo lee solo el personal en el panel: la tarjeta de «Hoy» «Mensajes sin contestar» (su texto y su enlace los fija P4·T8) y las claves del aviso, que el trabajador de correos convierte en texto en P5. La Task 7 junta en el runbook §0053 («Textos nuevos para el abogado») la sección 18 del diseño completa, copiada con `awk` desde la línea «Las referencias son del documento legal» hasta la de «(pregunta 35 del documento legal)?»: el Aviso de privacidad, los Términos, las políticas, la ficha de preventa, los correos de después de la compra y las tres preguntas.
 
 ## Autorrevisión
 
@@ -4179,7 +4211,7 @@ Esta parte no agrega textos que vea la clienta. Lo que nace aquí lo lee solo el
 ## Notas para quien ejecuta
 
 - **Orden.** Las Tasks van en orden. Las 1 a 4 escriben SQL de la 0053; las 5 a 7 lo leen. Si después de la Task 7 cambia el SQL de la 0053, se rehace el Step 3 de la Task 7 (la huella, G27) y, si cambió una de las cuatro de antes, la reversa (Task 5, Step 2).
-- **P1 primero.** Esta parte empieza con la 0053 §1–§5 aplicada en local (Task 1, Step 1). Si `bandeja_mensajes_panel(text,text,integer)` no existe, **detente** (P2-6).
+- **P1 primero.** Esta parte empieza con la 0053 §1–§5 aplicada en local (Task 1, Step 1). La firma es `(text,text,integer)` (contrato 5.2, fila 14, corregida el 2026-12-29); si `bandeja_mensajes_panel(text,text,integer)` no existe, **detente** (P2-6).
 - **La base local es compartida.** Todo lo que escribe va en `enTransaccion`, que se deshace. Lo que quita o redefine funciones o tablas (reversas, la 0053 completa, los bloques «tras la reversa») corre con `PRUEBA_ENCENDIDO=1 … --no-file-parallelism`, cada archivo solo (P2-2).
 - **Copias literales.** La reversa y la base de §9 salen con `sed -n` de sus rangos. Antes, el Step que lo hace revisa la primera y la última línea; después, una prueba compara el md5 del cuerpo. Si un rango no cuadra, **detente** (P2-3): alguien cambió el archivo de origen.
 - **Nada de producción.** Esta parte no toca `.superpowers/` (G13) ni se conecta a nada remoto. Los scripts `aplicar-0053.sh` y `chat.sh` que nombra el runbook son de P7.

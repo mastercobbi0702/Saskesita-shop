@@ -1,11 +1,11 @@
 # Diseño: chat entre clientas y la tienda
 
-**Fecha:** 2026-12-24, enmendado el 2026-12-28 · **Rama:** `feat/chat`, sobre `main` 3b8d062 (ya trae el PR #126, con la 0051 y la 0052)
+**Fecha:** 2026-12-24, enmendado el 2026-12-28 y el 2026-12-29 · **Rama:** `feat/chat`, sobre `main` 693728a (trae el PR #126, con la 0051 y la 0052, y los #127 y #128); su cabeza al empezar la construcción es `e3e6852` («docs(chat): planes de las siete partes, escritos y revisados») o un commit de `docs(chat)` encima
 **Estado de partida:** producción en la migración 0052, tienda apagada y sin clientas. La 0051 (buscador) y la 0052 (corregir datos de entrega) ya están aplicadas y verificadas. Este diseño agrega la **0053** (el chat) y la **0054** (el mensaje como constancia, sección 17).
 **Aprobado por el usuario:** las 14 decisiones de la sección 2 el 2026-12-24 y las 5 de la sección 2b el 2026-12-28.
 **Confirmado por el usuario el 2026-12-28 («sí a todo»):** las excepciones de la decisión 15 (2b), «Saskesita te escribió» cuando la tienda escribe primero (sección 9), nunca registrar una CLABE ni la elección de una compensación por mensaje (17.3, sección 19), y dos arreglos aparte, después de este PR y antes de encender (sección 19). El contrato del plan (`docs/superpowers/plans/2026-12-28-chat-00-contrato.md`, secciones 7 a 9) precisa este diseño en 41 decisiones de construcción y 5 problemas resueltos; donde lo precisa, manda el contrato.
 
-Las rutas de código son relativas a `saskesita/`. Las de `docs/`, `scripts/` y `.github/` son de la raíz del repositorio; `.superpowers/` está fuera de git. Las líneas citadas se revisaron en `feat/chat` sobre `main` 3b8d062. El documento legal (`docs/legal/2026-12-16-textos-legales-para-abogado.md`) no está en esta rama: sus líneas son de `docs/plano-reorganizacion` (aa5d8a0). Los ejemplos («Ana», «Luz», «SK-01023») son inventados.
+Las rutas de código son relativas a `saskesita/`. Las de `docs/`, `scripts/` y `.github/` son de la raíz del repositorio; `.superpowers/` está fuera de git. Las líneas citadas se revisaron en `feat/chat` sobre `main` 3b8d062 y no cambiaron al rebasar sobre 693728a: los dos archivos que tocan #127 y #128 no los cita nadie. El documento legal (`docs/legal/2026-12-16-textos-legales-para-abogado.md`) no está en esta rama: sus líneas son de `docs/plano-reorganizacion` (aa5d8a0). Los ejemplos («Ana», «Luz», «SK-01023») son inventados.
 
 ---
 
@@ -173,7 +173,7 @@ Página nueva `src/app/panel/mensajes/page.tsx`, con `requiereRol(["administrado
   - «espera hace 3 h» si está sin contestar; si no, la hora del último mensaje.
   - Va en negritas si tiene mensajes sin leer, y todo el renglón enlaza a la conversación.
 - 25 por página, como `/panel/pedidos`. Solo salen conversaciones con al menos un mensaje.
-- Vacía: «No hay mensajes sin contestar.» o «Todavía no hay mensajes.».
+- Vacía: «No hay mensajes sin contestar.» o «Todavía no hay mensajes.». En «Resueltas», «No hay conversaciones resueltas.»; con búsqueda, «Ninguna conversación coincide con tu búsqueda.». Si la lectura falla, «No se pudieron leer los mensajes. Recarga la página.». Son textos del panel, que solo ve el personal (los decidió P4).
 
 ### 5.4 Conversación: `/panel/mensajes/[id]`
 Página nueva `src/app/panel/mensajes/[id]/page.tsx`, con el mismo `requiereRol`.
@@ -199,6 +199,7 @@ Página nueva `src/app/panel/mensajes/[id]/page.tsx`, con el mismo `requiereRol`
 - **Detalle del pedido** (`src/app/panel/pedidos/[id]/page.tsx`): junto a la sección «Cliente» (`:486-510`), el recuadro «Mensajes de este pedido».
   - Muestra los 5 mensajes más recientes marcados con ese pedido; si es de invitada, los de su conversación. Uno con solo fotos dice «Foto» o «2 fotos»; las fotos se ven al abrir la conversación.
   - Lleva «Abrir la conversación» y «Escribirle a la clienta».
+  - Sin mensajes dice «Todavía no hay mensajes sobre este pedido.»; si la lectura falla, «No se pudieron leer los mensajes de este pedido.». Son textos del panel, que solo ve el personal (los decidió P4).
 - **Ficha** (`src/app/panel/clientes/[id]/page.tsx`, junto a la sección de datos, `:50`): «Escribirle a la clienta».
 - **«Escribirle a la clienta»** llama `abrir_conversacion_panel` y lleva a `/panel/mensajes/<id>?pedido=<pedido_id>`.
   - Si la conversación ya existe, la reutiliza; si no, la crea vacía (con `_chat_crear_conversacion`, 7.1).
@@ -322,7 +323,7 @@ Todas son `SECURITY DEFINER` con `set search_path = ''` y empiezan con `perform 
 
 | Firma | Regresa | Qué hace |
 |---|---|---|
-| `mensajes_clienta(p_numero text, p_token text, p_auth_uid uuid, p_desde_id bigint default null, p_antes_id bigint default null)` | `{ok, conversacion: {id, estado, sin_leer, fotos_usadas} \| null, mensajes: [{id, autor, firma, texto, creado_en, pedido_numero, fotos: [uuid]}], hay_anteriores}` | Hasta 50 mensajes: los posteriores a `p_desde_id` (actualización) o los anteriores a `p_antes_id` (historial). `firma` es «Saskesita» en los de la tienda. `texto` puede ser `''` (solo fotos). `fotos_usadas` = `_chat_fotos_vivas(id)`. Nunca regresa `personal_id` ni nombres del personal. No crea la conversación. |
+| `mensajes_clienta(p_numero text, p_token text, p_auth_uid uuid, p_desde_id bigint default null, p_antes_id bigint default null)` | `{ok, conversacion: {id, estado, sin_leer, fotos_usadas, clienta_escribio} \| null, mensajes: [{id, autor, firma, texto, creado_en, pedido_numero, fotos: [uuid]}], hay_anteriores}` | Hasta 50 mensajes: los posteriores a `p_desde_id` (actualización) o los anteriores a `p_antes_id` (historial). `firma` es «Saskesita» en los de la tienda. `texto` puede ser `''` (solo fotos). `fotos_usadas` = `_chat_fotos_vivas(id)`. Nunca regresa `personal_id` ni nombres del personal. No crea la conversación. |
 | `enviar_mensaje_clienta(p_numero text, p_token text, p_auth_uid uuid, p_pedido_numero text, p_texto text, p_fotos uuid[], p_visto_hasta bigint)` | `{ok, mensaje_id}` | Resuelve el acceso con `_chat_conversacion_clienta(…, p_crear => coalesce(cardinality(p_fotos), 0) = 0)`: crea la conversación solo si el mensaje no trae fotos (con fotos ya la creó `autorizar_foto_clienta`; si no existe, `CHAT_FOTO_VENCIDA` y no crea una vacía). Revisa el pedido marcado (de su cuenta; la invitada solo puede marcar el suyo). Registra con `_chat_registrar_mensaje`, que revisa el texto, las fotos y el límite, y guarda `acceso_id` si entró por enlace. |
 | `autorizar_foto_clienta(p_numero text, p_token text, p_auth_uid uuid, p_mime text, p_tamano int)` | `{ok, ruta}` | Crea la conversación si falta. Revisa el tipo, el tamaño declarado, el tope de 50 fotos vivas (con la conversación bloqueada) y la cuota diaria (sección 10). Deja la foto autorizada (6.1) y regresa su `ruta`, `<conversacion_id>/<uuid>.<ext>`: la escoge la base, no el servidor. De dos autorizaciones con 49 vivas, la segunda se rechaza aquí. |
 | `registrar_foto_clienta(p_numero text, p_token text, p_auth_uid uuid, p_ruta text, p_sha256 text)` | `{ok, foto_id}` | Confirma la foto. Busca la autorizada con esa ruta: de su conversación, subida por ella, sin confirmar y de menos de 24 h; si no hay, `CHAT_FOTO_VENCIDA`. Revisa que exista en `storage.objects` con su tipo y tamaño, como `registrar_comprobante` (`0036:4154-4155`). Pone el sha256 y el tamaño real. Queda pendiente (`mensaje_id` nulo). El tope no se vuelve a revisar: la foto ya contaba desde que se autorizó. |
@@ -344,7 +345,7 @@ Todas son `SECURITY DEFINER` con `set search_path = ''` y empiezan con `perform 
   ```
   Es idempotente: aplicarla dos veces da lo mismo que una. La U+200D (ZWJ) se queda, porque arma las familias de emoji; la U+0085 y los demás C1 se quitan.
 - `_mensajes_inmutables() returns trigger`: la del disparador `mensajes_inmutables` (6.1).
-- `_chat_conversacion_clienta(p_numero text, p_token text, p_auth_uid uuid, p_crear boolean) returns jsonb`: resuelve el acceso, crea la conversación si hace falta (con `_chat_crear_conversacion`) y regresa `{conversacion_id, pedido_id, acceso_id}` o el error.
+- `_chat_conversacion_clienta(p_numero text, p_token text, p_auth_uid uuid, p_crear boolean) returns jsonb`: resuelve el acceso, crea la conversación si hace falta (con `_chat_crear_conversacion`) y regresa `{ok, conversacion_id, cliente_id, pedido_id, acceso_id}` o el error (la forma del contrato, 5.3 n.º 4).
 - `_chat_crear_conversacion(p_cliente_id uuid, p_pedido_id uuid) returns uuid`: la única que crea conversaciones; recibe uno de los dos. Hace `insert … on conflict (cliente_id) do nothing returning id` (u `on conflict (pedido_id)`) y, si no regresa fila, `select id` en otra sentencia. Es el patrón de `_encolar_aviso` (`0036_pedido_confiable.sql:1141-1145`).
   - Por qué: `cliente_id` y `pedido_id` son `unique` (6.1). Si dos crean a la vez (la clienta con dos pestañas, o su primer mensaje mientras la dueña pulsa «Escribirle a la clienta»), un `insert` simple daría el error 23505 y la clienta perdería su envío con un error genérico.
   - Con `on conflict`, el segundo `insert` espera al primero y no hace nada. En READ COMMITTED, su `select` ya ve la fila confirmada: los dos usan la misma conversación.
@@ -379,7 +380,7 @@ Todas son `SECURITY DEFINER` y empiezan con `if not public.es_personal('{adminis
 | Firma | Regresa | Qué hace |
 |---|---|---|
 | `bandeja_mensajes_panel(p_filtro text default 'todas', p_q text default null, p_pagina int default 1)` | `{total, filas: [{id, nombre, invitada, pedido_numero, extracto, fotos, ultimo_autor, ultimo_mensaje_en, esperando_desde, sin_leer, estado}]}` | 25 por página, con el orden y la búsqueda de 5.3. `fotos` son las del último mensaje; `extracto` puede ser `''`. |
-| `conversacion_panel(p_id uuid, p_desde_id bigint default null, p_antes_id bigint default null)` | `{conversacion: {…, fotos_usadas}, clienta: {nombre, email, telefono, cliente_id}, pedidos: [{id, numero, estado, creado_en}], mensajes: [{id, autor, personal_nombre, texto, creado_en, pedido_id, pedido_numero, fotos}]}` | Lo que pinta 5.4. `texto` puede ser `''`. No marca leído. Si no existe, `CHAT_NO_EXISTE`. |
+| `conversacion_panel(p_id uuid, p_desde_id bigint default null, p_antes_id bigint default null)` | `{conversacion: {…, fotos_usadas}, clienta: {nombre, email, telefono, cliente_id, invitada}, pedidos: [{id, numero, estado, creado_en}], mensajes: [{id, autor, personal_nombre, texto, creado_en, pedido_id, pedido_numero, fotos}], hay_anteriores}` | Lo que pinta 5.4. `texto` puede ser `''`. No marca leído. Si no existe, `CHAT_NO_EXISTE`. |
 | `enviar_mensaje_panel(p_conversacion_id uuid, p_pedido_id uuid, p_texto text, p_fotos uuid[], p_visto_hasta bigint)` | `bigint` (id del mensaje) | El pedido marcado debe ser de esa clienta (o el de la invitada); si no, `CHAT_PEDIDO_AJENO`. Llama a `_chat_registrar_mensaje(…, 'tienda', <personal>, null, p_pedido_id, p_texto, p_fotos, p_visto_hasta)`; si regresa error, lo lanza con `raise`: `CHAT_MENSAJE_VACIO`, `CHAT_TEXTO_LARGO`, `CHAT_FOTOS_MAXIMO`, `CHAT_FOTO_VENCIDA` o `CHAT_NO_EXISTE`. |
 | `abrir_conversacion_panel(p_cliente_id uuid, p_pedido_id uuid)` | `uuid` | Con un pedido de cuenta, la conversación de esa cuenta; con uno de invitada, la del pedido; con solo `p_cliente_id`, la de la cuenta. Si no existe, la crea con `_chat_crear_conversacion` (7.1). |
 | `marcar_leida_panel(p_conversacion_id uuid, p_hasta_id bigint)` | `void` | El lado de la tienda de lo leído: bloquea primero y usa `_chat_sin_leer_desde`. |
@@ -419,7 +420,7 @@ La 0052 no las toca («No redefine ninguna función», `0052_corregir_envio.sql:
 - **`src/lib/datos/acciones-chat-panel.ts`** (`"use server"`, con la sesión, `resolverRpc` y `esPersonal` de `src/lib/datos/resultado-panel.ts:63`, `:83`). Acciones:
   - `leerConversacionPanelAction`
   - `enviarMensajePanelAction` (manda el texto normalizado, igual que la de la clienta)
-  - `abrirConversacionAction` (redirige)
+  - `abrirConversacionAction` (no redirige: regresa `{id}` y el botón navega; contrato D17)
   - `marcarLeidaPanelAction`
   - `resolverConversacionAction`
   - `prepararFotoPanelAction` y `confirmarFotoPanelAction`. Estas dos revisan el rol con la sesión antes de usar el service role para Storage, como `prepararComprobanteReembolsoAction` (`src/lib/datos/acciones-compensaciones.ts:126-151`).
@@ -474,7 +475,7 @@ La 0052 no las toca («No redefine ninguna función», `0052_corregir_envio.sql:
 | `src/lib/avisos/plantillas/mensajes.ts` | Las plantillas de los dos correos nuevos. |
 
 `ContextoMiPedido` (`LoQueSigue.tsx:36-43`) suma `chat: { href: string } | null`, y `VistaMiPedido.tsx:123-131` lo llena:
-- `/pedido/SK-01023#mensajes` en el enlace (con `rutaPedido`, `src/lib/acceso/cookie.ts:37-39`);
+- `/pedido/SK-01023#mensajes` en el enlace, armado en línea con `/pedido/${encodeURIComponent(numero)}#mensajes` y no con `rutaPedido`: `src/lib/acceso/cookie.ts` importa `server-only`, y las pruebas unitarias que pintan `VistaMiPedido` dejarían de cargar (contrato 5.9);
 - `/cuenta/mensajes?pedido=SK-01023` en la cuenta, o cuando el pedido es de una cuenta;
 - `null` con la tienda apagada.
 
@@ -619,7 +620,7 @@ Dos tipos nuevos en `TIPOS_AVISO` (`src/lib/avisos/plantillas/index.ts:11-31`; h
 
 ## 11. «Hoy»
 **`tareas_hoy()`** se redefine desde su última versión (`0051_buscador_panel.sql:356-666`). Queda igual salvo dos cosas:
-- `permisos` (`:391-416`, 23 filas) suma la fila `(24, 'mensajes_sin_contestar', '{administradora,auxiliar}')`.
+- `permisos` (`:391-416`, 23 filas) suma la fila `(2, 'mensajes_sin_contestar', '{administradora,auxiliar}')`, en el orden 2 y no en el 24: las de hoy del 2 al 23 pasan al 3 a 24 (contrato D8).
 - `filas` suma:
   ```sql
   select 'mensajes_sin_contestar', c.id, null, c.esperando_desde, null, null,
@@ -785,10 +786,10 @@ Dos tipos nuevos en `TIPOS_AVISO` (`src/lib/avisos/plantillas/index.ts:11-31`; h
 ### 13.2 Textos con «WhatsApp» en mayúscula que ese `grep` no encuentra
 | Archivo:línea | Texto de hoy | Con el chat |
 |---|---|---|
-| `LoQueSigue.tsx:47` | «No pudimos aceptar tu pago. Escríbenos por WhatsApp y lo resolvemos contigo.» | **Cambia** a «Escríbenos un mensaje y lo resolvemos contigo.» |
+| `LoQueSigue.tsx:47` | «No pudimos aceptar tu pago. Escríbenos por WhatsApp y lo resolvemos contigo.» | **Cambia** a «Escríbenos un mensaje y lo resolvemos contigo.» El texto vive en `TEXTO_PASO`; sus dos versiones (con y sin chat) se deciden en `:539` |
 | `LoQueSigue.tsx:201` | «Si se te pasó, escríbenos por WhatsApp antes del…» | **Cambia** a la frase de su correo, letra por letra (13.3, fila 6) |
 | `LoQueSigue.tsx:330-331` | «Te escribimos por WhatsApp para acordar la entrega.» (contra entrega) | Se queda: la entrega en Acapulco se acuerda por WhatsApp (T&C 5.3) |
-| `LoQueSigue.tsx:406`, `:413` y `:415` | «escríbenos por WhatsApp» cuando ya no puede subir comprobante (T&C 4.5) | **Cambia** a las frases de sus correos, letra por letra (13.3, filas 4 y 1). `:413` dice «Ya no puedes subir comprobantes desde el sitio. Escríbenos un mensaje.». Van al abogado (sección 18) |
+| `LoQueSigue.tsx:406`, `:413` y `:415` | «escríbenos por WhatsApp» cuando ya no puede subir comprobante (T&C 4.5) | **Cambia** a las frases de sus correos, letra por letra (13.3, filas 4 y 1). `:413` dice «Ya no puedes subir comprobantes desde el sitio. Escríbenos un mensaje.»; hoy esa rama no se alcanza: se cambia igual, pero ninguna prueba la puede fijar. Van al abogado (sección 18) |
 | `LoQueSigue.tsx:474` | «Pídenos los datos bancarios por WhatsApp para completar tu pago.» | **Cambia** a «Pídenos los datos bancarios con un mensaje para completar tu pago.» |
 | `CancelarCompra.tsx:186`, `:204` y `:207` | «escríbenos por WhatsApp» / «por WhatsApp o correo» (T&C 8.2) | **Cambia** (17.7). El texto de `por_validar` va al abogado (T&C 8.2) |
 | `src/lib/legales/textos-checkout.ts:58` (`REGRESO_SIN_COSTO`; sale en `CancelarCompra.tsx:150` y en el correo `devolucion_rechazada`) | «Te escribimos por WhatsApp para regresarte tus piezas sin costo para ti.» | **Cambia** a «Te escribimos para regresarte tus piezas sin costo para ti.» (13.3, fila 8) |
@@ -865,11 +866,11 @@ Las filas 2 a 7 son de pedidos cancelados o vencidos: el chat no se cierra por e
 
 | # | Propuesta exacta | Al abogado |
 |---|---|---|
-| 1 `tercerRechazo` (`pago.ts:104`; gemelo `LoQueSigue.tsx:415`) | Ya no puedes subir comprobantes desde el sitio. Escríbenos un mensaje antes del {fecha}; si nos escribes a tiempo, tu pedido no se cancela hasta que lo resolvamos contigo. | Sí. Cambia «Tercer rechazo» (§4.6, `:589`) y toca la T&C 4.5 (`:116`) |
+| 1 `tercerRechazo` (`pago.ts:104`; gemelo `LoQueSigue.tsx:415`) | Ya no puedes subir comprobantes desde el sitio. Escríbenos un mensaje antes del {fecha}; si nos escribes a tiempo, tu pedido no se cancela hasta que lo resolvamos contigo. Sin fecha (`recordatorio_pago` le pasa «la fecha que ves en «Mi pedido»»), «antes del {fecha}» pasa a «antes de la fecha que ves en «Mi pedido»»: hoy sale «antes del la fecha…». Lo corrige P5·T3 con la regla de `antesDel` (`preventa.ts:17-18`). La misma regla corrige dos frases de `comprobante_rechazado` que sin fecha también dicen «antes del la fecha…» y no son filas de esta tabla: «Sube otro antes de la fecha que ves en «Mi pedido».» (`pago.ts:252`) y «Sube el comprobante del resto antes de la fecha que ves en «Mi pedido».» (`subeElResto`, `pago.ts:207`). Con fecha no cambian. | Sí. Cambia «Tercer rechazo» (§4.6, `:589`) y toca la T&C 4.5 (`:116`) |
 | 2 `pago.ts:218` | Tu preventa ya se canceló porque su saldo no se liquidó a tiempo. Si sí nos transferiste ese saldo, escríbenos un mensaje con una captura de tu comprobante: te devolvemos tu dinero. | Sí, texto nuevo |
 | 3 `pago.ts:227` | Si sí nos transferiste, escríbenos un mensaje con una captura de tu comprobante: te devolvemos tu dinero. | Sí, texto nuevo |
 | 4 `pago.ts:233` (gemelo `LoQueSigue.tsx:406`) | Si ya nos habías transferido, escríbenos un mensaje antes del {fecha} con una captura de tu comprobante: {lo que sigue} | Sí, texto nuevo |
-| 5 `pago.ts:292` | Ya no puedes subir comprobantes desde el sitio: escríbenos un mensaje con una captura de tu comprobante antes del {fecha}. | Sí (el código ya dice «va al abogado», `:290`) |
+| 5 `pago.ts:292` | Ya no puedes subir comprobantes desde el sitio: escríbenos un mensaje con una captura de tu comprobante antes del {fecha}. Sin fecha (`vence` nulo), «antes del {fecha}» pasa a «antes de la fecha que ves en «Mi pedido»»: hoy sale «antes del la fecha…». Lo corrige P5·T3 con la misma regla de la fila 1, que también cubre «Sube otro» y «Sube el comprobante del resto» de `comprobante_rechazado`. | Sí (el código ya dice «va al abogado», `:290`) |
 | 6 `pago.ts:330` (gemelo `LoQueSigue.tsx:201`) | Si se te pasó, escríbenos un mensaje antes del {fecha}: si las piezas siguen disponibles, coordinamos la entrega. | Sí. Cabe en la T&C 5.5 (`:143`), que dice «escríbenos» sin canal |
 | 7 `pago.ts:360` | ¿Ya habías transferido? Escríbenos un mensaje con una captura de tu comprobante antes del {fecha}: {lo que sigue} | Sí. «Cancelado por plazo» (§4.6, `:590`) no tiene esta variante |
 | 8 `REGRESO_SIN_COSTO` | Te escribimos para regresarte tus piezas sin costo para ti. | Sí, texto nuevo |
@@ -925,7 +926,7 @@ Todo corre en la pila local; los correos se leen en Mailpit (`tests/helpers/mail
   - `hoy-tareas.test.ts`: la tarjeta nueva y «el más viejo lleva 5 h»; el caso más viejo enlaza a `/panel/mensajes/<id>` para la administradora y para la auxiliar; los casos de pedido y de producto siguen como hoy.
   - `plantillas-avisos.test.ts`: los dos tipos nuevos sin texto ni fotos y con sus asuntos. `componer`: con `botonChat` y enlace, el botón es `${ENLACE}#mensajes`; con `con_cuenta`, `/cuenta/mensajes?pedido=SK-01023` y el HTML no trae `/p/`; para la tienda y sin enlace, nada cambia; en los demás correos a la clienta, el pie conserva su WhatsApp. Las frases nuevas en `:470` (contra entrega vencida), `:742` (`REGRESO_SIN_COSTO`), `:773` (`no_procede`) y `:1284-1294` (plazo nuevo sin poder subir; `:1298-1300` sigue igual). `LINEA_94` (`:506-509`), `LINEA_33` (`:577-580`) y `BONIFICACION` (`:791-794`) cambian solo con la versión del abogado.
   - `plantillas-pago.test.ts`: la frase nueva en `:107`, `:141`, `:188`, `:210`, `:223`, `:235`, `:244`, `:255`, `:291`, `:332`, `:406` y `:464`, y los títulos de `:399` y `:460`. `botonChat` es «Escribir un mensaje» en las cinco ramas de 13.3 y no aparece en las demás (por ejemplo, con `pideOtro` verdadero o en `pedido_recibido` de contra entrega).
-  - `lo-que-sigue-pago.test.ts` (compara el correo con «Mi pedido»): la frase nueva en `:59-60`, `:322`, `:334` y `:417`; en `:94`, un `ctx` con `chat` (el de hoy se queda para la tienda apagada); en `:124-130` y `:697-712`, el título y el `href` del chat en vez de `wa.me`; en `:370-372`, `escribeMiPedido` busca «escríbenos un mensaje». `tercerRechazoMiPedido` (`:392-393`) no cambia.
+  - `lo-que-sigue-pago.test.ts` (compara el correo con «Mi pedido»): la frase nueva en `:59-60`, `:322`, `:334` y `:417`; en `:94`, un `ctx` con `chat` (el de hoy se queda para la tienda apagada); en `:124-130` y `:697-712`, el título y el `href` del chat en vez de `wa.me`; en `:370-372`, `escribeMiPedido` busca «escríbenos un mensaje». `tercerRechazoMiPedido` (`:392-393`) no cambia. El archivo tiene más líneas que cambian que las listadas aquí: las cubre P3·T8.
   - `lo-que-sigue-acciones.test.ts`: `REGRESO_SIN_COSTO` nuevo (`:434`); `CancelarCompra` con `chat` no pinta `wa.me` (17.7); sin `chat`, `:120-152` y `:691` siguen igual.
   - `correo-plantillas-enlace.test.ts`: se borra el caso de `correoConfirmacionPedido` (`:22-28`), con su nombre en el import de `:7` y sus datos de `:8-19`. El de `correoPagoConfirmado` (`:29-33`) se queda.
   - `whatsapp-mi-pedido.test.ts` (nueva): la lista de 13.1 y 13.2, sobre lo que pinta `VistaMiPedido` (13.2).
@@ -951,7 +952,7 @@ Todo corre en la pila local; los correos se leen en Mailpit (`tests/helpers/mail
   - `chat.test.ts`:
     - acceso por token y por sesión; `CHAT_EN_TU_CUENTA`; marcar un pedido ajeno;
     - con la tienda apagada, las seis de la clienta y las cuatro de 7.2 que escriben (`enviar_mensaje_panel`, `abrir_conversacion_panel`, `autorizar_foto_panel` y `registrar_foto_panel`) dan `CHAT_NO_DISPONIBLE`; `marcar_leida_panel`, `resolver_conversacion_panel` y las lecturas del panel funcionan;
-    - dos conexiones crean a la vez la conversación de una cuenta, y otras dos la de un pedido de invitada: en cada caso las dos reciben la misma y ninguna da error;
+    - dos conexiones crean a la vez la conversación de una cuenta, y otras dos la de un pedido de invitada: en cada caso las dos reciben la misma y ninguna da error. Se prueba con la interna (`_chat_conversacion_clienta`, que crea con `_chat_crear_conversacion`), para la cuenta y para la invitada: la tienda local sigue apagada (G6 del contrato);
     - solo fotos pasa, de la clienta y del panel, y guarda `texto = ''`; vacío sin fotos y solo espacios dan `CHAT_MENSAJE_VACIO`; 2,001 caracteres da `CHAT_TEXTO_LARGO` y 2,000 emojis pasan;
     - una foto de otra conversación, del otro lado, ya mandada, sin confirmar, de más de 24 h o repetida da `CHAT_FOTO_VENCIDA` y no inserta nada; confirmar una ruta que no se autorizó también da `CHAT_FOTO_VENCIDA`;
     - el CHECK rechaza `' hola'` y `E'a\rb'` insertados directo;
@@ -984,12 +985,13 @@ Todo corre en la pila local; los correos se leen en Mailpit (`tests/helpers/mail
 1. **`tests/chat-clienta.encendido.spec.ts`** (con cuenta):
    - Ana abre su pedido SK-01023 y pulsa «Escríbenos sobre este pedido».
    - Escribe y adjunta una foto. En otro mensaje manda solo una foto: «Enviar» se habilita sin texto.
-   - La dueña ve «Mensajes (1)» y el mensaje marcado «Sobre el pedido SK-01023», con la foto.
+   - La dueña ve «Mensajes (1)» y el mensaje marcado «Sobre el pedido SK-01023», con la foto. El menú se comprueba por su nombre accesible, «Mensajes, N sin leer» (`src/app/panel/_componentes/nav-panel.tsx`), con N igual al conteo de la base hecho en el mismo intento.
    - La dueña contesta. Ana lo ve firmado «Saskesita» en menos de 15 s, sin recargar.
    - En otra prueba Ana no lo lee: la prueba adelanta el `enviar_desde` del aviso en la base local, y le llega a Mailpit «Saskesita te contestó» sin el texto, y solo uno aunque la tienda mande tres.
+   - «Correos de la tienda» apunta a una dirección de la corrida, y `apagarTienda()` la regresa.
 2. **`tests/chat-invitada.encendido.spec.ts`** (sin cuenta):
    - Entra por `/p/<token>`, escribe en «Mensajes con la tienda» y la tienda contesta.
-   - Su enlace vence: recupera uno nuevo en `/pedido/recuperar` y ve la misma conversación.
+   - Su enlace vence: recupera uno nuevo y ve la misma conversación. La E2E lo recupera con `tokenDe(pedidoId)` (`tests/helpers/pedido-confiable.ts:397`), que emite un acceso nuevo, en vez de pasar por la pantalla de `/pedido/recuperar`.
    - Con el correo «Saskesita te contestó», el botón la lleva a `#mensajes`.
 3. **`tests/chat-panel.encendido.spec.ts`:**
    - La dueña escribe primero desde el pedido («Escribirle a la clienta») y desde la ficha.
@@ -999,6 +1001,7 @@ Todo corre en la pila local; los correos se leen en Mailpit (`tests/helpers/mail
    - Filtros, orden y búsqueda de la bandeja; «Marcar como resuelta» y reabrir.
    - La tarjeta de «Hoy» y su «Ver».
    - Abrir antes de 15 min evita el correo a la tienda.
+   - «Correos de la tienda» apunta a una dirección de la corrida, y `apagarTienda()` la regresa.
 4. **`tests/chat-movil.encendido-movil.spec.ts`** (iPhone 13, WebKit, como `tests/subida-celular.encendido-movil.spec.ts:1-11`):
    - Una foto de 4032×3024 de más de 5 MB se sube reducida a 2000 px y sin datos GPS.
    - Solo una foto desde el carrete, sin texto.
@@ -1059,7 +1062,7 @@ Todo corre en la pila local; los correos se leen en Mailpit (`tests/helpers/mail
 
 ### 16.3 Los dos órdenes: primero el SQL
 - **Código nuevo sin la 0053:** el layout del panel consultaría `conversaciones`, que no existe, y el respaldo diario se caería entero (sección 14).
-- **Código nuevo sin la 0054:** `mensajes_para_constancia_panel` no existe, la lista de mensajes da `[]` y el panel no ofrece «Por mensaje en la tienda web» (17.6). Si llegara un `chat:…`, la base de antes lo rechaza (`MOTIVO_INVALIDO` o `CONSTANCIA_REQUERIDA`) o hace lo mismo que sin constancia; no se mueve dinero (17.2).
+- **Código nuevo sin la 0054:** `mensajes_para_constancia_panel` no existe, la lista de mensajes da `[]` y el panel no ofrece «Por mensaje en la tienda web» (17.6). Además, la pestaña «Devoluciones» no carga, porque lee `devoluciones.mensaje_id`, que todavía no existe. Por eso la cadena aplica primero el SQL, y para revertir va primero el código y luego la 0054. Si llegara un `chat:…`, la base de antes lo rechaza (`MOTIVO_INVALIDO` o `CONSTANCIA_REQUERIDA`) o hace lo mismo que sin constancia; no se mueve dinero (17.2).
 - **SQL nuevo con código viejo: no cambia nada.**
   - Con la tienda apagada, las funciones de la clienta y las del panel que escriben responden `CHAT_NO_DISPONIBLE` (7.1, 7.2).
   - `tareas_hoy` trae una cola de más, que el panel de hoy ignora: `armarTarjetas` solo pinta las de `TARJETAS` (`src/lib/hoy/tareas.ts:313-337`) y `src/lib/datos/hoy.ts:14` no valida las claves.
@@ -1221,10 +1224,10 @@ Necesitan la base en 0052 con `pruebas/base-como-produccion.sql`, y el gh y el c
 2. Se cambia un byte de la copia fijada → ALTO por HUELLAS.
 3. Corrida completa: las previas a–d salen bien y la e sale informativa; se aplica; la verificación sale bien, con huella de 27.
 4. Aplicar otra vez: la marca la salta. Con psql directo, la 0053 corre dos veces sin error.
-5. `aplicar-0052.sh reversa` se detiene, y `mejoras-panel.sh reversa` se detiene antes del LISTO.
+5. `aplicar-0052.sh reversa` se detiene, y `mejoras-panel.sh reversa` se detiene antes del LISTO. Este caso necesita el freno de `mejoras-panel.sh` (16.8): por eso el freno se pone junto con `aplicar-0053.sh` (P7·T5 del contrato), no con `chat.sh`.
 6. Reversa con las tablas vacías → vuelve a la huella de antes.
 7. Reversa con datos (una conversación, un mensaje y una foto en `mensajes`): tablas, depósito y `_mensajes_inmutables` se quedan; las cuatro funciones vuelven; la iii lo informa.
-8. Vuelta hacia adelante: la 0053 otra vez y la verificación sale bien.
+8. Vuelta hacia adelante: la 0053 otra vez y la verificación sale bien. Antes, como después de la reversa con datos se quedan las tablas, el depósito y `_mensajes_inmutables`, el ensayo borra los datos a mano y corre `reversa-0053.sql` directo.
 
 **`pruebas/probar-aplicar-0054.sh`:**
 1. Candados: sin `0053-verificada` → ALTO.
@@ -1233,7 +1236,7 @@ Necesitan la base en 0052 con `pruebas/base-como-produccion.sql`, y el gh y el c
 4. `aplicar-0053.sh reversa` con la 0054 puesta → ALTO; `reversa-0053.sql` directo también se niega.
 5. Reversa sin filas «chat» → el CHECK de tres valores y las cinco funciones de antes.
 6. Reversa con una devolución «chat» → el CHECK de cuatro valores y `mensaje_id` se quedan; las funciones vuelven.
-7. Vuelta hacia adelante.
+7. Vuelta hacia adelante. La devolución «chat» de ensayo no se puede borrar (`trg_impedir_borrado_devoluciones`): se pasa a origen `correo`, con `mensaje_id` nulo, y se corre `reversa-0054.sql` directo.
 
 **`pruebas/probar-chat.sh`** (modelo: `probar-mejoras-panel.sh`):
 1. `plan`.
@@ -1249,7 +1252,7 @@ Necesitan la base en 0052 con `pruebas/base-como-produccion.sql`, y el gh y el c
 - `tests/integracion/runbook-0053.test.ts` y `runbook-0054.test.ts`: corren las previas y la verificación del runbook contra la base local y comparan marcas y huellas, como `runbook-0052.test.ts`. La previa e de la 0053 es informativa: en la base local no hay `avisos-saskesita`.
 - `reversa-0053.test.ts` y `reversa-0054.test.ts`: ida, vuelta y otra vez ida (17.8 para la 0054).
 - `guarda-0053.test.ts` (sin la 0052; con otra `tareas_hoy`) y `guarda-0054.test.ts` (17.8), como `guarda-0049.test.ts`.
-- `runbook-0051.test.ts` cambia. Su verificación 3 exige cero filas en la pila local (`:177-182`), y con la 0053 `tareas_hoy` sale como «otra definición». Se le copia `redefinidasDespues` de `runbook-0046.test.ts:108-115`, con la 0051 como corte, y `:182` acepta las firmas que redefine una migración posterior, como `runbook-0046.test.ts:321-325`. La `:181` no cambia: compara con el archivo de la 0051. `runbook-0046.test.ts` ya tolera `mantenimiento_diario` sin cambios: su `redefinidasDespues` encuentra la 0053.
+- `runbook-0051.test.ts` cambia. Su verificación 3 exige cero filas en la pila local (`:177-182`), y con la 0053 `tareas_hoy` sale como «otra definición». Se le copia `redefinidasDespues` de `runbook-0046.test.ts:108-115`, con la 0051 como corte, y `:182` acepta las firmas que redefine una migración posterior, como `runbook-0046.test.ts:321-325`. La `:181` no cambia: compara con el archivo de la 0051. El mismo filtro (contrato D9) se aplica a las subpruebas de `runbook-0051.test.ts` que esperaban una sola fila. `runbook-0046.test.ts` ya tolera `mantenimiento_diario` sin cambios: su `redefinidasDespues` encuentra la 0053.
 - `tests/helpers/reversas.ts`: `sin0054` corre dentro de `sin0053`, que va antes de `sin0051` (hoy la cadena empieza en `sin0051`, `:53`; no hay `sin0052`). Queda sin0054 → sin0053 → sin0051 → sin0050 → sin0049 → sin0048 → sin0047. No hace falta `sinDatosDe0054`: la reversa no se detiene con datos.
 
 ### 16.11 Lo que difiere entre la base local y producción
@@ -1265,13 +1268,14 @@ Lección del 26-12: la previa c de la 0052 esperaba un comentario que producció
 
 ### 16.12 Sin secretos nuevos y lo que suma la Etapa B
 - Sin secretos ni variables nuevas en Vercel: el borrado usa `CRON_SECRET` y la llave de service role, que ya existen.
-- **«Etapa B · lo que falta para encender»** (`docs/runbooks/antes-de-encender.md:2840`) suma:
+- **«Etapa B · lo que falta para encender»** (`docs/runbooks/antes-de-encender.md:2840`) queda así: 11, el chat antes de encender (lo que sigue); 12, encender (`aplicar-0036.sh encender`); 13, el humo con un iPhone real; y 14, el repositorio privado con el respaldo con datos. El punto 11 suma:
   - el Aviso de privacidad publicado con «mensajes con la tienda» (12 meses por mensaje y, si se activan, hasta 90 días en las copias) y el aviso simplificado `mensajes` revisado;
   - los textos nuevos de «Mi pedido», de los correos (13.3, filas 1 a 9) y de las constancias por mensaje (sección 17), revisados por el abogado y publicados;
   - las filas 10 y 11 de 13.3 (la bonificación) con la versión del abogado, en un PR aparte que cambia juntos `componer.ts:327-330`, `dinero.ts:99-102`, `src/lib/legales/politica-fase3.ts:76` y los T&C publicados (decisión 18). Esos correos siguen con «Ver mi pedido», sin `botonChat` (13.3);
   - `avisos-saskesita` activa (la previa e de la 0053 lo muestra);
   - la marca `chat-publicada`;
-  - un recorrido de humo en producción con una cuenta de prueba de la dueña y un iPhone real: escribir como invitada y con cuenta; mandar solo una foto del carrete; responder desde el panel; en un pedido de prueba con un mensaje, ver que «Cancelar» ofrece «Por mensaje en la tienda web» con ese mensaje, sin registrar nada.
+  - los dos arreglos aparte de la sección 19 (la cuota de MB de los comprobantes y borrar desde el panel la cuenta que una clienta pide cancelar), antes de encender;
+- **El punto 13**, ya encendida la tienda, es un recorrido de humo en producción con una cuenta de prueba de la dueña y un iPhone real: escribir como invitada y con cuenta; mandar solo una foto del carrete; responder desde el panel; en un pedido de prueba con un mensaje, ver que «Cancelar» ofrece «Por mensaje en la tienda web» con ese mensaje, sin registrar nada.
 - Claude nunca se conecta a producción.
 
 ## 17. Constancias por mensaje (migración `0054_constancia_chat.sql`)
@@ -1291,7 +1295,7 @@ Lección del 26-12: la previa c de la 0052 esperaba un comentario que producció
 | Función (firma de hoy) | Última versión | Medio | Fecha | Dónde queda la constancia | md5(prosrc) de hoy |
 |---|---|---|---|---|---|
 | `cancelar_pedido_panel(uuid, text, text default 'ofrecer_eleccion', jsonb default null, text default null)` | `0049_preventas_avisame.sql:3014-3352`, permisos en `:3353-3354`. La firma de 5 argumentos viene de la 0048, que borró la de 4 (`0048:680`). | `p_constancia.medio in ('whatsapp','correo')` y `telefono_coincide = true`, dentro de `v_eleccion` (`:3177-3180`). Sin elección: `CONSTANCIA_REQUERIDA` en camino (`:3182-3184`) y en crédito o reembolso (`:3204-3217`). | Solo el día. Vacía = hoy en la tienda (`:3163-3171`). `FECHA_ANTERIOR_AL_PEDIDO` (`:3174-3176`). | Bitácora `CANCELAR_PANEL` (`:3262-3274`) y `compensaciones.constancia` en crédito (`:3295`) y reembolso (`:3323`): siempre `{medio, fecha, telefono_coincide: true, nota}`. `elegido_por = 'tienda_whatsapp'` también con correo (`:3294, :3322, :3342`). | `baf429901d27ce3b5f27eac218d706f9` |
-| `cancelar_solo_preventa_panel(uuid, text, timestamptz, boolean, text, numeric default null, text default null, date default null)` | `0049:3918-4065` (`:3908-3917` es su comentario), permisos en `:4066-4069`. | Si no es medio válido, `{ok:false, MOTIVO_INVALIDO}` (`:3939-3941`). Pide el teléfono (`:3948-3950`). | Nula = `now()` (`:3944`). `AVISO_FUTURO` (`:3945-3947`). `AVISO_ANTERIOR_AL_PEDIDO` contra el minuto de la compra (`:3962-3964`). | `v_const` (`:3988-3989`) en la compensación (`:4051`) y en la bitácora `CANCELAR_SOLO_PREVENTA` (`:4053-4062`). `cancelado_en = least(aviso, now())` (`:4047`). | `2948e30383f62915bf4b82fbd408b658` |
+| `cancelar_solo_preventa_panel(uuid, text, timestamptz, boolean, text, numeric default null, text default null, date default null)` | `0049:3918-4065` (`:3909-3917` es su comentario), permisos en `:4066-4069`. | Si no es medio válido, `{ok:false, MOTIVO_INVALIDO}` (`:3939-3941`). Pide el teléfono (`:3948-3950`). | Nula = `now()` (`:3944`). `AVISO_FUTURO` (`:3945-3947`). `AVISO_ANTERIOR_AL_PEDIDO` contra el minuto de la compra (`:3962-3964`). | `v_const` (`:3988-3989`) en la compensación (`:4051`) y en la bitácora `CANCELAR_SOLO_PREVENTA` (`:4053-4062`). `cancelado_en = least(aviso, now())` (`:4047`). | `2948e30383f62915bf4b82fbd408b658` |
 | `cancelar_por_clienta_panel(uuid, text, timestamptz, boolean, text, uuid[] default null)` | `0049:4074-4124`, permisos en `:4125-4128`. | `:4089-4091` y el teléfono. | `:4094-4097`. `AVISO_ANTERIOR_AL_PEDIDO` (`:4112-4114`). | Solo en la compensación, si la hay: pasa por `_cancelacion_clienta` (`:4120-4122` → `:3573-3575`). | `cbefb689d9f067ba25fc30765ca144c5` |
 | `enviar_existencia_mixto(uuid, text, timestamptz, text)` | `0049:4136-4167`, permisos en `:4168-4169`. | Medio inválido o nota corta lanzan `MOTIVO_INVALIDO` (`:4149-4152`). | Nula = `now()` (`:4155`). `AVISO_FUTURO`. No revisa la fecha de la compra. | Bitácora `PEDIR_ENVIO_EXISTENCIA` `{origen, avisado_en, nota, pago_id}` (`:4160-4164`). | `cb0a42208a0d8b71820e4a419511c673` |
 | `registrar_devolucion_panel(uuid, text, text, timestamptz, uuid[], text)`, sin valores por omisión | `0048_postventa_dinero.sql:1578-1677`, permisos en `:1678-1681`. | `:1594-1597`. | Obligatoria: nula o futura da `AVISO_FUTURO` (`:1598-1600`). `FECHA_ANTERIOR_AL_PEDIDO` (`:1609-1611`). En revocación, después de `_devolver_hasta` da `FUERA_DE_PLAZO` (`:1654-1660`). | Fila de `devoluciones` (`:1662-1669`): `origen_aviso`, `solicitada_en = avisado_en = aviso`, `responder_antes_de = aviso + 15 días` (salvo en la revocación, que no lo lleva), y la nota en `nota` (revocación) o `evidencias` (las demás). CHECK en `0036_pedido_confiable.sql:293` (en la base: `devoluciones_origen_aviso_check`). | `12e485939137b8c44c2493e70060897b` |
@@ -1331,7 +1335,7 @@ Lección del 26-12: la previa c de la 0052 esperaba un comentario que producció
 
 **Lo que se salta con mensaje:** la casilla del teléfono (`TELEFONO_NO_COINCIDE`) y `AVISO_FUTURO`. La identidad es la de la conversación: la sesión de la cuenta o el enlace del pedido.
 
-**Lo que sigue igual:** la nota de 5 caracteres o más (`CONSTANCIA_REQUERIDA`; en `cancelar_pedido_panel`, de 5 a 500), los candados, los estados, los roles y los plazos.
+**Lo que sigue igual:** la nota de 5 caracteres o más (`CONSTANCIA_REQUERIDA`; en `cancelar_pedido_panel`, de 5 a 500), los candados, los estados, los roles y los plazos. En `registrar_devolucion_panel`, los 5 caracteres de la nota los exige el formulario (`minLength={5}`), no la base.
 
 **La CLABE no entra por mensaje.** Con mensaje, `cancelar_pedido_panel` no registra un reembolso por transferencia: responde `REEMBOLSO_POR_MENSAJE`. La dueña elige «Ofrecerle elegir» y la clienta pone su CLABE en «Mi pedido», con un código a su correo (política 6.1 y 6.2). Saldo a favor y Mercado Pago (sin CLABE) sí pasan. Por qué:
 - con el enlace, que es portador, cualquiera que lo tenga podría mandar una CLABE sin código;
@@ -1560,7 +1564,7 @@ Si se repite, no deja otra fila: `_cancelacion_ya_hecha` responde antes (`:4115-
 - **Dónde va la opción.** Si el pedido tiene mensajes, la primera opción es «Por mensaje en la tienda web», y es la elegida por omisión. Va en:
   - `selectorMedio` (`cancelar-pedido.tsx:369-384`), que usan «La clienta canceló» (`:648-676`), «Solo la preventa» (`:583-647`) y «¿Por dónde lo eligió?» (`:488-506`);
   - «¿Por dónde lo pidió?» (`preventa-pedido.tsx:334-346`);
-  - «Llegó por» (`registrar-devolucion.tsx:108-118`).
+  - «Llegó por» (`registrar-devolucion.tsx:108-118`). Ahí la opción se llama «Mensaje en la tienda web», como las demás de ese select («WhatsApp» y «Correo»).
 - **Qué se esconde.** Con el mensaje elegido se esconden la casilla del teléfono (`cancelar-pedido.tsx:385-390`, `:504`) y la fecha: «Cuándo avisó (vacío = ahora)» (`:391-405`), «Fecha del mensaje (vacío = hoy)» (`:491-503`), «Cuándo lo pidió» (`preventa-pedido.tsx:347-359`) y «Fecha y hora del mensaje» (`registrar-devolucion.tsx:119-129`). En su lugar sale «¿Cuál mensaje?».
 - **Las revisiones del navegador.** Sin mensaje elegido: «Elige el mensaje de la clienta.». La del teléfono (`cancelar-pedido.tsx:240-243`) no se pide con mensaje. La de la nota sigue.
 - **Reembolso.** Con el mensaje elegido y el destino «Reembolso» por transferencia, el formulario avisa antes de mandar lo mismo que `REEMBOLSO_POR_MENSAJE` y ofrece «Ofrecerle elegir».
@@ -1591,14 +1595,14 @@ Dentro de `VistaMiPedido`, lo único que sigue nombrando WhatsApp en la fase 1 e
 ### 17.8 Pruebas
 **Nuevas:**
 - `tests/integracion/constancia-chat.test.ts`. Para cada una de las cinco:
-  - **Medios de hoy.** Con `whatsapp` y `correo`, la compensación, la bitácora y la devolución quedan iguales que con la 0049 y la 0048, salvo la fila nueva `CANCELAR_POR_CLIENTA` (17.5): se corre lo mismo bajo `sin0054` en la misma transacción y se compara sin ids ni horas.
+  - **Medios de hoy.** Con `whatsapp` y `correo`, la compensación, la bitácora y la devolución quedan iguales que con la 0049 y la 0048, salvo la fila nueva `CANCELAR_POR_CLIENTA` (17.5): se corre lo mismo bajo `sin0054` en la misma transacción y se compara sin ids ni horas. Esta comparación vive en `reversa-0054.test.ts`, no aquí: necesita `sin0054` y corre sola (G10 del contrato).
   - **Mensaje válido.** Se guarda `medio 'chat'` y `mensaje_id`, y la fecha es `creado_en`; `cancelado_en = least(creado_en, now())`; en la devolución, `origen_aviso 'chat'`, `solicitada_en = avisado_en = creado_en` y, salvo en la revocación, `responder_antes_de` a 15 días.
   - **Da `CONSTANCIA_CHAT_INVALIDA`:** los formatos `chat:`, `chat:0`, `chat:abc`, `chat:1e3` y un número de 20 dígitos; un mensaje de la tienda, uno marcado con otro pedido, uno de otra clienta, uno anterior a la compra o uno que ya no existe; mensaje con fecha.
   - **Otros errores y bordes.** Mensaje sin nota: `CONSTANCIA_REQUERIDA`. Un mensaje un minuto antes de `_devolver_hasta` pasa y uno un minuto después da `FUERA_DE_PLAZO`; lo mismo con el fin de la gracia de la preventa. El mismo mensaje dos veces en `registrar_devolucion_panel` da `ya_existia`.
   - **`CANCELAR_POR_CLIENTA`:** una sola fila, y ninguna al repetir.
   - **`REEMBOLSO_POR_MENSAJE`** con transferencia; saldo a favor y Mercado Pago sí pasan.
 - `tests/rls/constancia-chat.test.ts`: `mensajes_para_constancia_panel` para administradora y auxiliar sí; almacén y clienta reciben `ROL_INSUFICIENTE`; anon y service_role no tienen permiso. Las internas ya las cubre `tests/rls/funciones-servidor.test.ts:121-126`.
-- `tests/integracion/guarda-0054.test.ts`: sin la 0053; con otra versión de cada una de las cinco; dos veces seguidas.
+- `tests/integracion/guarda-0054.test.ts`: sin la 0053; con otra versión de cada una de las cinco; dos veces seguidas. Las marcas que busca la guarda de la 0054 (16.7) se quedan en los cuerpos nuevos.
 - `tests/integracion/reversa-0054.test.ts`: reversa → huella de antes; otra vez → igual; 0054 → huella nueva; otra vez → igual; reversa → huella de antes. Con una devolución `'chat'`, la columna y los CHECK se quedan. `reversa-0053.sql` se niega con la 0054 puesta.
 - `tests/integracion/runbook-0054.test.ts`: corre las previas y la verificación contra la base local, como `runbook-0052.test.ts`.
 - `tests/unit/elegir-mensaje.test.ts`, y axe en los formularios.
@@ -1621,7 +1625,7 @@ Dentro de `VistaMiPedido`, lo único que sigue nombrando WhatsApp en la fase 1 e
 - **Identidad.** Con cuenta, la sesión pesa más que el teléfono. Con el enlace (invitada), pesa más o menos lo mismo que el teléfono (pregunta al abogado, sección 18). Lo mitiga el correo «Cancelaste tu compra», que va al correo del pedido.
 - **Huellas que ya fijó la cadena.** Después de la 0054, `aplicar-0048.sh verificar` y `aplicar-0049.sh verificar` darían «otra definición» para esas cinco (`.superpowers/prod/0049/verificar/12-huella.sql:21-23, :27`; `.superpowers/prod/0048/verificar/12-huella.sql:39`). Ya están verificadas (marcas `0048-verificada` y `0049-verificada`), y la §0054 lo deja escrito. Esos archivos no se tocan: describen la base justo después de cada una.
 - **Orden de las reversas:** 0054 antes que 0053. Lo imponen `SIGUIENTE`, la guarda de `reversa-0053.sql` y `tests/helpers/reversas.ts`.
-- **Tamaño.** Las cinco copias suman 670 líneas (339 + 148 + 51 + 32 + 100), y lo nuevo, unas 130: la migración queda en unas 800 líneas y la reversa en unas 720. Código: unos 12 archivos (17.6 y 17.7). Pruebas: 7 nuevas y 6 actualizadas. El riesgo está en la revisión, no en producción: la tienda está apagada y sin clientas.
+- **Tamaño.** Las cinco copias suman 670 líneas (339 + 148 + 51 + 32 + 100), y lo nuevo, unas 130: la migración queda en unas 950 líneas y la reversa en unas 720. Código: unos 12 archivos (17.6 y 17.7). Pruebas: 7 nuevas y 6 actualizadas. El riesgo está en la revisión, no en producción: la tienda está apagada y sin clientas.
 - **Borrado a los 12 meses** (decisión 17). Una devolución puede apuntar a un mensaje que ya no existe: el panel muestra la copia de la nota y no enlaza a la conversación.
 
 ## 18. Para el abogado

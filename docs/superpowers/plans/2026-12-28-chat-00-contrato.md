@@ -2,12 +2,12 @@
 
 > Contrato que comparten los siete planes del chat. Cada plan de parte se escribe aparte y en paralelo, y las partes se coordinan **solo** con este archivo. Lo que aquí se fija (nombres, firmas, llaves, textos, archivos y anclas) es obligatorio: ninguna parte lo cambia. Si a una parte le falta algo que este contrato no decide, lo decide ella sin contradecirlo y lo anota en sus «Notas para quien ejecuta».
 
-**Diseño:** `/Users/charlycn/Desktop/Proyectos/saskesitashop/.worktrees/fase7a/docs/superpowers/specs/2026-12-24-chat-tienda-design.md` (1,743 líneas; enmendado el 2026-12-28, commit `53af065`). «Diseño 7.1» quiere decir su sección 7.1.
+**Diseño:** `/Users/charlycn/Desktop/Proyectos/saskesitashop/.worktrees/fase7a/docs/superpowers/specs/2026-12-24-chat-tienda-design.md` (enmendado el 2026-12-28 y el 2026-12-29, con las precisiones de este contrato). «Diseño 7.1» quiere decir su sección 7.1.
 
 **Rutas:** el código es relativo a `saskesita/`; `docs/`, `scripts/` y `.github/` están en la raíz del worktree; `.superpowers/` está fuera de git, en `/Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/`.
 
-**Punto de partida** (comprobado el 2026-12-28, solo lectura):
-- Worktree `/Users/charlycn/Desktop/Proyectos/saskesitashop/.worktrees/fase7a`, rama `feat/chat`, cabeza `53af065`: `main` en `3b8d062` (el merge del #126) más los dos commits del diseño. El árbol está limpio.
+**Punto de partida** (comprobado el 2026-12-28, solo lectura; la rama se rebasó el 2026-12-29):
+- Worktree `/Users/charlycn/Desktop/Proyectos/saskesitashop/.worktrees/fase7a`, rama `feat/chat`, sobre `main` 693728a (trae #127 y #128). Su cabeza al empezar la construcción es `e3e6852` («docs(chat): planes de las siete partes, escritos y revisados») o un commit de `docs(chat)` encima. El árbol está limpio. Los números de línea del código citados no cambiaron con el rebase: los dos archivos que tocan #127 y #128 no los cita nadie.
 - La base local (`postgresql://postgres:postgres@127.0.0.1:54332/postgres`) está en la 0052:
   - `version_esquema()` = 36 y la tienda está apagada;
   - no existen `public.conversaciones` ni el depósito `mensajes`;
@@ -238,8 +238,9 @@ Cada parte escribe **un** archivo, `docs/superpowers/plans/2026-12-28-chat-parte
 | 16.7 | Migración 0054: cabecera y guarda | P6·T1 |
 | 16.7 | Runbook §0054 | P6·T5 |
 | 16.8 | `aplicar-0053.sh`, `SIGUIENTE="0053"` en `aplicar-0052.sh`, y la 0053 en `lecturas.mjs` y `fijar.mjs` | P7·T5 |
+| 16.8 | El freno de `mejoras-panel.sh` (lo necesita el caso 5 de `probar-aplicar-0053.sh`) | P7·T5 |
 | 16.8 | `aplicar-0054.sh` y la 0054 en `lecturas.mjs` y `fijar.mjs` | P7·T6 |
-| 16.8 | `chat.sh`, el freno de `mejoras-panel.sh` y el bloque `prod/chat/` de `fijar.mjs` | P7·T7 |
+| 16.8 | `chat.sh` y el bloque `prod/chat/` de `fijar.mjs` | P7·T7 |
 | 16.9 | `probar-aplicar-0053.sh` | P7·T5 |
 | 16.9 | `probar-aplicar-0054.sh` | P7·T6 |
 | 16.9 | `probar-chat.sh` | P7·T7 |
@@ -319,7 +320,7 @@ Cada parte escribe **un** archivo, `docs/superpowers/plans/2026-12-28-chat-parte
 | `tests/rls/funciones-servidor.test.ts` (no cambia; cubre las internas) | P1·T4 (la corre) |
 | `tests/integracion/chat.test.ts`: el CHECK de `texto` insertado directo y el disparador | P1·T1 (la crea) |
 | La misma: rondas, leído, `p_visto_hasta`, solo fotos con `texto = ''`, vacío, 2,001 caracteres y 2,000 emojis, fotos que no sirven y los avisos encolados (con las internas) | P1·T2 |
-| La misma: acceso por token y por sesión, `CHAT_EN_TU_CUENTA`, pedido ajeno, tienda apagada (las seis), dos creaciones a la vez y pedido cancelado | P1·T3 |
+| La misma: acceso por token y por sesión, `CHAT_EN_TU_CUENTA`, pedido ajeno, tienda apagada (las seis), dos creaciones a la vez (con la cuenta y con la invitada, con la interna `_chat_conversacion_clienta`, que crea con `_chat_crear_conversacion`, desde dos conexiones con `crearALaVez`; la tienda local sigue apagada, G6) y pedido cancelado | P1·T3 |
 | La misma: tienda apagada (las cuatro del personal que escriben; las demás funcionan), `ultimo_mensaje_en`, orden y búsqueda de la bandeja, resuelta y reabierta | P1·T4 |
 | `tests/integracion/chat-texto-gemela.test.ts` | P1·T2 |
 | `tests/integracion/chat-limites.test.ts` | P1·T3 |
@@ -422,7 +423,7 @@ Cada tarea dice su título, los archivos que crea (C) y los que modifica (M), y 
      - M: `0053_chat.sql` (§8), `chat-conservacion.test.ts` (casos 1 a 11), `tests/integracion/mantenimiento-purgas.test.ts` y `tests/helpers/invariantes.ts` (`SQL_INVARIANTES_CHAT` y `violacionesChat`).
      - Depende de: T2.
   4. **`tareas_hoy` (§9), el permiso, la cola y su tarjeta.**
-     - M: `0053_chat.sql` (§9), `src/lib/auth/permisos.ts`, `src/lib/hoy/tareas.ts` (`ClaveCola`, `DefCola.caso`, la entrada de `COLAS` y la de `TARJETAS`, las dos en segundo lugar, D8), `tests/unit/hoy-tareas.test.ts`, `tests/integracion/tareas-hoy.test.ts`, `tareas-hoy-colas.test.ts`, `tareas-hoy-rendimiento.test.ts` y `tests/integracion/runbook-0051.test.ts` (`redefinidasDespues`, D9).
+     - M: `0053_chat.sql` (§9), `src/lib/auth/permisos.ts`, `src/lib/hoy/tareas.ts` (`ClaveCola`, `DefCola.caso`, la entrada de `COLAS` y la de `TARJETAS`, las dos en segundo lugar, D8), `tests/unit/hoy-tareas.test.ts`, `tests/integracion/tareas-hoy.test.ts`, `tareas-hoy-colas.test.ts`, `tareas-hoy-rendimiento.test.ts` y `tests/integracion/runbook-0051.test.ts` (`redefinidasDespues` y el filtro de las dos subpruebas que esperaban una sola fila, D9).
      - Depende de: T3.
   5. **Reversa de la 0053.**
      - C: `supabase/reversa/reversa-0053.sql` y `tests/integracion/reversa-0053.test.ts`.
@@ -476,19 +477,21 @@ Cada tarea dice su título, los archivos que crea (C) y los que modifica (M), y 
      - Depende de: T4.
   6. **«Mi pedido»:** la sección `#mensajes`, el aviso «… · Leer», `ctx.chat` y el botón «Escríbenos sobre este pedido».
      - C: `src/components/chat/SeccionMensajesPedido.tsx`, `tests/helpers/chat-e2e.ts` y `tests/chat-invitada.encendido.spec.ts`.
+     - C (pruebas): `tests/unit/mi-pedido-chat.test.ts`.
      - M: `src/components/pedido/LoQueSigue.tsx` (solo `ContextoMiPedido.chat?`), `src/components/pedido/VistaMiPedido.tsx` y `src/app/(tienda)/pedido/[numero]/page.tsx`.
+     - M (pruebas): `tests/unit/mi-pedido-vista.test.ts` (el doble de `@/lib/datos/acciones-chat`).
      - Depende de: T5.
   7. **«Mi cuenta → Mensajes».**
-     - C: `src/app/(tienda)/cuenta/mensajes/page.tsx` y `tests/chat-clienta.encendido.spec.ts`.
+     - C: `src/app/(tienda)/cuenta/mensajes/page.tsx`, `tests/chat-clienta.encendido.spec.ts` y `tests/unit/cuenta-mensajes.test.ts`.
      - M: `src/app/(tienda)/cuenta/layout.tsx` y `src/app/(tienda)/cuenta/_componentes/nav-lateral.tsx`.
      - Depende de: T6.
   8. **De WhatsApp a mensaje en «Mi pedido», con sus gemelos.**
      - C: `tests/unit/whatsapp-mi-pedido.test.ts`.
      - M (código): `LoQueSigue.tsx`, `src/components/pedido/CancelarCompra.tsx`, `src/lib/avisos/plantillas/pago.ts` (filas 1, 4 y 6), `src/lib/legales/textos-checkout.ts` (`REGRESO_SIN_COSTO`) y `src/lib/errores/codigos.ts` (cuatro textos).
-     - M (pruebas): `tests/unit/lo-que-sigue-pago.test.ts`, `lo-que-sigue-acciones.test.ts`, `plantillas-pago.test.ts` (filas 1, 4 y 6) y `plantillas-avisos.test.ts` (`:470` y `:742`), y las E2E `tests/postventa-correos.encendido.spec.ts`, `tests/procesos-automaticos.encendido.spec.ts` y `tests/compra-topes.dinero.spec.ts`.
+     - M (pruebas): `tests/unit/lo-que-sigue-pago.test.ts`, `lo-que-sigue-acciones.test.ts`, `plantillas-pago.test.ts` (filas 1, 4 y 6) y `plantillas-avisos.test.ts` (`:470` y `:742`), y las E2E `tests/postventa-correos.encendido.spec.ts`, `tests/procesos-automaticos.encendido.spec.ts` y `tests/compra-topes.dinero.spec.ts` (también su línea `:14`, que importa `TIENDA_ENCENDIDA`).
      - Depende de: T7.
   9. **El celular.**
-     - C: `tests/chat-movil.encendido-movil.spec.ts`.
+     - C: `tests/chat-movil.encendido-movil.spec.ts` y `tests/unit/imagenes-exif.test.ts`.
      - M: `tests/helpers/imagenes.ts` (`imagenDeRuido` movida tal cual, `conExifGps` y `tieneExif`) y `tests/subida-celular.encendido-movil.spec.ts` (importa `imagenDeRuido`).
      - Depende de: T8.
   10. **Cierre de la parte.**
@@ -515,7 +518,7 @@ Cada tarea dice su título, los archivos que crea (C) y los que modifica (M), y 
 - **Prefijos:** `feat(chat):` y `test(chat):`.
 - **Tareas:**
   1. **Menú y contador.**
-     - M: `src/lib/panel/menu.ts`, `src/app/panel/layout.tsx` y `tests/unit/menu-panel.test.ts`.
+     - M: `src/lib/panel/menu.ts`, `src/app/panel/layout.tsx`, `tests/unit/menu-panel.test.ts`, `tests/unit/panel-layout-alertas.test.ts`, `tests/unit/caja-busqueda-panel.test.ts` y `tests/acceso-personal.dinero.spec.ts`.
      - Depende de: P2·T4 (el permiso).
   2. **Acciones y lecturas del panel.**
      - C: `src/lib/datos/acciones-chat-panel.ts` y `tests/contract/acciones-chat-panel.test.ts`.
@@ -527,6 +530,7 @@ Cada tarea dice su título, los archivos que crea (C) y los que modifica (M), y 
      - Depende de: T2.
   4. **El canal y la vista del panel.**
      - M: `src/lib/chat/canal.ts` (`ClaveCanal` del panel, `canalPanel` y el cuerpo de `canalDe`), `src/lib/chat/vista.ts` (`vistaDePanel`) y `tests/unit/chat-vista.test.ts`. No toca los componentes (D18).
+     - M (pruebas de P3): además de `chat-vista.test.ts`, `tests/unit/mi-pedido-vista.test.ts`, `mi-pedido-chat.test.ts`, `cuenta-mensajes.test.ts` y `whatsapp-mi-pedido.test.ts`. En las cinco, un `vi.mock("@/lib/datos/acciones-chat-panel")`, porque `canal.ts` lo importa y trae `server-only`.
      - Depende de: T3.
   5. **La bandeja.**
      - C: `src/app/panel/mensajes/page.tsx`, `src/lib/chat/bandeja.ts` y `tests/unit/chat-bandeja.test.ts`.
@@ -537,7 +541,7 @@ Cada tarea dice su título, los archivos que crea (C) y los que modifica (M), y 
      - Depende de: T5.
   7. **«Mensajes de este pedido» y «Escribirle a la clienta».**
      - C: `src/app/panel/_componentes/escribirle-clienta.tsx` y `src/app/panel/pedidos/[id]/_componentes/mensajes-pedido.tsx`.
-     - M: `src/app/panel/pedidos/[id]/page.tsx`, `src/app/panel/clientes/[id]/page.tsx` y `tests/unit/panel-vistas.test.ts`.
+     - M: `src/app/panel/pedidos/[id]/page.tsx`, `src/app/panel/clientes/[id]/page.tsx`, `tests/unit/panel-vistas.test.ts` y `tests/unit/panel-ficha-clienta.test.ts`.
      - Depende de: T6.
   8. **El caso de la tarjeta de «Hoy».**
      - M: `src/lib/hoy/tareas.ts` (`textoCaso` con `switch` y `cuantoLleva`), `tests/unit/hoy-tareas.test.ts` y `tests/hoy-colas.admin.spec.ts`. La entrada de `TARJETAS` ya la puso P2·T4 (D8).
@@ -578,7 +582,7 @@ Cada tarea dice su título, los archivos que crea (C) y los que modifica (M), y 
      - M: `src/lib/avisos/plantillas/index.ts`, `tests/unit/plantillas-avisos.test.ts` y `tests/contract/avisos-procesar.test.ts`.
      - Depende de: T1.
   3. **Textos de las filas 2, 3, 5, 7 y 9, `botonChat` en las cinco ramas y el comentario de `pago.ts:289`.**
-     - M: `src/lib/avisos/plantillas/pago.ts`, `src/lib/avisos/plantillas/dinero.ts`, `tests/unit/plantillas-pago.test.ts`, `tests/unit/plantillas-avisos.test.ts` y `tests/contract/avisos-procesar.test.ts`.
+     - M: `src/lib/avisos/plantillas/pago.ts`, `src/lib/avisos/plantillas/dinero.ts`, `tests/unit/plantillas-pago.test.ts`, `tests/unit/plantillas-avisos.test.ts`, `tests/contract/avisos-procesar.test.ts`, `tests/integracion/preventa-plazo-nuevo.test.ts` y `tests/integracion/preventa-revertir-pena.test.ts` (las dos fijan el texto viejo de las filas 5 y 2).
      - Depende de: T2.
   4. **Quitar `correoConfirmacionPedido`.**
      - M: `src/lib/correo/plantillas.ts` y `tests/unit/correo-plantillas-enlace.test.ts`.
@@ -618,7 +622,7 @@ Cada tarea dice su título, los archivos que crea (C) y los que modifica (M), y 
      - Depende de: T1.
   3. **Reversa de la 0054.**
      - C: `supabase/reversa/reversa-0054.sql` y `tests/integracion/reversa-0054.test.ts`.
-     - M: `tests/helpers/reversas.ts` (`sin0054`, y el cuerpo de `antesDe0053` pasa a `await sin0054(c)`).
+     - M: `tests/helpers/reversas.ts` (`sin0054`, y el cuerpo de `antesDe0053` pasa a `await sin0054(c)`), `tests/integracion/reversa-0053.test.ts` y `tests/integracion/runbook-0053.test.ts` (de P2: con la 0054 puesta, `reversa-0053.sql` se niega, así que pasan por `sin0054`).
      - Depende de: T2.
   4. **Prueba de la guarda de la 0054.**
      - C: `tests/integracion/guarda-0054.test.ts`.
@@ -629,12 +633,12 @@ Cada tarea dice su título, los archivos que crea (C) y los que modifica (M), y 
      - Depende de: T4.
   6. **`notaDeMensaje`, `mensajesParaConstancia`, `mensajesParaConstanciaAction` y `elegir-mensaje.tsx`.**
      - C: `src/app/panel/_componentes/elegir-mensaje.tsx` y `tests/unit/elegir-mensaje.test.ts`.
-     - M: `src/lib/chat/reglas.ts`, `tests/unit/chat-reglas.test.ts`, `src/lib/chat/tipos.ts`, `src/lib/chat/leer.ts`, `src/lib/datos/acciones-chat-panel.ts` y `tests/contract/acciones-chat-panel.test.ts`.
+     - M: `src/lib/chat/reglas.ts`, `tests/unit/chat-reglas.test.ts`, `src/lib/chat/tipos.ts`, `src/lib/chat/leer.ts`, `src/lib/datos/acciones-chat-panel.ts` y `tests/contract/acciones-chat-panel.test.ts` (un `describe` al final, sección 6).
      - Depende de: T5.
   7. **Formularios y acciones.**
      - M (acciones): `src/lib/datos/acciones-cancelacion.ts` (`MedioConstancia`), `acciones-preventa.ts` y `acciones-devoluciones.ts` (también `SOLICITUD_YA_ABIERTA` y `PedidoParaDevolucion`).
      - M (formularios): `src/app/panel/pedidos/[id]/_componentes/cancelar-pedido.tsx`, `preventa-pedido.tsx`, `src/app/panel/reembolsos/_componentes/registrar-devolucion.tsx` y `src/app/panel/validacion-pagos/_componentes/acciones-esperando.tsx`.
-     - M (página y pruebas): `src/app/panel/pedidos/[id]/page.tsx`, `tests/contract/acciones-detalle.test.ts` y `tests/contract/acciones-devoluciones.test.ts`.
+     - M (página y pruebas): `src/app/panel/pedidos/[id]/page.tsx`, `tests/contract/acciones-detalle.test.ts`, `tests/contract/acciones-devoluciones.test.ts`, `tests/unit/panel-vistas.test.ts` (`mensajesParaConstanciaAction` en el doble `chatPanel` de P4·T7, más un `describe`) y `tests/postventa-panel-recorrido.dinero.spec.ts:667` (el texto nuevo de `SOLICITUD_YA_ABIERTA`).
      - Depende de: T6.
   8. **Lo que se muestra después.**
      - M: `src/lib/datos/pedido-detalle-admin.ts`, `src/lib/datos/reembolsos-admin.ts`, `src/app/panel/reembolsos/_componentes/tarjeta-devolucion.tsx`, `tarjeta-compensacion.tsx`, `tests/unit/pedido-detalle.test.ts` y `tests/unit/panel-vistas.test.ts`.
@@ -671,11 +675,11 @@ Cada tarea dice su título, los archivos que crea (C) y los que modifica (M), y 
      - M: `tests/helpers/simulacion-bd.ts` (`invariantesDelDia` suma `violacionesChat`) y `tests/integracion/chat-conservacion.test.ts` (un caso nuevo al final de su `describe`: con una violación de C1 sembrada en una conversación de la corrida, `invariantesDelDia` la reporta; sin violaciones, no reporta nada del chat).
      - No se crea `simulacion-chat.test.ts` (D38).
      - Depende de: T3.
-  5. **Producción de la 0053** (fuera de git, sin commit): `aplicar-0053.sh`, `SIGUIENTE="0053"` en `aplicar-0052.sh`, `cadena/lecturas.mjs`, `cadena/fijar.mjs`, `prod/0053/` y `pruebas/probar-aplicar-0053.sh`.
+  5. **Producción de la 0053** (fuera de git, sin commit): `aplicar-0053.sh`, `SIGUIENTE="0053"` en `aplicar-0052.sh`, el freno de `mejoras-panel.sh` (lo necesita el caso 5 de `probar-aplicar-0053.sh`), `cadena/lecturas.mjs`, `cadena/fijar.mjs`, `prod/0053/` y `pruebas/probar-aplicar-0053.sh`.
      - Depende de: T4.
   6. **Producción de la 0054** (fuera de git, sin commit): `aplicar-0054.sh`, `lecturas.mjs`, `fijar.mjs`, `prod/0054/` y `pruebas/probar-aplicar-0054.sh`.
      - Depende de: T5.
-  7. **La cadena `chat.sh`** (fuera de git, sin commit): `chat.sh`, el freno de `mejoras-panel.sh`, el bloque `prod/chat/` de `fijar.mjs` y `pruebas/probar-chat.sh`.
+  7. **La cadena `chat.sh`** (fuera de git, sin commit): `chat.sh`, el bloque `prod/chat/` de `fijar.mjs` y `pruebas/probar-chat.sh`. El freno de `mejoras-panel.sh` ya lo puso T5.
      - Depende de: T6.
   8. **Matriz R15** (fuera de git, sin commit): `.superpowers/scripts/matriz/cierre-chat.py` e `inventario-flujos-2026-12-16.json`.
      - Depende de: T7.
@@ -694,7 +698,7 @@ Los planes se escriben en paralelo, pero se **ejecutan en serie**: P1 → P2 →
 
 | Parte | Empieza cuando | Lo que encuentra al empezar | Lo que usa de las anteriores |
 |---|---|---|---|
-| P1 | Ya | `53af065`, la base local en la 0052 | Nada |
+| P1 | Ya | `e3e6852` (o un commit de `docs(chat)` encima), sobre `main` 693728a; la base local en la 0052 | Nada |
 | P2 | Cierra P1 | La 0053 con §1–§5 aplicada en local; los tipos, los 13 códigos, `reglas.ts` (lo puro), `tipos.ts` y `tests/helpers/chat.ts` | Las tablas y las funciones de §1–§5; los ayudantes de 5.12 |
 | P3 | Cierra P2 | La 0053 completa, con reversa, guarda y runbook; `permisos.ts` con `mensajes`; la cola y la tarjeta de «Hoy» | Las seis funciones de la clienta; `tipos.ts`; `reglas.ts`; `codigos.ts` |
 | P4 | Cierra P3 | Los componentes del chat completos; `canal.ts`, `vista.ts` y `leer.ts` del lado de la clienta; `chat-e2e.ts` y las E2E de la clienta | El permiso (P2·T4); `Conversacion` y `CajaMensaje` (P3·T5); `leer.ts` (P3·T3); `chat-e2e.ts` (P3·T6) |
@@ -746,7 +750,7 @@ Cada plan de parte copia estas treinta, literal, en su «## Global Constraints»
   - tipos: `npx tsc --noEmit`; estilo: `npx eslint <rutas>`.
 - **G11 · Playwright (R7).**
   - Siempre con `-c playwright.fase7a.config.ts`: puerto 3100, no versionado, y construye solo salvo `PW_YA_CONSTRUIDO=1`.
-  - Specs encendidas: `PRUEBA_ENCENDIDO=1 npx playwright test -c playwright.fase7a.config.ts --project encendido --workers 1 <spec>`. Con `--project encendido-movil` para las del celular y `--project admin` para las del panel sin encender.
+  - Specs encendidas: `PRUEBA_ENCENDIDO=1 CRON_SECRET=desechable-chat RESEND_API_KEY= npx playwright test -c playwright.fase7a.config.ts --project encendido --workers 1 <spec>`. Con `--project encendido-movil` para las del celular (con las mismas variables) y `--project admin` para las del panel sin encender. Las reglas de esas órdenes y de las pruebas que apagan la tienda están en 5.12 («E2E con la tienda encendida y apagada»).
   - Para correr varias seguidas: `NEXT_PUBLIC_SITE_URL=http://localhost:3100 npm run build` una vez y luego `PW_YA_CONSTRUIDO=1`.
 - **G12 · Reversas y runbook únicos (R8).** `saskesita/supabase/reversa/reversa-0053.sql` y `reversa-0054.sql`; un solo runbook, `docs/runbooks/antes-de-encender.md`.
 - **G13 · Scripts de producción (R9).** Solo P7·T5 a P7·T8 escriben en `.superpowers/`. Ninguna otra tarea lo toca.
@@ -978,7 +982,7 @@ Todas llevan `set search_path = ''`. «definer» quiere decir `security definer`
 | 11 | `public.registrar_foto_clienta(text,text,uuid,text,text)` | `jsonb` | definer, volatile, plpgsql | `service_role` | P1·T3 |
 | 12 | `public.marcar_leida_clienta(text,text,uuid,bigint)` | `jsonb` | definer, volatile, plpgsql | `service_role` | P1·T3 |
 | 13 | `public.foto_clienta(text,text,uuid,uuid)` | `jsonb` | definer, stable, plpgsql | `service_role` | P1·T3 |
-| 14 | `public.bandeja_mensajes_panel(text,integer,integer)` | `jsonb` | definer, stable, plpgsql | `authenticated` | P1·T4 |
+| 14 | `public.bandeja_mensajes_panel(text,text,integer)` | `jsonb` | definer, stable, plpgsql | `authenticated` | P1·T4 |
 | 15 | `public.conversacion_panel(uuid,bigint,bigint)` | `jsonb` | definer, stable, plpgsql | `authenticated` | P1·T4 |
 | 16 | `public.enviar_mensaje_panel(uuid,uuid,text,uuid[],bigint)` | `bigint` | definer, volatile, plpgsql | `authenticated` | P1·T4 |
 | 17 | `public.abrir_conversacion_panel(uuid,uuid)` | `uuid` | definer, volatile, plpgsql | `authenticated` | P1·T4 |
@@ -996,7 +1000,7 @@ Todas llevan `set search_path = ''`. «definer» quiere decir `security definer`
 **Nombres de los argumentos y valores por omisión**, los del diseño 7.1 y 7.2:
 - 2 `p_texto`; 3 `p_cliente_id, p_pedido_id`; 4 `p_numero, p_token, p_auth_uid, p_crear`; 5 `p_conversacion_id`; 6 `p_conversacion_id, p_autor, p_leido_hasta`; 7 `p_conversacion_id, p_autor, p_personal_id, p_acceso_id, p_pedido_id, p_texto, p_fotos, p_visto_hasta`.
 - 8 `p_numero, p_token, p_auth_uid, p_desde_id bigint default null, p_antes_id bigint default null`; 9 `p_numero, p_token, p_auth_uid, p_pedido_numero, p_texto, p_fotos, p_visto_hasta`; 10 `p_numero, p_token, p_auth_uid, p_mime, p_tamano`; 11 `p_numero, p_token, p_auth_uid, p_ruta, p_sha256`; 12 `p_numero, p_token, p_auth_uid, p_hasta_id`; 13 `p_numero, p_token, p_auth_uid, p_foto_id`.
-- 14 `p_filtro text default 'todas', p_q text default null, p_pagina integer default 1`; 15 `p_id, p_desde_id bigint default null, p_antes_id bigint default null`; 16 `p_conversacion_id, p_pedido_id, p_texto, p_fotos, p_visto_hasta`; 17 `p_cliente_id, p_pedido_id`; 18 `p_conversacion_id, p_hasta_id`; 19 `p_conversacion_id`; 20 `p_conversacion_id, p_mime, p_tamano`; 21 `p_conversacion_id, p_ruta, p_sha256`; 22 `p_pedido_id, p_limite integer default 5`; 23 `p_tope integer default 1000`.
+- 14 `p_filtro text default 'todas', p_q text default null, p_pagina integer default 1` (por eso la firma de la fila 14 es `(text,text,integer)`, corregida el 2026-12-29); 15 `p_id, p_desde_id bigint default null, p_antes_id bigint default null`; 16 `p_conversacion_id, p_pedido_id, p_texto, p_fotos, p_visto_hasta`; 17 `p_cliente_id, p_pedido_id`; 18 `p_conversacion_id, p_hasta_id`; 19 `p_conversacion_id`; 20 `p_conversacion_id, p_mime, p_tamano`; 21 `p_conversacion_id, p_ruta, p_sha256`; 22 `p_pedido_id, p_limite integer default 5`; 23 `p_tope integer default 1000`.
 
 Cada función nueva lleva `comment on function … is '0053: …';` con una frase de qué hace.
 
@@ -1010,7 +1014,7 @@ Convenciones de esta sección:
 **Reglas comunes de las seis de la clienta (8 a 13)**, en este orden:
 1. `perform public._solo_servidor();`
 2. Con la tienda apagada, `if not coalesce((public._config('pedido_confiable')->>'activo')::boolean, false) then return jsonb_build_object('ok', false, 'error', 'CHAT_NO_DISPONIBLE'); end if;`
-3. Revisa sus argumentos (dice cuáles cada una).
+3. Revisa sus argumentos (dice cuáles cada una), salvo `registrar_foto_clienta` (n.º 11), que revisa primero el acceso y después `p_sha256`.
 4. Resuelve el acceso con `public._chat_conversacion_clienta(p_numero, p_token, p_auth_uid, <p_crear>)`: si regresa `ok` falso, lo regresa tal cual.
 5. Los errores **se regresan** (`jsonb_build_object('ok', false, 'error', 'CODIGO')`); nunca `raise`, para que el contador de `consumir_rate_limit` quede guardado.
 
@@ -1022,6 +1026,7 @@ Convenciones de esta sección:
 **3 · `_chat_crear_conversacion(p_cliente_id, p_pedido_id)`** → el `id`.
 - Con `p_cliente_id`: `insert into public.conversaciones (cliente_id) values (p_cliente_id) on conflict (cliente_id) do nothing returning id into v_id;` y, si `v_id` es nulo, `select c.id into v_id from public.conversaciones c where c.cliente_id = p_cliente_id;`.
 - Con `p_pedido_id`: lo mismo con `pedido_id`.
+- Si no recibe exactamente uno de los dos (llegan los dos o ninguno), lanza `CHAT_NO_EXISTE` (`raise exception`).
 - Es la única que inserta en `conversaciones`.
 
 **7 · `_chat_registrar_mensaje`** → `{"ok": true, "mensaje_id": bigint}` o `{"ok": false, "error": …}`. Los pasos 1 a 8 del diseño 7.1, en ese orden, con estos detalles:
@@ -1057,6 +1062,7 @@ Convenciones de esta sección:
   - Si no, `CHAT_PEDIDO_AJENO`.
 - Registra con `_chat_registrar_mensaje(<conversación>, 'clienta', null, <acceso_id>, <pedido marcado>, p_texto, p_fotos, p_visto_hasta)` y regresa lo que ella regrese.
 - No revisa el estado del pedido: una invitada escribe también en un pedido cancelado.
+- Si el primer mensaje no pasa las reglas del texto (`CHAT_MENSAJE_VACIO` o `CHAT_TEXTO_LARGO`), la conversación que creó el acceso se queda creada y sin mensajes. No es un fallo: hay una sola por pedido o por cuenta, la bandeja la esconde (`ultimo_mensaje_en is not null`), el siguiente mensaje la reutiliza y `abrir_conversacion_panel` (n.º 17) ya crea conversaciones vacías a propósito. Las invariantes C1 a C6 (P2·T3) y la purga de `mantenimiento_diario` no suponen que toda conversación tenga mensajes: C3 tolera `ultimo_mensaje_en` y `ultimo_autor` nulos con 0 mensajes (con `is distinct from`, nulo contra nulo no es violación).
 
 **10 · `autorizar_foto_clienta`** → `{"ok": true, "ruta": text}`. En este orden:
 1. `p_mime` en `image/jpeg`, `image/png` o `image/webp`, y `p_tamano` entre 1 y 5242880; si no, `CHAT_FOTO_INVALIDA`.
@@ -1327,7 +1333,7 @@ export type EstadoConversacion = "abierta" | "resuelta";
 export type FiltroBandeja = "todas" | "sin_contestar" | "resueltas";
 
 /** Resultado de las acciones de la clienta: el código va aparte para que la vista decida qué pintar. */
-export type ResultadoChat<T extends object = Record<string, never>> =
+export type ResultadoChat<T extends object = object> =
   | ({ ok: true } & T)
   | { ok: false; codigo: string; error: string };
 
@@ -1725,7 +1731,7 @@ export function AvisoMensajesPedido(p: { pagina: PaginaClienta }): React.JSX.Ele
 **`VistaMiPedido`** (P3·T6) suma dos props opcionales, `chat?: ChatDeMiPedido | null` y `borrador?: string | null`. `ctx.chat` (la prop nueva de `ContextoMiPedido`, `chat?: { href: string } | null`) se arma así:
 - con `config.pedidoConfiableActivo` falso: `null`;
 - `contexto="cuenta"`: ``{ href: `/cuenta/mensajes?pedido=${encodeURIComponent(mi.numero)}` }``;
-- `contexto="enlace"`: con `chat` nulo, `null` (la lectura falló: «Mi pedido» se queda con WhatsApp); con `{ enCuenta: true }`, el `href` de la cuenta; si no, ``{ href: `${rutaPedido(mi.numero)}#mensajes` }``.
+- `contexto="enlace"`: con `chat` nulo, `null` (la lectura falló: «Mi pedido» se queda con WhatsApp); con `{ enCuenta: true }`, el `href` de la cuenta; si no, ``{ href: `/pedido/${encodeURIComponent(mi.numero)}#mensajes` }``. El enlace se arma en línea, sin `rutaPedido`: `src/lib/acceso/cookie.ts` importa `server-only`, y las pruebas unitarias que pintan `VistaMiPedido` dejarían de cargar (corregido el 2026-12-29).
 
 Dónde va cada cosa (anclas de la sección 6):
 - `<AvisoMensajesPedido>`, solo en el enlace y con la página, inmediatamente después de la línea `    <div className={contexto === "enlace" ? "mx-auto max-w-[820px] px-4 py-10 sm:px-7" : ""}>`;
@@ -1748,7 +1754,7 @@ Dónde va cada cosa (anclas de la sección 6):
 **Rutas de foto.** Las tres responden como `src/app/panel/comprobantes/[id]/archivo/route.ts`: `VIGENCIA_S = 120`, `Cache-Control: no-store` en toda respuesta y 302 a la URL firmada.
 - `src/app/(tienda)/pedido/[numero]/mensajes/foto/[id]/route.ts` (P3·T4): `params: Promise<{ numero: string; id: string }>`. Con el service role: `rpc("foto_clienta", { p_numero, p_token: await leerTokenPedido(numero), p_auth_uid, p_foto_id })`; con `ok`, firma la `ruta` en el depósito `mensajes`.
 - `src/app/(tienda)/cuenta/mensajes/foto/[id]/route.ts` (P3·T4): `params: Promise<{ id: string }>`. Sin sesión, 404 sin llamar a la base; con sesión, `foto_clienta` con `p_numero: null` y `p_token: null`.
-- `src/app/panel/mensajes/foto/[id]/route.ts` (P4·T3): con la sesión. `id` sin forma de uuid, 404; `esPersonal` falso, 403; lee `ruta` de `mensajes_fotos` con la sesión (sin fila, 404) y firma con la sesión (política `mensajes_select_personal`).
+- `src/app/panel/mensajes/foto/[id]/route.ts` (P4·T3): con la sesión. `id` sin forma de uuid, 404; `esPersonal` falso, 403; lee `ruta` de `mensajes_fotos` con la sesión y `.not("sha256", "is", null)` (sin fila, o una foto autorizada sin `sha256`, 404) y firma con la sesión (política `mensajes_select_personal`).
 - En las dos de la clienta, cualquier otra cosa (id sin forma de uuid, sin service role, `ok` falso, error de la base o de la firma) da 404.
 
 **Del panel** (P4; sus nombres los usan solo sus tareas): `src/lib/chat/bandeja.ts` (`filtroDe`, `nombreFila`, `textoUltimo`, `cuandoFila` y, en P4·T6, `textoResuelta`), `src/app/panel/mensajes/[id]/_componentes/resolver.tsx`, `src/app/panel/_componentes/escribirle-clienta.tsx` (`{ clienteId: string | null; pedidoId: string | null }`) y `src/app/panel/pedidos/[id]/_componentes/mensajes-pedido.tsx`. Las páginas `/panel/mensajes` y `/panel/mensajes/[id]` llevan `requiereRol(["administradora", "auxiliar"])`; la de la conversación pasa `apagada={!config.pedidoConfiableActivo}`.
@@ -1899,6 +1905,8 @@ async function borrarFotosMensajes(supabase: Admin): Promise<number | null> {
 export type MimeFoto = "image/jpeg" | "image/png" | "image/webp";
 /** Bytes que pasan firmaCoincide para ese tipo, más 16 al azar: cada llamada da otro sha256. */
 export function bytesFoto(mime?: MimeFoto): Buffer;
+/** Sube `bytes` a `ruta` del depósito `mensajes` con el service role y la anota para borrarla. */
+export async function subirAlDeposito(ruta: string, bytes: Buffer, mime: string): Promise<void>;
 export async function sembrarConversacion(o: { clienteId?: string; pedidoId?: string; creadaEn?: Date }, c?: Client): Promise<string>;
 /** Solo la fila (no mueve marcas ni encola avisos). */
 export async function sembrarMensaje(
@@ -1945,30 +1953,60 @@ export async function avisosChat(
   conversacionId: string,
   c?: Client,
 ): Promise<Database["public"]["Tables"]["avisos"]["Row"][]>;
+/** Enciende la tienda dentro de la transacción `c`: se deshace con ella (G6). */
+export async function encenderEn(c: Client): Promise<void>;
+/** Quién llama en `rpcEn`: postgres, el service role (la tienda web) o una usuaria con sesión. */
+export type QuienLlama = "postgres" | "servidor" | { userId: string };
+/**
+ * Llama `public.<fn>(arg => valor, …)` dentro de la transacción `c`, como `quien`, en un savepoint:
+ * un error no tumba la transacción. Regresa el resultado o el mensaje del error.
+ */
+export async function rpcEn<T = unknown>(
+  c: Client,
+  quien: QuienLlama,
+  fn: string,
+  args: Record<string, unknown>,
+): Promise<{ data: T | null; error: string | null }>;
 // P1·T3
 export function accesoChat(o: { numero: string | null; token?: string | null; authUid?: string | null }): {
   p_numero: string | null;
   p_token: string | null;
   p_auth_uid: string | null;
 };
-/** autorizar_foto_clienta → sube con el service role → registrar_foto_clienta. */
-export async function subirFotoClienta(o: {
-  numero: string | null;
-  token?: string | null;
-  authUid?: string | null;
-  mime?: MimeFoto;
-  bytes?: Buffer;
-}): Promise<{ fotoId: string; ruta: string; sha256: string }>;
+/**
+ * autorizar_foto_clienta → sube con el service role → registrar_foto_clienta. Con `c`, las dos
+ * funciones corren en esa transacción (la tienda encendida con `encenderEn`); sin `c`, por la API
+ * del service role.
+ */
+export async function subirFotoClienta(
+  o: {
+    numero: string | null;
+    token?: string | null;
+    authUid?: string | null;
+    mime?: MimeFoto;
+    bytes?: Buffer;
+  },
+  c?: Client,
+): Promise<{ fotoId: string; ruta: string; sha256: string }>;
 // P1·T4
-/** autorizar_foto_panel y registrar_foto_panel con la sesión de `personal`; sube con el service role. */
-export async function subirFotoPanel(o: {
-  personal: UsuarioPrueba;
-  conversacionId: string;
-  mime?: MimeFoto;
-  bytes?: Buffer;
-}): Promise<{ fotoId: string; ruta: string; sha256: string }>;
+/**
+ * autorizar_foto_panel y registrar_foto_panel con la sesión de `personal`; sube con el service
+ * role. Con `c`, las dos corren en esa transacción como `personal` (la tienda encendida con
+ * `encenderEn`); sin `c`, por la API con `personal.sb`.
+ */
+export async function subirFotoPanel(
+  o: {
+    personal: UsuarioPrueba;
+    conversacionId: string;
+    mime?: MimeFoto;
+    bytes?: Buffer;
+  },
+  c?: Client,
+): Promise<{ fotoId: string; ruta: string; sha256: string }>;
 ```
 `avisosChat` regresa los avisos con `datos->>'conversacion_id'` igual a esa conversación, por `id`.
+- `subirFotoClienta` y `subirFotoPanel` llevan el segundo argumento opcional `c?: Client`: sin `c` se comportan igual que antes; con `c` corren en la transacción de la prueba, con la tienda encendida dentro de ella (G6). En los dos casos el archivo queda fuera de la transacción y se anota para `borrarFotosChatDePrueba`.
+- `encenderEn`, `QuienLlama` y `rpcEn` (P1·T2) son para las pruebas que encienden la tienda dentro de su transacción. Los `bigint` que regresa una función por `rpcEn` llegan como texto (pg); los de un `jsonb`, como número.
 
 **`tests/helpers/limpieza.ts`** (P1·T1, D23). `limpiarPorMarca` borra con `session_replication_role = 'replica'`: no corren las cascadas ni los disparadores. Las conversaciones de prueba son las de `cliente_id in ${cl}` o `pedido_id in ${pe}`.
 - Un bloque de Storage para el depósito `mensajes` (la carpeta es la conversación), como el de `devoluciones`, inmediatamente antes de la línea ``  // B4 T5: las fotos del daño de las devoluciones de prueba (bucket `devoluciones`, carpeta = la``.
@@ -1978,7 +2016,7 @@ export async function subirFotoPanel(o: {
   3. `mensajes` de esas conversaciones;
   4. `conversaciones` de prueba.
 
-**`tests/helpers/chat-e2e.ts`** (Playwright). P3·T6 lo crea; P4·T10 y P5·T7 agregan al final:
+**`tests/helpers/chat-e2e.ts`** (Playwright). P3·T6 lo crea; P4·T10 (Step 3) y P5·T7 agregan al final. Las firmas de P4·T10 son fijas: P5·T7 las usa tal cual.
 ```ts
 // P3·T6
 /** La región de la conversación: «Mensajes con la tienda» en «Mi pedido» o la de «Mi cuenta → Mensajes». */
@@ -1988,6 +2026,17 @@ export async function adjuntar(page: Page, archivos: { name: string; mimeType: s
 /** _chat_registrar_mensaje como postgres, del lado de la tienda: el mismo efecto que contestar en el panel. */
 export async function contestarDesdeLaBase(o: { conversacionId: string; texto: string; personalId?: string | null }): Promise<number>;
 export async function conversacionDe(o: { clienteId?: string; pedidoId?: string }): Promise<string | null>;
+// P4·T10
+/** La lista de mensajes (role="log") dentro de #contenido. */
+export function mensajesPanel(page: Page): Locator;
+/** El renglón de la bandeja que enlaza a esa conversación. */
+export function filaBandeja(page: Page, conversacionId: string): Locator;
+/** Escribe en «Tu mensaje» (dentro de #contenido), pulsa «Enviar» y espera el mensaje en la lista. */
+export async function contestarEnPanel(page: Page, texto: string): Promise<void>;
+/** Agrega fotos con el input de «Agregar fotos» (dentro de #contenido) y espera a que «Enviar» se habilite. */
+export async function adjuntarEnPanel(page: Page, archivos: { name: string; mimeType: string; buffer: Buffer }[]): Promise<void>;
+/** _chat_registrar_mensaje como postgres, del lado de la clienta: el mismo efecto que escribir en la tienda web. */
+export async function escribeLaClienta(o: { conversacionId: string; texto: string; pedidoId?: string | null }): Promise<number>;
 // P5·T7
 /**
  * Pone `enviar_desde` en el pasado a los avisos pendientes de esa conversación, quita la pausa de la bandeja
@@ -2031,7 +2080,7 @@ export async function sin0053(c: Client): Promise<void> {
 - Las dos van inmediatamente antes del comentario de `sin0051` (el que empieza con `/**` y sigue con ` * Si la 0051 está aplicada`).
 - `sin0051` suma como primera línea de su cuerpo `  await sin0053(c); // la cadena se revierte de la más nueva hacia atrás`.
 - El comentario de arriba del archivo suma una frase: encima de la 0051 van la 0053 y la 0054 (sin0054 → sin0053 → sin0051).
-- P6·T3: `export async function sin0054(c: Client)`, gemela de `sin0053` con `_constancia_chat(uuid,text)` y `reversa-0054.sql`, sin nada antes; y el cuerpo de `antesDe0053` pasa a `  await sin0054(c);`.
+- P6·T3: `export async function sin0054(c: Client)`, gemela de `sin0053` con `_constancia_chat(uuid,text)` y `reversa-0054.sql`; y el cuerpo de `antesDe0053` pasa a `  await sin0054(c);`. Antes de correr `reversa-0054.sql`, `sin0054` hace un solo paso de datos, dentro de la transacción de la prueba y con `session_replication_role = replica`, como `sinDatosDe0049`: pasa a `whatsapp` las devoluciones con `origen_aviso = 'chat'` (con `mensaje_id` nulo). No hace nada más (corregido el 2026-12-29; antes decía «sin nada antes»).
 
 **`tests/helpers/imagenes.ts`** (P3·T9) suma:
 ```ts
@@ -2049,6 +2098,11 @@ export function tieneExif(bytes: Uint8Array): boolean;
 - `foto_clienta`: `app/(tienda)/cuenta/mensajes/foto/[id]/route.ts` y `app/(tienda)/pedido/[numero]/mensajes/foto/[id]/route.ts`.
 
 **E2E que crecen en varias partes.** La parte que crea un spec deja un solo `test.describe` principal. Las que siguen agregan sus `test(…)` al final de ese `describe`, inmediatamente antes de su `});` de cierre, sin tocar los que ya están.
+
+**E2E con la tienda encendida y apagada.**
+- Toda prueba que llame a `apagarTienda()` (`tests/helpers/encendido.ts`) para comprobar algo «apagado» lleva `test.skip(TIENDA_ENCENDIDA, …)` (`tests/helpers/entorno.ts`). Sin eso, la corrida nocturna (`TIENDA_ENCENDIDA=1`) la rompe, porque `apagarTienda` regresa a la configuración del globalSetup, que ya está encendida.
+- Toda orden que corre los proyectos `encendido` o `encendido-movil` lleva `PRUEBA_ENCENDIDO=1 CRON_SECRET=desechable-chat RESEND_API_KEY=` (G11), y su «Esperado» pide «ninguna saltada». `CRON_SECRET=desechable-chat` es el único valor desechable de todos los planes: no dispara gitleaks.
+- Toda orden con `TIENDA_ENCENDIDA=1` (la pasada encendida de cualquier proyecto, como `compra-topes.dinero.spec.ts` en P3·T8 y P3·T10) lleva también `--workers 1` y `PRUEBA_ENCENDIDO=1 CRON_SECRET=desechable-chat RESEND_API_KEY=`. Sin ellas, el globalSetup (`tests/global-encendida.ts`, que llama a `revisarOrdenEncendida` de `tests/helpers/guardas-encendida.ts`) se niega con «No se encendió nada.» y la orden falla.
 
 **La simulación de 10,000 operaciones con el chat** (15.3; problema 3 de la sección 8 y D38) queda **fuera de este PR**: va en la simulación general de la tienda web, que el usuario pidió para después del chat. Ahí se revisan, además de C1 a C6, que una clienta nunca lea la conversación de otra, que cada ronda sin leer de más de 15 minutos tenga exactamente un aviso y que ninguna foto quede sin fila. En este PR, `simulacion-mes.test.ts` ya revisa C1 a C6 cada día por `invariantesDelDia` (P7·T4).
 
@@ -2109,7 +2163,7 @@ export function tieneExif(bytes: Uint8Array): boolean;
 
 **Cambios en scripts que ya existen:**
 - `aplicar-0052.sh` (P7·T5): la línea `SIGUIENTE=""` pasa a `SIGUIENTE="0053"   # la 0053 (cadena del chat) va encima: su reversa va antes que la de esta`.
-- `mejoras-panel.sh` (P7·T7): inmediatamente después de las dos líneas `# ── reversa: primero el código, con un solo LISTO para las 2 ────────────────` y `if [ "$1" = reversa ]; then`, el freno del diseño 16.8, literal, con la forma de `antes-de-encender.sh:370-373`:
+- `mejoras-panel.sh` (P7·T5, porque lo necesita el caso 5 de `probar-aplicar-0053.sh`): inmediatamente después de las dos líneas `# ── reversa: primero el código, con un solo LISTO para las 2 ────────────────` y `if [ "$1" = reversa ]; then`, el freno del diseño 16.8, literal, con la forma de `antes-de-encender.sh:370-373`:
   ```bash
     # La 0053 (cadena del chat) va encima de la 0052: su reversa va antes que la de esta cadena.
     if tiene_marca 0053-aplicada || tiene_marca 0053-verificada; then
@@ -2148,12 +2202,15 @@ Las partes corren en serie (sección 3): cada una encuentra el archivo como lo d
 | `src/lib/chat/leer.ts` | P3·T3 (lo crea), P4·T2, P6·T6 | Al final | 5.8. |
 | `src/lib/chat/canal.ts` | P3·T5 (lo crea), P4·T4 | `export type ClaveCanal = { lado: "clienta"; numero: string \| null };` y `  return canalClienta(clave.numero);`; `canalPanel` al final | 5.9. |
 | `src/lib/chat/vista.ts` | P3·T5 (lo crea), P4·T4 | Al final | `vistaDePanel`. |
-| `tests/unit/chat-vista.test.ts` | P3·T5 (lo crea), P4·T4 | Al final | Un `describe` por tarea. |
+| `tests/unit/chat-vista.test.ts` | P3·T5 (lo crea), P4·T4 | Al final; P4·T4 también el `}));` que cierra `vi.mock("@/lib/datos/acciones-chat", () => ({` | Un `describe` por tarea. P4·T4 pone el `vi.mock("@/lib/datos/acciones-chat-panel", …)` inmediatamente después del ancla: `canal.ts` lo importa y trae `server-only`. |
+| `tests/unit/mi-pedido-vista.test.ts` | P3·T6, P4·T4 | P3·T6: `vi.mock("@/lib/datos/acciones-pedido", () => ({ iniciarPagoMercadoPagoAction: vi.fn() }));`. P4·T4: el `}));` que cierra `vi.mock("@/lib/datos/acciones-chat", () => ({` | P3·T6: el doble de `@/lib/datos/acciones-chat`, inmediatamente después de su ancla. P4·T4: el `vi.mock("@/lib/datos/acciones-chat-panel", …)`, inmediatamente después de la suya. |
+| `tests/unit/mi-pedido-chat.test.ts`, `tests/unit/cuenta-mensajes.test.ts` y `tests/unit/whatsapp-mi-pedido.test.ts` | P3·T6, P3·T7 y P3·T8 (cada una crea la suya), P4·T4 | P4·T4: el `}));` que cierra `vi.mock("@/lib/datos/acciones-chat", () => ({` | P4·T4: el `vi.mock("@/lib/datos/acciones-chat-panel", …)`, inmediatamente después del ancla, en cada una. |
 | `src/lib/datos/acciones-chat-panel.ts` | P4·T2 (lo crea), P6·T6 | Al final | `mensajesParaConstanciaAction`. |
 | `tests/contract/acciones-chat-panel.test.ts` | P4·T2 (lo crea), P6·T6 | Al final | Un `describe` por tarea. |
 | `tests/contract/chat-foto-ruta.test.ts` | P3·T4 (lo crea), P4·T3 | Al final | Un `describe` por ruta. |
 | `tests/rls/chat.test.ts` | P1·T1 (lo crea), P1·T3, P1·T4, P2·T1 | Al final | Un `describe` por tarea. |
 | `tests/integracion/chat-avisos.test.ts` | P2·T2 (lo crea), P5·T7 | Al final | El envío de punta a punta en un `describe` nuevo. |
+| `tests/integracion/chat-conservacion.test.ts` | P2·T1 (lo crea), P2·T3, P7·T4 | P2·T3: su bloque de `import` y al final. P7·T4: `import type { Client } from "pg";`, `import { limpiarTodo } from "../helpers/siembra";`, la línea de `../helpers/pedido-confiable` y el `});` que cierra `describe.skipIf(!HAY_DB)("Invariantes del chat C1 a C6 (diseño 15.3)", () => {` (el último del archivo) | P2·T3: los `describe` de `mantenimiento_diario` y de las invariantes. P7·T4: `Client` como valor, `DB_URL`, `invariantesDelDia` y `consultaPg` en los `import`, y un caso nuevo dentro de «Invariantes del chat C1 a C6», inmediatamente antes de su cierre (no un `describe` nuevo). |
 | `tests/helpers/chat-e2e.ts` | P3·T6 (lo crea), P4·T10, P5·T7 | Al final | 5.12. |
 | `tests/chat-clienta.encendido.spec.ts` | P3·T7 (lo crea), P4·T10, P5·T7 | El `});` que cierra el `test.describe` principal | Sus `test(…)`, antes del ancla (5.12). |
 | `tests/chat-invitada.encendido.spec.ts` | P3·T6 (lo crea), P5·T7 | Ídem | Ídem. |
@@ -2162,11 +2219,12 @@ Las partes corren en serie (sección 3): cada una encuentra el archivo como lo d
 | `tests/unit/hoy-tareas.test.ts` | P2·T4, P4·T8 | P2·T4: la lista que sigue a `    expect(colasVisibles("auxiliar")).toEqual([` (suma `"mensajes_sin_contestar",` después de `"comprobantes",`). P4·T8: al final | P2·T4 también lo que pida el orden de `COLAS` y `TARJETAS`. P4·T8, el caso y sus enlaces por rol. |
 | `tests/helpers/reversas.ts` | P2·T5, P6·T3 | Las de 5.12 | `sin0053` y `antesDe0053`; después `sin0054`. |
 | `docs/runbooks/antes-de-encender.md` | P2·T7, P6·T5, P7·T2 | `## Etapa B · lo que falta para encender`; la línea «3. Huella» de §0051 (5.13) | P2·T7 y P6·T5 insertan su sección antes del ancla. P7·T2 suma sus renglones dentro de la Etapa B. |
-| `tests/integracion/runbook-0053.test.ts` | P2·T7 (lo crea), P7·T2 | Al final | P7·T2: un caso que exige los renglones nuevos de la Etapa B. |
+| `tests/integracion/reversa-0053.test.ts` | P2·T5 (lo crea), P6·T3 | P6·T3: `import { sin0053 } from "../helpers/reversas";`, las dos líneas `      await c.query("set local lock_timeout = '5s'");` y las dos últimas pruebas, desde `  it("se niega con la 0054 puesta: «Primero la reversa de la 0054»", async () => {` | P6·T3: con la 0054 puesta, `reversa-0053.sql` se niega, así que pasa por `sin0054` antes de ella, y las dos últimas pruebas usan la 0054 de verdad. |
+| `tests/integracion/runbook-0053.test.ts` | P2·T7 (lo crea), P6·T3, P7·T2 | P6·T3: `import { consultaPg, enTransaccion, errorSql } from "../helpers/pedido-confiable";` y `const reversa = (c: Client) => errorSql(c, sinTransaccion(leerSql("supabase/reversa/reversa-0053.sql")));`. P7·T2: al final | P6·T3: su `reversa` pasa por `sin0054` (misma razón). P7·T2: un caso que exige los renglones nuevos de la Etapa B. |
 | `src/app/panel/pedidos/[id]/page.tsx` | P4·T7, P6·T7 | `  const [extras, accesos] = await Promise.all([` y `    resumirAccesos(servidor, pedido.id),` (P4·T7); lo que deja P4·T7 (P6·T7); las dos líneas `          <section className={SECCION}>` y `            <h2 className={TITULO}>Acciones</h2>` | P4·T7: la primera línea pasa a `  const [extras, accesos, mensajesPedido, config] = await Promise.all([` y, después de `resumirAccesos`, `    mensajesDePedidoPanel(pedido.id),` y `    obtenerConfigCheckout(),`; el recuadro «Mensajes de este pedido» (con «Escribirle a la clienta» si la tienda está encendida) va inmediatamente antes de las dos líneas de «Acciones». P6·T7: `  const [extras, accesos, mensajesPedido, config, paraConstancia] = await Promise.all([` y `    mensajesParaConstancia(pedido.id),` después de `    obtenerConfigCheckout(),`; `paraConstancia` va a `<PreventaPedido` y a `<CancelarPedido`. |
-| `tests/unit/panel-vistas.test.ts` | P4·T7, P6·T8 | Al final | Un `describe` por tarea. |
-| `src/lib/avisos/plantillas/pago.ts` | P3·T8, P5·T3 | Las líneas de 13.3 de cada fila | P3·T8: filas 1, 4 y 6. P5·T3: filas 2, 3, 5 y 7, `botonChat` en sus ramas y el comentario de `:289`. |
-| `tests/unit/plantillas-pago.test.ts` | P3·T8, P5·T3 | Las líneas que nombra 15.1 | Cada una, las de sus filas. |
+| `tests/unit/panel-vistas.test.ts` | P4·T7, P6·T7, P6·T8 | Al final; P6·T7 también `const chatPanel = vi.hoisted(() => ({` (P4·T7) | Un `describe` por tarea. P6·T7 suma `mensajesParaConstanciaAction` al doble `chatPanel` de P4·T7, inmediatamente después de su ancla. |
+| `src/lib/avisos/plantillas/pago.ts` | P3·T8, P5·T3 | Las líneas de 13.3 de cada fila | P3·T8: filas 1, 4 y 6. P5·T3: filas 2, 3, 5 y 7, `botonChat` en sus ramas, el comentario de `:289`, y `ESCRIBIR` y `antesDel` debajo de `intentos`. De la fila 1, solo la forma sin fecha (decidida el 2026-12-29): `tercerRechazo` (la línea que deja P3·T8) recibe la fecha ISO y usa `antesDel`, y sus llamadas de `:127` y `:250` le pasan `r.pago?.vence_en` y `vence`. En `comprobante_rechazado`, `subeElResto` (`:205-208`; la rama tardía de `:238` le pasa `antes del ${hasta}`) y «Sube otro» (`:252`) también usan `antesDel`, y `cuando` (`:243`) desaparece. El texto con fecha de P3·T8 no cambia, ni el de esas dos frases. |
+| `tests/unit/plantillas-pago.test.ts` | P3·T8, P5·T3 | Las líneas que nombra 15.1 | Cada una, las de sus filas. P5·T3 además pone dos `describe` al final: el de `botonChat` y el de la forma sin fecha (el tercer rechazo, la fila 5 y el comprobante rechazado: «Sube otro» y «Sube el comprobante del resto»). |
 | `tests/unit/plantillas-avisos.test.ts` | P3·T8, P5·T1, P5·T2, P5·T3 | P3·T8: `:470` y `:742`. P5·T2: `MAPA` (5.11). P5·T1: al final. P5·T3: `:773` y `:1284-1294` | Lo de cada una; nadie toca las líneas de otra. |
 
 ## 7. Decisiones del contrato
@@ -2180,7 +2238,7 @@ Son los siete «Ajustes a la propuesta de siete partes» de la sección 1, en el
 - **D2 · `CancelarCompra` (diseño 17.7) en P3·T8**, no en la parte 6. Por qué: no depende de la 0054 (su prop `chat` sale de `ctx.chat`) y comparte `lo-que-sigue-acciones.test.ts` y `whatsapp-mi-pedido.test.ts` con lo demás de «Mi pedido».
 - **D3 · La sección `mensajes` de `permisos.ts` en P2·T4**, no en la parte 4. Por qué: la `tareas_hoy` de P2·T4 ya devuelve la cola nueva, y `tareas-hoy-colas.test.ts` la compara con `colasVisibles()`, que necesita el permiso.
 - **D4 · `con_cuenta` se prueba en `chat-avisos.test.ts` (P2·T2)**, no en `chat.test.ts` (diseño 15.1). Por qué: `_render_aviso` es de P2·T2.
-- **D5 · Los textos de 13.3 van con su gemelo:** las filas 1, 4, 6 y 8 en P3·T8; las filas 2, 3, 5, 7 y 9 y `botonChat`, en P5·T3. Por qué: `lo-que-sigue-pago.test.ts` compara el correo con «Mi pedido», y cambiar uno sin el otro la rompe.
+- **D5 · Los textos de 13.3 van con su gemelo:** las filas 1, 4, 6 y 8 en P3·T8; las filas 2, 3, 5, 7 y 9 y `botonChat`, en P5·T3. Por qué: `lo-que-sigue-pago.test.ts` compara el correo con «Mi pedido», y cambiar uno sin el otro la rompe. Única excepción (2026-12-29): P5·T3 cambia la forma sin fecha de `tercerRechazo` (fila 1) con `antesDel`, sin tocar su texto con fecha; con la misma regla corrige dos frases de `comprobante_rechazado` que también salían «antes del la fecha…» sin fecha: «Sube otro antes del …» y «Sube el comprobante del resto antes del …» (`subeElResto`). `lo-que-sigue-pago.test.ts` solo compara con fecha.
 - **D6 · La E2E de WhatsApp de punta a punta (15.2-5), las invariantes del día (15.3) y la matriz R15 en la parte 7.** Por qué: necesitan todo lo demás. La simulación de 10,000 operaciones va después de este PR (D38).
 - **D7 · El texto de «Correos de la tienda» (diseño 9) en P4·T9.** Por qué: es una pantalla del panel.
 
@@ -2190,7 +2248,7 @@ Son los siete «Ajustes a la propuesta de siete partes» de la sección 1, en el
   - Qué: en `tareas_hoy`, `permisos` lleva `(2, 'mensajes_sin_contestar', '{administradora,auxiliar}')` y las de hoy del 2 al 23 pasan al 3 a 24 (5.4). En `tareas.ts`, la entrada de `COLAS` va después de `comprobantes` y la de `TARJETAS`, después de «Comprobantes por revisar» (5.10). Las tres las escribe P2·T4; `textoCaso` y `cuantoLleva` son de P4·T8.
   - Por qué: problema 1 de la sección 8.
 - **D9 · `runbook-0051.test.ts` cambia en P2·T4.**
-  - Qué: `redefinidasDespues` (diseño 16.10) se copia en la tarea que redefine `tareas_hoy`, no en P2·T5 ni en P2·T7.
+  - Qué: `redefinidasDespues` (diseño 16.10) se copia en la tarea que redefine `tareas_hoy`, no en P2·T5 ni en P2·T7. D9 también filtra (con `ajenas`) las dos subpruebas de `runbook-0051.test.ts` que esperaban una sola fila: la de `pedidos_de_clienta_panel` y la de `buscar_pedidos_panel` con `search_path = public`. La tercera, la de la `tareas_hoy` de la 0049, no cambia.
   - Por qué: la verificación 3 de esa prueba (`runbook-0051.test.ts:177-182`) falla en cuanto la 0053 redefine `tareas_hoy`, y la regla 1 de «Si algo se rompe» (sección 3) pide arreglarla en la misma tarea.
 - **D10 · Las reversas, de la más nueva a la más vieja.**
   - Qué: `sin0051` llama primero a `sin0053` (5.12). P2·T5 corre con `PRUEBA_ENCENDIDO=1` las pruebas `reversa-0045` a `reversa-0052` y los bloques «tras la reversa» de `runbook-0051.test.ts` y `runbook-0052.test.ts`, y solo adapta las que fallen.
@@ -2229,7 +2287,7 @@ Son los siete «Ajustes a la propuesta de siete partes» de la sección 1, en el
   - Qué: `MimeFotoChat` y `esMimeFotoChat` van en `src/lib/archivos/firma-archivo.ts`, junto a `MimeComprobante`; `revisarFotoSubida`, en `src/lib/chat/fotos-servidor.ts`, con `server-only` (5.8).
   - Por qué: `firma-archivo.ts` lo usan el navegador y el servidor, y bajar los bytes con el service role solo puede pasar en el servidor. La clienta y el panel revisan con la misma función (diseño 8).
 - **D21 · `ResultadoChat` y un solo archivo de tipos.**
-  - Qué: las acciones de la clienta regresan `{ ok: true, … }` o `{ ok: false, codigo, error }`, y las del panel, `ResultadoPanel`. Las formas de la base viven en `src/lib/chat/tipos.ts`, en `snake_case`, como llegan. Un error sin código conocido va a Sentry (`chat.<función>`) y regresa `ERROR_DESCONOCIDO` (5.8).
+  - Qué: las acciones de la clienta regresan `{ ok: true, … }` o `{ ok: false, codigo, error }`, y las del panel, `ResultadoPanel`. Las formas de la base viven en `src/lib/chat/tipos.ts`, en `snake_case`, como llegan. Un error sin código conocido va a Sentry (`chat.<función>`) y regresa `ERROR_DESCONOCIDO` (5.8). El `T` por omisión de `ResultadoChat` es `object` (corregido el 2026-12-29: con el `T` por omisión anterior, `{ ok: true }` no se podía asignar): `marcarLeidaAction` regresa `{ ok: true }` sin conversión.
   - Por qué: la vista necesita el código para decidir qué pintar (una foto que no sirvió no es lo mismo que un mensaje que no salió), y el `Resultado` de `acciones-mi-pedido.ts:44-46` solo trae el texto. Con un solo archivo de tipos, el SQL de la parte 1 y el TypeScript de las partes 3 y 4 no se separan.
 
 ### 7.4 Pruebas, reversas y runbook (D22 a D25)

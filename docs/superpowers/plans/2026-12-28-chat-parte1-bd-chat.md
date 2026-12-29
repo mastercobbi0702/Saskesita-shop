@@ -45,7 +45,7 @@
   - tipos: `npx tsc --noEmit`; estilo: `npx eslint <rutas>`.
 - **G11 · Playwright (R7).**
   - Siempre con `-c playwright.fase7a.config.ts`: puerto 3100, no versionado, y construye solo salvo `PW_YA_CONSTRUIDO=1`.
-  - Specs encendidas: `PRUEBA_ENCENDIDO=1 npx playwright test -c playwright.fase7a.config.ts --project encendido --workers 1 <spec>`. Con `--project encendido-movil` para las del celular y `--project admin` para las del panel sin encender.
+  - Specs encendidas: `PRUEBA_ENCENDIDO=1 CRON_SECRET=desechable-chat RESEND_API_KEY= npx playwright test -c playwright.fase7a.config.ts --project encendido --workers 1 <spec>`. Con `--project encendido-movil` para las del celular (con las mismas variables) y `--project admin` para las del panel sin encender. Las reglas de esas órdenes y de las pruebas que apagan la tienda están en 5.12 («E2E con la tienda encendida y apagada»).
   - Para correr varias seguidas: `NEXT_PUBLIC_SITE_URL=http://localhost:3100 npm run build` una vez y luego `PW_YA_CONSTRUIDO=1`.
 - **G12 · Reversas y runbook únicos (R8).** `saskesita/supabase/reversa/reversa-0053.sql` y `reversa-0054.sql`; un solo runbook, `docs/runbooks/antes-de-encender.md`.
 - **G13 · Scripts de producción (R9).** Solo P7·T5 a P7·T8 escriben en `.superpowers/`. Ninguna otra tarea lo toca.
@@ -319,7 +319,7 @@ Todas llevan `set search_path = ''`. «definer» quiere decir `security definer`
 | 11 | `public.registrar_foto_clienta(text,text,uuid,text,text)` | `jsonb` | definer, volatile, plpgsql | `service_role` | P1·T3 |
 | 12 | `public.marcar_leida_clienta(text,text,uuid,bigint)` | `jsonb` | definer, volatile, plpgsql | `service_role` | P1·T3 |
 | 13 | `public.foto_clienta(text,text,uuid,uuid)` | `jsonb` | definer, stable, plpgsql | `service_role` | P1·T3 |
-| 14 | `public.bandeja_mensajes_panel(text,integer,integer)` | `jsonb` | definer, stable, plpgsql | `authenticated` | P1·T4 |
+| 14 | `public.bandeja_mensajes_panel(text,text,integer)` | `jsonb` | definer, stable, plpgsql | `authenticated` | P1·T4 |
 | 15 | `public.conversacion_panel(uuid,bigint,bigint)` | `jsonb` | definer, stable, plpgsql | `authenticated` | P1·T4 |
 | 16 | `public.enviar_mensaje_panel(uuid,uuid,text,uuid[],bigint)` | `bigint` | definer, volatile, plpgsql | `authenticated` | P1·T4 |
 | 17 | `public.abrir_conversacion_panel(uuid,uuid)` | `uuid` | definer, volatile, plpgsql | `authenticated` | P1·T4 |
@@ -337,7 +337,7 @@ Todas llevan `set search_path = ''`. «definer» quiere decir `security definer`
 **Nombres de los argumentos y valores por omisión**, los del diseño 7.1 y 7.2:
 - 2 `p_texto`; 3 `p_cliente_id, p_pedido_id`; 4 `p_numero, p_token, p_auth_uid, p_crear`; 5 `p_conversacion_id`; 6 `p_conversacion_id, p_autor, p_leido_hasta`; 7 `p_conversacion_id, p_autor, p_personal_id, p_acceso_id, p_pedido_id, p_texto, p_fotos, p_visto_hasta`.
 - 8 `p_numero, p_token, p_auth_uid, p_desde_id bigint default null, p_antes_id bigint default null`; 9 `p_numero, p_token, p_auth_uid, p_pedido_numero, p_texto, p_fotos, p_visto_hasta`; 10 `p_numero, p_token, p_auth_uid, p_mime, p_tamano`; 11 `p_numero, p_token, p_auth_uid, p_ruta, p_sha256`; 12 `p_numero, p_token, p_auth_uid, p_hasta_id`; 13 `p_numero, p_token, p_auth_uid, p_foto_id`.
-- 14 `p_filtro text default 'todas', p_q text default null, p_pagina integer default 1`; 15 `p_id, p_desde_id bigint default null, p_antes_id bigint default null`; 16 `p_conversacion_id, p_pedido_id, p_texto, p_fotos, p_visto_hasta`; 17 `p_cliente_id, p_pedido_id`; 18 `p_conversacion_id, p_hasta_id`; 19 `p_conversacion_id`; 20 `p_conversacion_id, p_mime, p_tamano`; 21 `p_conversacion_id, p_ruta, p_sha256`; 22 `p_pedido_id, p_limite integer default 5`; 23 `p_tope integer default 1000`.
+- 14 `p_filtro text default 'todas', p_q text default null, p_pagina integer default 1` (por eso la firma de la fila 14 es `(text,text,integer)`, corregida el 2026-12-29); 15 `p_id, p_desde_id bigint default null, p_antes_id bigint default null`; 16 `p_conversacion_id, p_pedido_id, p_texto, p_fotos, p_visto_hasta`; 17 `p_cliente_id, p_pedido_id`; 18 `p_conversacion_id, p_hasta_id`; 19 `p_conversacion_id`; 20 `p_conversacion_id, p_mime, p_tamano`; 21 `p_conversacion_id, p_ruta, p_sha256`; 22 `p_pedido_id, p_limite integer default 5`; 23 `p_tope integer default 1000`.
 
 Cada función nueva lleva `comment on function … is '0053: …';` con una frase de qué hace.
 
@@ -351,7 +351,7 @@ Convenciones de esta sección:
 **Reglas comunes de las seis de la clienta (8 a 13)**, en este orden:
 1. `perform public._solo_servidor();`
 2. Con la tienda apagada, `if not coalesce((public._config('pedido_confiable')->>'activo')::boolean, false) then return jsonb_build_object('ok', false, 'error', 'CHAT_NO_DISPONIBLE'); end if;`
-3. Revisa sus argumentos (dice cuáles cada una).
+3. Revisa sus argumentos (dice cuáles cada una), salvo `registrar_foto_clienta` (n.º 11), que revisa primero el acceso y después `p_sha256`.
 4. Resuelve el acceso con `public._chat_conversacion_clienta(p_numero, p_token, p_auth_uid, <p_crear>)`: si regresa `ok` falso, lo regresa tal cual.
 5. Los errores **se regresan** (`jsonb_build_object('ok', false, 'error', 'CODIGO')`); nunca `raise`, para que el contador de `consumir_rate_limit` quede guardado.
 
@@ -363,6 +363,7 @@ Convenciones de esta sección:
 **3 · `_chat_crear_conversacion(p_cliente_id, p_pedido_id)`** → el `id`.
 - Con `p_cliente_id`: `insert into public.conversaciones (cliente_id) values (p_cliente_id) on conflict (cliente_id) do nothing returning id into v_id;` y, si `v_id` es nulo, `select c.id into v_id from public.conversaciones c where c.cliente_id = p_cliente_id;`.
 - Con `p_pedido_id`: lo mismo con `pedido_id`.
+- Si no recibe exactamente uno de los dos (llegan los dos o ninguno), lanza `CHAT_NO_EXISTE` (`raise exception`).
 - Es la única que inserta en `conversaciones`.
 
 **7 · `_chat_registrar_mensaje`** → `{"ok": true, "mensaje_id": bigint}` o `{"ok": false, "error": …}`. Los pasos 1 a 8 del diseño 7.1, en ese orden, con estos detalles:
@@ -398,6 +399,7 @@ Convenciones de esta sección:
   - Si no, `CHAT_PEDIDO_AJENO`.
 - Registra con `_chat_registrar_mensaje(<conversación>, 'clienta', null, <acceso_id>, <pedido marcado>, p_texto, p_fotos, p_visto_hasta)` y regresa lo que ella regrese.
 - No revisa el estado del pedido: una invitada escribe también en un pedido cancelado.
+- Si el primer mensaje no pasa las reglas del texto (`CHAT_MENSAJE_VACIO` o `CHAT_TEXTO_LARGO`), la conversación que creó el acceso se queda creada y sin mensajes. No es un fallo: hay una sola por pedido o por cuenta, la bandeja la esconde (`ultimo_mensaje_en is not null`), el siguiente mensaje la reutiliza y `abrir_conversacion_panel` (n.º 17) ya crea conversaciones vacías a propósito. Las invariantes C1 a C6 (P2·T3) y la purga de `mantenimiento_diario` no suponen que toda conversación tenga mensajes: C3 tolera `ultimo_mensaje_en` y `ultimo_autor` nulos con 0 mensajes (con `is distinct from`, nulo contra nulo no es violación).
 
 **10 · `autorizar_foto_clienta`** → `{"ok": true, "ruta": text}`. En este orden:
 1. `p_mime` en `image/jpeg`, `image/png` o `image/webp`, y `p_tamano` entre 1 y 5242880; si no, `CHAT_FOTO_INVALIDA`.
@@ -533,7 +535,7 @@ export type EstadoConversacion = "abierta" | "resuelta";
 export type FiltroBandeja = "todas" | "sin_contestar" | "resueltas";
 
 /** Resultado de las acciones de la clienta: el código va aparte para que la vista decida qué pintar. */
-export type ResultadoChat<T extends object = Record<string, never>> =
+export type ResultadoChat<T extends object = object> =
   | ({ ok: true } & T)
   | { ok: false; codigo: string; error: string };
 
@@ -697,6 +699,8 @@ export interface MensajeConstancia {
 export type MimeFoto = "image/jpeg" | "image/png" | "image/webp";
 /** Bytes que pasan firmaCoincide para ese tipo, más 16 al azar: cada llamada da otro sha256. */
 export function bytesFoto(mime?: MimeFoto): Buffer;
+/** Sube `bytes` a `ruta` del depósito `mensajes` con el service role y la anota para borrarla. */
+export async function subirAlDeposito(ruta: string, bytes: Buffer, mime: string): Promise<void>;
 export async function sembrarConversacion(o: { clienteId?: string; pedidoId?: string; creadaEn?: Date }, c?: Client): Promise<string>;
 /** Solo la fila (no mueve marcas ni encola avisos). */
 export async function sembrarMensaje(
@@ -743,30 +747,60 @@ export async function avisosChat(
   conversacionId: string,
   c?: Client,
 ): Promise<Database["public"]["Tables"]["avisos"]["Row"][]>;
+/** Enciende la tienda dentro de la transacción `c`: se deshace con ella (G6). */
+export async function encenderEn(c: Client): Promise<void>;
+/** Quién llama en `rpcEn`: postgres, el service role (la tienda web) o una usuaria con sesión. */
+export type QuienLlama = "postgres" | "servidor" | { userId: string };
+/**
+ * Llama `public.<fn>(arg => valor, …)` dentro de la transacción `c`, como `quien`, en un savepoint:
+ * un error no tumba la transacción. Regresa el resultado o el mensaje del error.
+ */
+export async function rpcEn<T = unknown>(
+  c: Client,
+  quien: QuienLlama,
+  fn: string,
+  args: Record<string, unknown>,
+): Promise<{ data: T | null; error: string | null }>;
 // P1·T3
 export function accesoChat(o: { numero: string | null; token?: string | null; authUid?: string | null }): {
   p_numero: string | null;
   p_token: string | null;
   p_auth_uid: string | null;
 };
-/** autorizar_foto_clienta → sube con el service role → registrar_foto_clienta. */
-export async function subirFotoClienta(o: {
-  numero: string | null;
-  token?: string | null;
-  authUid?: string | null;
-  mime?: MimeFoto;
-  bytes?: Buffer;
-}): Promise<{ fotoId: string; ruta: string; sha256: string }>;
+/**
+ * autorizar_foto_clienta → sube con el service role → registrar_foto_clienta. Con `c`, las dos
+ * funciones corren en esa transacción (la tienda encendida con `encenderEn`); sin `c`, por la API
+ * del service role.
+ */
+export async function subirFotoClienta(
+  o: {
+    numero: string | null;
+    token?: string | null;
+    authUid?: string | null;
+    mime?: MimeFoto;
+    bytes?: Buffer;
+  },
+  c?: Client,
+): Promise<{ fotoId: string; ruta: string; sha256: string }>;
 // P1·T4
-/** autorizar_foto_panel y registrar_foto_panel con la sesión de `personal`; sube con el service role. */
-export async function subirFotoPanel(o: {
-  personal: UsuarioPrueba;
-  conversacionId: string;
-  mime?: MimeFoto;
-  bytes?: Buffer;
-}): Promise<{ fotoId: string; ruta: string; sha256: string }>;
+/**
+ * autorizar_foto_panel y registrar_foto_panel con la sesión de `personal`; sube con el service
+ * role. Con `c`, las dos corren en esa transacción como `personal` (la tienda encendida con
+ * `encenderEn`); sin `c`, por la API con `personal.sb`.
+ */
+export async function subirFotoPanel(
+  o: {
+    personal: UsuarioPrueba;
+    conversacionId: string;
+    mime?: MimeFoto;
+    bytes?: Buffer;
+  },
+  c?: Client,
+): Promise<{ fotoId: string; ruta: string; sha256: string }>;
 ```
 `avisosChat` regresa los avisos con `datos->>'conversacion_id'` igual a esa conversación, por `id`.
+- `subirFotoClienta` y `subirFotoPanel` llevan el segundo argumento opcional `c?: Client`: sin `c` se comportan igual que antes; con `c` corren en la transacción de la prueba, con la tienda encendida dentro de ella (G6). En los dos casos el archivo queda fuera de la transacción y se anota para `borrarFotosChatDePrueba`.
+- `encenderEn`, `QuienLlama` y `rpcEn` (P1·T2) son para las pruebas que encienden la tienda dentro de su transacción. Los `bigint` que regresa una función por `rpcEn` llegan como texto (pg); los de un `jsonb`, como número.
 
 **`tests/helpers/limpieza.ts`** (P1·T1, D23). `limpiarPorMarca` borra con `session_replication_role = 'replica'`: no corren las cascadas ni los disparadores. Las conversaciones de prueba son las de `cliente_id in ${cl}` o `pedido_id in ${pe}`.
 - Un bloque de Storage para el depósito `mensajes` (la carpeta es la conversación), como el de `devoluciones`, inmediatamente antes de la línea ``  // B4 T5: las fotos del daño de las devoluciones de prueba (bucket `devoluciones`, carpeta = la``.
@@ -803,7 +837,7 @@ export PATH=/opt/homebrew/bin:/opt/homebrew/opt/libpq/bin:/usr/local/bin:$PATH
 git branch --show-current
 # Esperado: feat/chat
 git log --oneline -1
-# Esperado: 59ba7c7 docs(chat): contrato del plan y respuestas del usuario (o un commit de planes encima)
+# Esperado: e3e6852 docs(chat): planes de las siete partes, escritos y revisados (o un commit de docs(chat) encima)
 npx supabase status | grep -E "API URL|DB URL|Mailpit|Inbucket"
 # Esperado: 54331, 54332 y 54334. Si sale 54321 o 54322, DETENTE (G8).
 psql "postgresql://postgres:postgres@127.0.0.1:54332/postgres" -Atc "select public.version_esquema(), to_regclass('public.conversaciones') is null, to_regprocedure('public.corregir_envio_pedido(uuid,jsonb,text)') is not null, coalesce((public._config('pedido_confiable')->>'activo')::boolean, false), exists (select 1 from storage.buckets where id = 'mensajes')"
@@ -2219,7 +2253,7 @@ export type EstadoConversacion = "abierta" | "resuelta";
 export type FiltroBandeja = "todas" | "sin_contestar" | "resueltas";
 
 /** Resultado de las acciones de la clienta: el código va aparte para que la vista decida qué pintar. */
-export type ResultadoChat<T extends object = Record<string, never>> =
+export type ResultadoChat<T extends object = object> =
   | ({ ok: true } & T)
   | { ok: false; codigo: string; error: string };
 
@@ -5228,7 +5262,7 @@ En `saskesita/tests/rls/chat.test.ts`, al final del archivo se agrega:
 
 /** Las nueve del personal (5.2, 14 a 22), en el orden de la tabla. */
 const FUNCIONES_PERSONAL = [
-  "public.bandeja_mensajes_panel(text,integer,integer)",
+  "public.bandeja_mensajes_panel(text,text,integer)",
   "public.conversacion_panel(uuid,bigint,bigint)",
   "public.enviar_mensaje_panel(uuid,uuid,text,uuid[],bigint)",
   "public.abrir_conversacion_panel(uuid,uuid)",
@@ -5239,7 +5273,7 @@ const FUNCIONES_PERSONAL = [
   "public.mensajes_de_pedido_panel(uuid,integer)",
 ];
 const LECTURAS_PERSONAL = new Set([
-  "public.bandeja_mensajes_panel(text,integer,integer)",
+  "public.bandeja_mensajes_panel(text,text,integer)",
   "public.conversacion_panel(uuid,bigint,bigint)",
   "public.mensajes_de_pedido_panel(uuid,integer)",
 ]);
@@ -5437,10 +5471,10 @@ begin
   );
 end;
 $$;
-revoke all on function public.bandeja_mensajes_panel(text, integer, integer)
+revoke all on function public.bandeja_mensajes_panel(text, text, integer)
   from public, anon, authenticated, service_role;
-grant execute on function public.bandeja_mensajes_panel(text, integer, integer) to authenticated;
-comment on function public.bandeja_mensajes_panel(text, integer, integer) is
+grant execute on function public.bandeja_mensajes_panel(text, text, integer) to authenticated;
+comment on function public.bandeja_mensajes_panel(text, text, integer) is
   '0053: la bandeja de mensajes del panel: filtro, orden, búsqueda por nombre, correo o número y páginas de 25.';
 
 create or replace function public.conversacion_panel(p_id uuid, p_desde_id bigint default null,

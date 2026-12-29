@@ -45,7 +45,7 @@
   - tipos: `npx tsc --noEmit`; estilo: `npx eslint <rutas>`.
 - **G11 · Playwright (R7).**
   - Siempre con `-c playwright.fase7a.config.ts`: puerto 3100, no versionado, y construye solo salvo `PW_YA_CONSTRUIDO=1`.
-  - Specs encendidas: `PRUEBA_ENCENDIDO=1 npx playwright test -c playwright.fase7a.config.ts --project encendido --workers 1 <spec>`. Con `--project encendido-movil` para las del celular y `--project admin` para las del panel sin encender.
+  - Specs encendidas: `PRUEBA_ENCENDIDO=1 CRON_SECRET=desechable-chat RESEND_API_KEY= npx playwright test -c playwright.fase7a.config.ts --project encendido --workers 1 <spec>`. Con `--project encendido-movil` para las del celular (con las mismas variables) y `--project admin` para las del panel sin encender. Las reglas de esas órdenes y de las pruebas que apagan la tienda están en 5.12 («E2E con la tienda encendida y apagada»).
   - Para correr varias seguidas: `NEXT_PUBLIC_SITE_URL=http://localhost:3100 npm run build` una vez y luego `PW_YA_CONSTRUIDO=1`.
 - **G12 · Reversas y runbook únicos (R8).** `saskesita/supabase/reversa/reversa-0053.sql` y `reversa-0054.sql`; un solo runbook, `docs/runbooks/antes-de-encender.md`.
 - **G13 · Scripts de producción (R9).** Solo P7·T5 a P7·T8 escriben en `.superpowers/`. Ninguna otra tarea lo toca.
@@ -110,7 +110,7 @@
 | `saskesita/tests/integracion/chat-conservacion.test.ts` | 4 | El caso nuevo al final de «Invariantes del chat C1 a C6» |
 | `.superpowers/scripts/aplicar-0053.sh` | 5 | Crear (fuera de git) |
 | `.superpowers/scripts/aplicar-0052.sh` | 5 | `SIGUIENTE="0053"` |
-| `.superpowers/scripts/mejoras-panel.sh` | 5 | El freno de la reversa (contrato: T7; ver desviaciones) |
+| `.superpowers/scripts/mejoras-panel.sh` | 5 | El freno de la reversa (contrato 5.14: T5) |
 | `.superpowers/scripts/cadena/lecturas.mjs` | 5, 6 | `MANIFIESTO` y `HUELLA` de la 0053 y la 0054 |
 | `.superpowers/scripts/cadena/fijar.mjs` | 5, 6, 7 | `RAMA_DE`, el ciclo y el bloque de `prod/chat/` |
 | `.superpowers/prod/0053/` | 5 | Lo escriben `lecturas.mjs generar` y `fijar.mjs fijar` |
@@ -130,7 +130,7 @@ Copia de las secciones 5.12 (lo que usa esta parte), 5.13 y 5.14 del contrato.
 
 ### 5.12 Ayudantes de prueba (lo que usa esta parte)
 
-**`tests/helpers/chat-e2e.ts`** (Playwright). P3·T6 lo crea; P4·T10 y P5·T7 agregan al final:
+**`tests/helpers/chat-e2e.ts`** (Playwright). P3·T6 lo crea; P4·T10 (Step 3) y P5·T7 agregan al final. Las firmas de P4·T10 son fijas: P5·T7 las usa tal cual.
 ```ts
 // P3·T6
 /** La región de la conversación: «Mensajes con la tienda» en «Mi pedido» o la de «Mi cuenta → Mensajes». */
@@ -188,6 +188,11 @@ export async function violacionesChat(c?: Client): Promise<Violacion[]>;
 `supabase/snippets/invariantes_chat.sql` regresa las columnas `invariante` (`'C1'` a `'C6'`), `clave` (`conversacion_id::text`) y `detalle` (con el id del mensaje cuando aplica). Quien la usa en la base compartida filtra por sus conversaciones.
 
 **`tests/helpers/simulacion-bd.ts`** (P7·T4): `invariantesDelDia` suma las de `violacionesChat()` cuya `clave` es una conversación de la corrida (de una clienta o un pedido con `email like o.patron`), con el texto `${v.invariante} ${v.clave}: ${v.detalle}`. Va inmediatamente antes de la línea `  return rotas;` de esa función.
+
+**E2E con la tienda encendida y apagada.**
+- Toda prueba que llame a `apagarTienda()` (`tests/helpers/encendido.ts`) para comprobar algo «apagado» lleva `test.skip(TIENDA_ENCENDIDA, …)` (`tests/helpers/entorno.ts`). Sin eso, la corrida nocturna (`TIENDA_ENCENDIDA=1`) la rompe, porque `apagarTienda` regresa a la configuración del globalSetup, que ya está encendida.
+- Toda orden que corre los proyectos `encendido` o `encendido-movil` lleva `PRUEBA_ENCENDIDO=1 CRON_SECRET=desechable-chat RESEND_API_KEY=` (G11), y su «Esperado» pide «ninguna saltada». `CRON_SECRET=desechable-chat` es el único valor desechable de todos los planes: no dispara gitleaks.
+- Toda orden con `TIENDA_ENCENDIDA=1` (la pasada encendida de cualquier proyecto, como `compra-topes.dinero.spec.ts` en P3·T8 y P3·T10) lleva también `--workers 1` y `PRUEBA_ENCENDIDO=1 CRON_SECRET=desechable-chat RESEND_API_KEY=`. Sin ellas, el globalSetup (`tests/global-encendida.ts`, que llama a `revisarOrdenEncendida` de `tests/helpers/guardas-encendida.ts`) se niega con «No se encendió nada.» y la orden falla.
 
 **La simulación de 10,000 operaciones con el chat** (15.3; problema 3 de la sección 8 y D38) queda **fuera de este PR**: va en la simulación general de la tienda web, que el usuario pidió para después del chat. Ahí se revisan, además de C1 a C6, que una clienta nunca lea la conversación de otra, que cada ronda sin leer de más de 15 minutos tenga exactamente un aviso y que ninguna foto quede sin fila. En este PR, `simulacion-mes.test.ts` ya revisa C1 a C6 cada día por `invariantesDelDia` (P7·T4).
 
@@ -248,7 +253,7 @@ export async function violacionesChat(c?: Client): Promise<Violacion[]>;
 
 **Cambios en scripts que ya existen:**
 - `aplicar-0052.sh` (P7·T5): la línea `SIGUIENTE=""` pasa a `SIGUIENTE="0053"   # la 0053 (cadena del chat) va encima: su reversa va antes que la de esta`.
-- `mejoras-panel.sh` (P7·T7): inmediatamente después de las dos líneas `# ── reversa: primero el código, con un solo LISTO para las 2 ────────────────` y `if [ "$1" = reversa ]; then`, el freno del diseño 16.8, literal, con la forma de `antes-de-encender.sh:370-373`:
+- `mejoras-panel.sh` (P7·T5, porque lo necesita el caso 5 de `probar-aplicar-0053.sh`): inmediatamente después de las dos líneas `# ── reversa: primero el código, con un solo LISTO para las 2 ────────────────` y `if [ "$1" = reversa ]; then`, el freno del diseño 16.8, literal, con la forma de `antes-de-encender.sh:370-373`:
   ```bash
     # La 0053 (cadena del chat) va encima de la 0052: su reversa va antes que la de esta cadena.
     if tiene_marca 0053-aplicada || tiene_marca 0053-verificada; then
@@ -619,7 +624,7 @@ describe("Runbook · la Etapa B con el chat (diseño 16.12 y sección 19)", () =
       "el aviso simplificado `mensajes` revisado por el abogado",
       "Los textos nuevos de «Mi pedido», de los correos (13.3 del diseño del chat, filas 1 a 9) y de las constancias por mensaje, revisados por el abogado y publicados",
       "Las filas 10 y 11 de 13.3 (la bonificación), con la versión del abogado, en un PR aparte que cambia juntos",
-      "`saskesita/src/lib/avisos/plantillas/componer.ts:327-330`",
+      "`saskesita/src/lib/avisos/plantillas/componer.ts:331-334`",
       "`saskesita/src/lib/avisos/plantillas/dinero.ts:99-102`",
       "`saskesita/src/lib/legales/politica-fase3.ts:76`",
       "esos dos correos siguen con «Ver mi pedido», sin `botonChat`",
@@ -677,7 +682,7 @@ quedan:
    - `avisos-saskesita` activa: la previa e de §0053 la muestra. Si no sale activa, detente y avísale a Claude.
    - El Aviso de privacidad publicado con «mensajes con la tienda» (12 meses por mensaje y, si se activan, hasta 90 días en las copias de seguridad), y el aviso simplificado `mensajes` revisado por el abogado.
    - Los textos nuevos de «Mi pedido», de los correos (13.3 del diseño del chat, filas 1 a 9) y de las constancias por mensaje, revisados por el abogado y publicados (§0053 y §0054, «Textos nuevos para el abogado»).
-   - Las filas 10 y 11 de 13.3 (la bonificación), con la versión del abogado, en un PR aparte que cambia juntos `saskesita/src/lib/avisos/plantillas/componer.ts:327-330`, `saskesita/src/lib/avisos/plantillas/dinero.ts:99-102`, `saskesita/src/lib/legales/politica-fase3.ts:76` y los Términos y Condiciones publicados. Mientras, esos dos correos siguen con «Ver mi pedido», sin `botonChat`.
+   - Las filas 10 y 11 de 13.3 (la bonificación), con la versión del abogado, en un PR aparte que cambia juntos `saskesita/src/lib/avisos/plantillas/componer.ts:331-334`, `saskesita/src/lib/avisos/plantillas/dinero.ts:99-102`, `saskesita/src/lib/legales/politica-fase3.ts:76` y los Términos y Condiciones publicados. Mientras, esos dos correos siguen con «Ver mi pedido», sin `botonChat`.
    - Dos arreglos aparte, después del PR del chat y antes de encender (diseño del chat, sección 19): la cuota en MB de los comprobantes, que hoy solo suma lo registrado, y una forma de borrar desde el panel la cuenta que una clienta pide cancelar (con ella se va su conversación).
 12. **`bash aplicar-0036.sh encender`.**
    - Exige las seis verificadas, de `0045-verificada` a `0050-verificada`, y `antes-de-encender-publicada`.
@@ -764,7 +769,7 @@ Crear `saskesita/tests/chat-whatsapp.encendido.spec.ts`:
  *  4. Con la tienda apagada, WhatsApp sigue como hoy.
  * El WhatsApp de Configuración → Contacto se fija en +52 744 000 1234 y vuelve al final. Corre con la
  * tienda encendida en la base LOCAL y los correos a Mailpit:
- *   PRUEBA_ENCENDIDO=1 CRON_SECRET=<desechable> RESEND_API_KEY= \
+ *   PRUEBA_ENCENDIDO=1 CRON_SECRET=desechable-chat RESEND_API_KEY= \
  *     npx playwright test -c playwright.fase7a.config.ts --project encendido --workers 1 tests/chat-whatsapp.encendido.spec.ts
  */
 import "./helpers/setup-ws";
@@ -1046,7 +1051,7 @@ npx supabase status | grep -E "54331|54332|54334"
 PRUEBA_ENCENDIDO=1 CRON_SECRET=desechable-chat RESEND_API_KEY= npx playwright test -c playwright.fase7a.config.ts --project encendido --workers 1 tests/chat-whatsapp.encendido.spec.ts
 ```
 
-Esperado: 4 en verde. Esta prueba no tiene una fase «roja» propia: revisa lo que ya construyeron P3·T8, P5 y P6 (contrato: P7·T3 comprueba). Si una falla, **no se arregla la prueba para que pase**: el código de esa parte no cumple 15.2-5; se corrige ahí, con su prueba, y esta se vuelve a correr. Las fallas posibles y qué dicen:
+Esperado: 4 en verde. Esta prueba no tiene una fase «roja» propia: revisa lo que ya construyeron P3·T8, P5 y P6 (contrato: P7·T3 comprueba). Si una falla, **no se arregla la prueba para que pase**: el código de esa parte no cumple 15.2-5; se corrige ahí, con su prueba, y esta se vuelve a correr. Ninguna saltada: si alguna sale «skipped», a la orden le falta una de las tres variables (`PRUEBA_ENCENDIDO=1 CRON_SECRET=desechable-chat RESEND_API_KEY=`). Las fallas posibles y qué dicen:
 - un `wa.me` dentro de `main#contenido`: algo de 13.1 o 13.2 sigue con WhatsApp (busca el `href` en el mensaje de Playwright);
 - el pie o el ticket sin el número: alguien quitó una excepción de 2b;
 - `escríbenos un mensaje` sin el `href` esperado: `hrefConBorrador` o `ctx.chat` (5.9);
@@ -1281,7 +1286,7 @@ Todo vive en `/Users/charlycn/Desktop/Proyectos/saskesitashop/.superpowers/` (G1
 
 **Files:**
 - Modify (fuera de git): `.superpowers/scripts/aplicar-0052.sh:18` (`SIGUIENTE`)
-- Modify (fuera de git): `.superpowers/scripts/mejoras-panel.sh`, inmediatamente después de `:245-246` (el freno de la reversa; el contrato lo pone en P7·T7, ver «Notas para quien ejecuta», nota 1)
+- Modify (fuera de git): `.superpowers/scripts/mejoras-panel.sh`, inmediatamente después de `:245-246` (el freno de la reversa, contrato 5.14: lo necesita el caso 5 de `probar-aplicar-0053.sh`)
 - Create (fuera de git): `.superpowers/scripts/aplicar-0053.sh`
 - Modify (fuera de git): `.superpowers/scripts/cadena/lecturas.mjs` (`MANIFIESTO["0053"]` y `HUELLA["0053"]`)
 - Modify (fuera de git): `.superpowers/scripts/cadena/fijar.mjs` (`RAMA_DE`, el ciclo y el comentario de arriba)
@@ -3015,13 +3020,15 @@ Esperado: la pila de fase7a (54331/54332); el reset aplica hasta la `0054`; la s
 
 ```bash
 cd /Users/charlycn/Desktop/Proyectos/saskesitashop/.worktrees/fase7a/saskesita
+export PATH=/opt/homebrew/bin:/opt/homebrew/opt/libpq/bin:/usr/local/bin:$PATH
 npx tsc --noEmit
 npm run lint
 npm run test:ci
 npm run test:db
+PRUEBA_SIMULACION=1 SEMILLA=1 npx vitest run --project integracion tests/integracion/simulacion-mes.test.ts
 ```
 
-Esperado: los cuatro en 0, sin errores ni avisos nuevos de lint.
+Esperado: los cinco en 0, sin errores ni avisos nuevos de lint; `simulacion-mes.test.ts` en verde y **sin saltarse**: si Vitest dice «skipped», faltó `PRUEBA_SIMULACION=1` (cada día revisa C1 a C6, P7·T4, con el `mantenimiento_diario` de P2 y las funciones de dinero de P6).
 
 - [ ] **Step 3: Las reversas, las guardas y los runbooks, una por una (G15 y P7)**
 
@@ -3042,14 +3049,14 @@ npx supabase db reset && node scripts/sembrar-qa.mjs && npx playwright test -c p
 PRUEBA_ENCENDIDO=1 CRON_SECRET=desechable-chat RESEND_API_KEY= npx playwright test -c playwright.fase7a.config.ts \
   --project encendido --workers 1 \
   tests/chat-whatsapp.encendido.spec.ts tests/chat-clienta.encendido.spec.ts tests/chat-invitada.encendido.spec.ts \
-  tests/chat-panel.encendido.spec.ts
+  tests/chat-panel.encendido.spec.ts tests/constancia-chat.encendido.spec.ts
 PRUEBA_ENCENDIDO=1 CRON_SECRET=desechable-chat RESEND_API_KEY= npx playwright test -c playwright.fase7a.config.ts \
   --project encendido-movil --workers 1 tests/chat-movil.encendido-movil.spec.ts
 npx playwright test -c playwright.fase7a.config.ts --project admin tests/hoy-colas.admin.spec.ts
 npx playwright test -c playwright.fase7a.config.ts --project publico --project cliente --project admin --project movil --project a11y --project dinero
 ```
 
-Esperado: todo en verde y **ninguna saltada** en las cinco del chat: sin `CRON_SECRET` (desechable, nunca el real) cada una se salta entera con «Solo con PRUEBA_ENCENDIDO=1, Supabase local y CRON_SECRET.», y `RESEND_API_KEY=` vacía manda los correos al Mailpit local (`playwright.config.ts:14-17`). La última línea es la regresión E2E sin encender (que el chat no rompió nada con la tienda apagada). Con una intermitente conocida (la del PR #127), se repite esa sola; si vuelve a fallar, es un hallazgo y se arregla en su tarea.
+Esperado: todo en verde y **ninguna saltada** en las seis del chat: sin `CRON_SECRET` (desechable, nunca el real) las cinco de P3, P4 y P7 se saltan enteras con «Solo con PRUEBA_ENCENDIDO=1, Supabase local y CRON_SECRET.»; `constancia-chat` (P6·T9) se salta sin `PRUEBA_ENCENDIDO=1` o sin la sesión de admin del `setup` de esta misma orden; y `RESEND_API_KEY=` vacía manda los correos al Mailpit local (`playwright.config.ts:14-17`). La última línea es la regresión E2E sin encender (que el chat no rompió nada con la tienda apagada). Con una intermitente conocida (la del PR #127), se repite esa sola; si vuelve a fallar, es un hallazgo y se arregla en su tarea.
 
 - [ ] **Step 5: Si algo cambió, volver a fijar y a ensayar**
 
@@ -3180,7 +3187,7 @@ Ninguno. Esta parte no suma textos que vea la clienta:
 
 ## Notas para quien ejecuta
 
-1. **El freno de `mejoras-panel.sh` va en la Tarea 5, no en la 7.** El contrato lo pone en la 7, pero el caso 5 de `probar-aplicar-0053.sh` (diseño 16.9) lo necesita en la 5. Es el mismo texto del contrato (5.14).
+1. **El freno de `mejoras-panel.sh` va en la Tarea 5**, como dice el contrato (5.14, corregido el 2026-12-29): lo necesita el caso 5 de `probar-aplicar-0053.sh` (diseño 16.9). Es el mismo texto del contrato.
 2. **La Etapa B se renumera:** 11 (el chat antes de encender), 12 (encender), 13 (humo con la tienda encendida), 14 (el repositorio privado). Ninguna prueba depende de los números viejos.
 3. **El WhatsApp de la E2E** se fija en `+52 744 000 1234` y se regresa al terminar (Tarea 3, `beforeAll`/`afterAll`). El estado `existencia_enviada` se fija por SQL.
 4. **La Tarea 4 deja filas** (`invariantesDelDia` usa su propia conexión, así que no cabe en una transacción que se deshace) y las limpia con `limpiarTodo` en `finally`. Cambia `import type { Client }` por un import de valor.

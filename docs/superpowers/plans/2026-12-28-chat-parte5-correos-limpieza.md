@@ -51,7 +51,7 @@
   - tipos: `npx tsc --noEmit`; estilo: `npx eslint <rutas>`.
 - **G11 · Playwright (R7).**
   - Siempre con `-c playwright.fase7a.config.ts`: puerto 3100, no versionado, y construye solo salvo `PW_YA_CONSTRUIDO=1`.
-  - Specs encendidas: `PRUEBA_ENCENDIDO=1 npx playwright test -c playwright.fase7a.config.ts --project encendido --workers 1 <spec>`. Con `--project encendido-movil` para las del celular y `--project admin` para las del panel sin encender.
+  - Specs encendidas: `PRUEBA_ENCENDIDO=1 CRON_SECRET=desechable-chat RESEND_API_KEY= npx playwright test -c playwright.fase7a.config.ts --project encendido --workers 1 <spec>`. Con `--project encendido-movil` para las del celular (con las mismas variables) y `--project admin` para las del panel sin encender. Las reglas de esas órdenes y de las pruebas que apagan la tienda están en 5.12 («E2E con la tienda encendida y apagada»).
   - Para correr varias seguidas: `NEXT_PUBLIC_SITE_URL=http://localhost:3100 npm run build` una vez y luego `PW_YA_CONSTRUIDO=1`.
 - **G12 · Reversas y runbook únicos (R8).** `saskesita/supabase/reversa/reversa-0053.sql` y `reversa-0054.sql`; un solo runbook, `docs/runbooks/antes-de-encender.md`.
 - **G13 · Scripts de producción (R9).** Solo P7·T5 a P7·T8 escriben en `.superpowers/`. Ninguna otra tarea lo toca.
@@ -96,7 +96,7 @@
 **Las de esta parte:**
 
 - **P5-1 · Lo que no toca esta parte.**
-  - Las filas 1, 4, 6 y 8 de 13.3 y sus pruebas (`plantillas-pago.test.ts` de las filas 1, 4 y 6; `plantillas-avisos.test.ts:470` y `:742`): son de P3·T8 (D5).
+  - Las filas 1, 4, 6 y 8 de 13.3 y sus pruebas (`plantillas-pago.test.ts` de las filas 1, 4 y 6; `plantillas-avisos.test.ts:470` y `:742`): son de P3·T8 (D5). La única excepción es la forma sin fecha de `tercerRechazo` (decidida el 2026-12-29): T3 cambia «antes del la fecha que ves en «Mi pedido»» por «antes de la fecha que ves en «Mi pedido»», sin tocar el texto con fecha que deja P3·T8. La misma corrección cubre dos frases más de `comprobante_rechazado`, que no son filas de 13.3 y no tienen dueño en P3·T8: «Sube el comprobante del resto antes del …» (`subeElResto`) y «Sube otro antes del …»; con fecha, su texto no cambia.
   - Las filas 10 y 11 (`BONIFICACION_33` y `BONIFICACION_94`): no cambian en este PR y no llevan `botonChat` (diseño 13.3).
   - `src/lib/avisos/procesar.ts`, `src/app/api/avisos/procesar/route.ts` y `src/lib/correo/resend.ts`: el trabajador no cambia.
   - La 0053 (`_render_aviso`, `_premisa_aviso`, `fotos_mensajes_por_borrar`), `src/types/supabase.ts` y `«Mi pedido»` (`LoQueSigue.tsx`): son de P1, P2 y P3.
@@ -104,7 +104,7 @@
   - En la integración, `vi.stubEnv("RESEND_API_KEY", "")` y `vi.stubEnv("CORREO_PRUEBA_MAILPIT", urlMailpit())` antes de llamar al trabajador.
   - En las E2E, `RESEND_API_KEY=` vacía y un `CRON_SECRET` desechable en la orden (`CRON_SECRET=desechable-chat`). Nunca una clave real de Resend; nunca se lee un `.env*` para buscarla.
 - **P5-3 · `botonChat` solo donde lo pide 13.3.** Las cinco ramas de `pago.ts` y `te_contestamos`. Ningún correo a la tienda lo usa (`componer` lo ignora con `paraTienda`), ni los de las filas 10 y 11, ni el de `pedido_recibido`.
-- **P5-4 · Las anclas son las de esta rama más lo que dejan P3·T8 y P4 (G26).** Los números de línea de este plan son los de `59ba7c7` (el mismo código que `53af065`: los commits de en medio solo traen documentos); P3·T8 cambia líneas de `pago.ts` (filas 1, 4 y 6), así que se busca el texto, no el número. Si un ancla no está, la tarea se detiene (contrato, sección 3, «Si algo se rompe», 3).
+- **P5-4 · Las anclas son las de esta rama más lo que dejan P3·T8 y P4 (G26).** Los números de línea de este plan son los de la rama `feat/chat`, que va sobre `main` 693728a; su cabeza al empezar la construcción es `e3e6852` («docs(chat): planes de las siete partes…») o un commit de documentos encima, y los números de línea del código no cambiaron (los dos archivos de #127 y #128 no los cita nadie); P3·T8 cambia líneas de `pago.ts` (filas 1, 4 y 6), así que se busca el texto, no el número. Si un ancla no está, la tarea se detiene (contrato, sección 3, «Si algo se rompe», 3).
 - **P5-5 · Rojo por mutación.** T5 y la prueba de integración de T7 no agregan código de producción: prueban que su prueba falla cambiando a propósito un archivo **ya comprometido** por una tarea anterior y lo regresan con `git restore <ese archivo>`. Antes de seguir, `git diff --exit-code <ese archivo>` sale con 0.
 - **P5-6 · Lo que se deja en la base.** La prueba de integración de T7 trabaja dentro de `enTransaccion` (todo se deshace). Las E2E comprometen lo suyo con `MARCA`, como las demás specs encendidas; `adelantarAvisosChat` deja la bandeja en pausa al salir.
 
@@ -119,9 +119,9 @@ Rutas desde la raíz del worktree. Todo vive en git salvo `saskesita/playwright.
 | `saskesita/src/lib/avisos/plantillas/mensajes.ts` | 2 | Crear: `tienda_mensaje_nuevo` y `te_contestamos` (5.11, literal). |
 | `saskesita/src/lib/avisos/plantillas/index.ts` | 2 | Modificar: el import, `TIPOS_AVISO` (57 tipos) y `...mensajes` en `PLANTILLAS`. |
 | `saskesita/tests/contract/avisos-procesar.test.ts` | 2, 3 | Modificar: `import type { Render }` (T2) y un `describe` al final por tarea. |
-| `saskesita/src/lib/avisos/plantillas/pago.ts` | 3 | Modificar: `ESCRIBIR`, `botonChat` en las cinco ramas, filas 2, 3, 5 y 7 y el comentario de `:289`. |
+| `saskesita/src/lib/avisos/plantillas/pago.ts` | 3 | Modificar: `ESCRIBIR` y `antesDel`, `botonChat` en las cinco ramas, filas 2, 3, 5 y 7, el comentario de `:289` y la forma sin fecha de `tercerRechazo` (`:102-104`, con sus llamadas de `:127` y `:250`), de la fila 5 y de `subeElResto` y «Sube otro» en `comprobante_rechazado` (`:205-208`, `:238`, `:243` y `:252`). |
 | `saskesita/src/lib/avisos/plantillas/dinero.ts` | 3 | Modificar: fila 9 (`:273`). |
-| `saskesita/tests/unit/plantillas-pago.test.ts` | 3 | Modificar: los imports de `:8-9`, `:188`, `:291`, `:399`, `:406`, `:460`, `:464` y un `describe` al final. |
+| `saskesita/tests/unit/plantillas-pago.test.ts` | 3 | Modificar: los imports de `:8-9`, `:188`, `:291`, `:399`, `:406`, `:460`, `:464` y dos `describe` al final. |
 | `saskesita/tests/integracion/preventa-plazo-nuevo.test.ts` | 3 | Modificar: `:408-412` (la fila 5 en el correo). |
 | `saskesita/tests/integracion/preventa-revertir-pena.test.ts` | 3 | Modificar: `:445` (la fila 2 en el correo). |
 | `saskesita/src/lib/correo/plantillas.ts` | 4 | Modificar: borrar `correoConfirmacionPedido` (`:75-136`), sus dos imports (`:1-2`) y `SUAVE` (`:11`). |
@@ -153,7 +153,7 @@ Todas llevan `set search_path = ''`. «definer» quiere decir `security definer`
 **Nombres de los argumentos y valores por omisión**, los del diseño 7.1 y 7.2:
 - 2 `p_texto`; 3 `p_cliente_id, p_pedido_id`; 4 `p_numero, p_token, p_auth_uid, p_crear`; 5 `p_conversacion_id`; 6 `p_conversacion_id, p_autor, p_leido_hasta`; 7 `p_conversacion_id, p_autor, p_personal_id, p_acceso_id, p_pedido_id, p_texto, p_fotos, p_visto_hasta`.
 - 8 `p_numero, p_token, p_auth_uid, p_desde_id bigint default null, p_antes_id bigint default null`; 9 `p_numero, p_token, p_auth_uid, p_pedido_numero, p_texto, p_fotos, p_visto_hasta`; 10 `p_numero, p_token, p_auth_uid, p_mime, p_tamano`; 11 `p_numero, p_token, p_auth_uid, p_ruta, p_sha256`; 12 `p_numero, p_token, p_auth_uid, p_hasta_id`; 13 `p_numero, p_token, p_auth_uid, p_foto_id`.
-- 14 `p_filtro text default 'todas', p_q text default null, p_pagina integer default 1`; 15 `p_id, p_desde_id bigint default null, p_antes_id bigint default null`; 16 `p_conversacion_id, p_pedido_id, p_texto, p_fotos, p_visto_hasta`; 17 `p_cliente_id, p_pedido_id`; 18 `p_conversacion_id, p_hasta_id`; 19 `p_conversacion_id`; 20 `p_conversacion_id, p_mime, p_tamano`; 21 `p_conversacion_id, p_ruta, p_sha256`; 22 `p_pedido_id, p_limite integer default 5`; 23 `p_tope integer default 1000`.
+- 14 `p_filtro text default 'todas', p_q text default null, p_pagina integer default 1` (por eso la firma de la fila 14 es `(text,text,integer)`, corregida el 2026-12-29); 15 `p_id, p_desde_id bigint default null, p_antes_id bigint default null`; 16 `p_conversacion_id, p_pedido_id, p_texto, p_fotos, p_visto_hasta`; 17 `p_cliente_id, p_pedido_id`; 18 `p_conversacion_id, p_hasta_id`; 19 `p_conversacion_id`; 20 `p_conversacion_id, p_mime, p_tamano`; 21 `p_conversacion_id, p_ruta, p_sha256`; 22 `p_pedido_id, p_limite integer default 5`; 23 `p_tope integer default 1000`.
 
 **Del contrato, 5.3 (las funciones 7 y 23):**
 
@@ -311,6 +311,8 @@ async function borrarFotosMensajes(supabase: Admin): Promise<number | null> {
 export type MimeFoto = "image/jpeg" | "image/png" | "image/webp";
 /** Bytes que pasan firmaCoincide para ese tipo, más 16 al azar: cada llamada da otro sha256. */
 export function bytesFoto(mime?: MimeFoto): Buffer;
+/** Sube `bytes` a `ruta` del depósito `mensajes` con el service role y la anota para borrarla. */
+export async function subirAlDeposito(ruta: string, bytes: Buffer, mime: string): Promise<void>;
 export async function sembrarConversacion(o: { clienteId?: string; pedidoId?: string; creadaEn?: Date }, c?: Client): Promise<string>;
 /** Solo la fila (no mueve marcas ni encola avisos). */
 export async function sembrarMensaje(
@@ -357,32 +359,62 @@ export async function avisosChat(
   conversacionId: string,
   c?: Client,
 ): Promise<Database["public"]["Tables"]["avisos"]["Row"][]>;
+/** Enciende la tienda dentro de la transacción `c`: se deshace con ella (G6). */
+export async function encenderEn(c: Client): Promise<void>;
+/** Quién llama en `rpcEn`: postgres, el service role (la tienda web) o una usuaria con sesión. */
+export type QuienLlama = "postgres" | "servidor" | { userId: string };
+/**
+ * Llama `public.<fn>(arg => valor, …)` dentro de la transacción `c`, como `quien`, en un savepoint:
+ * un error no tumba la transacción. Regresa el resultado o el mensaje del error.
+ */
+export async function rpcEn<T = unknown>(
+  c: Client,
+  quien: QuienLlama,
+  fn: string,
+  args: Record<string, unknown>,
+): Promise<{ data: T | null; error: string | null }>;
 // P1·T3
 export function accesoChat(o: { numero: string | null; token?: string | null; authUid?: string | null }): {
   p_numero: string | null;
   p_token: string | null;
   p_auth_uid: string | null;
 };
-/** autorizar_foto_clienta → sube con el service role → registrar_foto_clienta. */
-export async function subirFotoClienta(o: {
-  numero: string | null;
-  token?: string | null;
-  authUid?: string | null;
-  mime?: MimeFoto;
-  bytes?: Buffer;
-}): Promise<{ fotoId: string; ruta: string; sha256: string }>;
+/**
+ * autorizar_foto_clienta → sube con el service role → registrar_foto_clienta. Con `c`, las dos
+ * funciones corren en esa transacción (la tienda encendida con `encenderEn`); sin `c`, por la API
+ * del service role.
+ */
+export async function subirFotoClienta(
+  o: {
+    numero: string | null;
+    token?: string | null;
+    authUid?: string | null;
+    mime?: MimeFoto;
+    bytes?: Buffer;
+  },
+  c?: Client,
+): Promise<{ fotoId: string; ruta: string; sha256: string }>;
 // P1·T4
-/** autorizar_foto_panel y registrar_foto_panel con la sesión de `personal`; sube con el service role. */
-export async function subirFotoPanel(o: {
-  personal: UsuarioPrueba;
-  conversacionId: string;
-  mime?: MimeFoto;
-  bytes?: Buffer;
-}): Promise<{ fotoId: string; ruta: string; sha256: string }>;
+/**
+ * autorizar_foto_panel y registrar_foto_panel con la sesión de `personal`; sube con el service
+ * role. Con `c`, las dos corren en esa transacción como `personal` (la tienda encendida con
+ * `encenderEn`); sin `c`, por la API con `personal.sb`.
+ */
+export async function subirFotoPanel(
+  o: {
+    personal: UsuarioPrueba;
+    conversacionId: string;
+    mime?: MimeFoto;
+    bytes?: Buffer;
+  },
+  c?: Client,
+): Promise<{ fotoId: string; ruta: string; sha256: string }>;
 ```
 `avisosChat` regresa los avisos con `datos->>'conversacion_id'` igual a esa conversación, por `id`.
+- `subirFotoClienta` y `subirFotoPanel` llevan el segundo argumento opcional `c?: Client`: sin `c` se comportan igual que antes; con `c` corren en la transacción de la prueba, con la tienda encendida dentro de ella (G6). En los dos casos el archivo queda fuera de la transacción y se anota para `borrarFotosChatDePrueba`.
+- `encenderEn`, `QuienLlama` y `rpcEn` (P1·T2) son para las pruebas que encienden la tienda dentro de su transacción. Los `bigint` que regresa una función por `rpcEn` llegan como texto (pg); los de un `jsonb`, como número.
 
-**`tests/helpers/chat-e2e.ts`** (Playwright). P3·T6 lo crea; P4·T10 y P5·T7 agregan al final:
+**`tests/helpers/chat-e2e.ts`** (Playwright). P3·T6 lo crea; P4·T10 (Step 3) y P5·T7 agregan al final. Las firmas de P4·T10 son fijas: P5·T7 las usa tal cual.
 ```ts
 // P3·T6
 /** La región de la conversación: «Mensajes con la tienda» en «Mi pedido» o la de «Mi cuenta → Mensajes». */
@@ -392,6 +424,17 @@ export async function adjuntar(page: Page, archivos: { name: string; mimeType: s
 /** _chat_registrar_mensaje como postgres, del lado de la tienda: el mismo efecto que contestar en el panel. */
 export async function contestarDesdeLaBase(o: { conversacionId: string; texto: string; personalId?: string | null }): Promise<number>;
 export async function conversacionDe(o: { clienteId?: string; pedidoId?: string }): Promise<string | null>;
+// P4·T10
+/** La lista de mensajes (role="log") dentro de #contenido. */
+export function mensajesPanel(page: Page): Locator;
+/** El renglón de la bandeja que enlaza a esa conversación. */
+export function filaBandeja(page: Page, conversacionId: string): Locator;
+/** Escribe en «Tu mensaje» (dentro de #contenido), pulsa «Enviar» y espera el mensaje en la lista. */
+export async function contestarEnPanel(page: Page, texto: string): Promise<void>;
+/** Agrega fotos con el input de «Agregar fotos» (dentro de #contenido) y espera a que «Enviar» se habilite. */
+export async function adjuntarEnPanel(page: Page, archivos: { name: string; mimeType: string; buffer: Buffer }[]): Promise<void>;
+/** _chat_registrar_mensaje como postgres, del lado de la clienta: el mismo efecto que escribir en la tienda web. */
+export async function escribeLaClienta(o: { conversacionId: string; texto: string; pedidoId?: string | null }): Promise<number>;
 // P5·T7
 /**
  * Pone `enviar_desde` en el pasado a los avisos pendientes de esa conversación, quita la pausa de la bandeja
@@ -402,6 +445,11 @@ export async function adelantarAvisosChat(request: APIRequestContext, conversaci
 ```
 
 **E2E que crecen en varias partes.** La parte que crea un spec deja un solo `test.describe` principal. Las que siguen agregan sus `test(…)` al final de ese `describe`, inmediatamente antes de su `});` de cierre, sin tocar los que ya están.
+
+**E2E con la tienda encendida y apagada.**
+- Toda prueba que llame a `apagarTienda()` (`tests/helpers/encendido.ts`) para comprobar algo «apagado» lleva `test.skip(TIENDA_ENCENDIDA, …)` (`tests/helpers/entorno.ts`). Sin eso, la corrida nocturna (`TIENDA_ENCENDIDA=1`) la rompe, porque `apagarTienda` regresa a la configuración del globalSetup, que ya está encendida.
+- Toda orden que corre los proyectos `encendido` o `encendido-movil` lleva `PRUEBA_ENCENDIDO=1 CRON_SECRET=desechable-chat RESEND_API_KEY=` (G11), y su «Esperado» pide «ninguna saltada». `CRON_SECRET=desechable-chat` es el único valor desechable de todos los planes: no dispara gitleaks.
+- Toda orden con `TIENDA_ENCENDIDA=1` (la pasada encendida de cualquier proyecto, como `compra-topes.dinero.spec.ts` en P3·T8 y P3·T10) lleva también `--workers 1` y `PRUEBA_ENCENDIDO=1 CRON_SECRET=desechable-chat RESEND_API_KEY=`. Sin ellas, el globalSetup (`tests/global-encendida.ts`, que llama a `revisarOrdenEncendida` de `tests/helpers/guardas-encendida.ts`) se niega con «No se encendió nada.» y la orden falla.
 
 **Del contrato, 7.5 y 7.6 (las decisiones de esta parte):**
 
@@ -454,6 +502,7 @@ const chat = ctx.enlace && numero
 | Qué | Dónde | Forma |
 |---|---|---|
 | `ESCRIBIR` | `src/lib/avisos/plantillas/pago.ts`, **sin** `export` (lo que exporta `pago.ts` se reparte como plantilla, `pago.ts:96-99`) | `const ESCRIBIR = "Escribir un mensaje";` |
+| `antesDel` | `src/lib/avisos/plantillas/pago.ts`, **sin** `export`, como `ESCRIBIR` | `const antesDel = (iso?: string \| null) => (iso ? \`antes del ${fechaHora(iso)}\` : "antes de la fecha que ves en «Mi pedido»");` |
 | `botonChat` en `pago.ts` | las cinco ramas de 13.3 | `recordatorio_pago` con `sin_subida`; el ayudante `correo(pideOtro, …)` de `comprobante_rechazado` cuando `pideOtro` es falso; `plazo_extendido` con `plazo_nuevo` y `sin_subida`; `cancelado_plazo` de contra entrega con `tardio`; `cancelado_plazo` de transferencia con `tardio`, `sin_intentos` y sin `recibido` |
 | `borrarFotosMensajes` | `src/app/api/cron/liberar-reservas/route.ts`, sin `export` | `async function borrarFotosMensajes(supabase: Admin): Promise<number \| null>` (5.11, literal) |
 | La respuesta 200 del cron | la misma ruta | `{ ok: true, resultado, recordatorios, avisos, huerfanos, fotos_mensajes }`: `fotos_mensajes` es el número de fotos borradas, `0` si no había ninguna (o si llegó la alerta del tope) y `null` si algo falló. La del 500 no cambia. |
@@ -1209,20 +1258,26 @@ EOF
 
 **Files:**
 - Modify: `saskesita/src/lib/avisos/plantillas/pago.ts`
-  - ancla `const intentos = (n: number) => (n === 1 ? "Te queda 1 intento." : \`Te quedan ${n} intentos.\`);` (`:100`): después, `ESCRIBIR`;
+  - ancla `const intentos = (n: number) => (n === 1 ? "Te queda 1 intento." : \`Te quedan ${n} intentos.\`);` (`:100`): después, `ESCRIBIR` y `antesDel`;
+  - `tercerRechazo`, ancla `const tercerRechazo = (cuando: string) =>` (`:103`) y la línea que la sigue (`:104`, con el texto que deja P3·T8): recibe la fecha ISO y usa `antesDel`;
+  - ancla `      parrafos: [tercerRechazo(r.pago?.vence_en ? fechaHora(r.pago.vence_en) : "la fecha que ves en «Mi pedido»")],` (`:127`) y ancla `  if (sinSubida) return correo(false, [...queFallo, tercerRechazo(cuando)]);` (`:250`): las dos llamadas a `tercerRechazo`;
+  - `subeElResto` de `comprobante_rechazado`, ancla `  const subeElResto = (cuando: string) => [` (`:205`) y ancla ``    `${recibido} Sube el comprobante del resto antes del ${cuando}.${quedan}`,`` (`:207`): recibe la frase entera («antes del {fecha}» o la de `antesDel`);
+  - ancla `        ? subeElResto(hasta)` (`:238`, la rama tardía): le pasa «antes del {fecha}» armado;
+  - ancla `  const cuando = vence ? fechaHora(vence) : "la fecha que ves en «Mi pedido»";` (`:243`): se borra;
+  - ancla ``    faltante > 0 ? subeElResto(cuando) : [noAceptado(d.motivo), `Sube otro antes del ${cuando}.${quedan}`];`` (`:252`): `subeElResto` y «Sube otro» usan `antesDel(vence)`;
   - ancla `      asunto: \`Recuerda escribirnos · ${num(r)}\`,` (`:125`, `recordatorio_pago` con `sin_subida`): después, `botonChat`;
   - ancla `    parrafos,` (`:197`, el ayudante `correo(pideOtro, …)` de `comprobante_rechazado`): después, `botonChat` cuando `pideOtro` es falso;
   - fila 2, ancla `      "Tu preventa ya se canceló porque su saldo no se liquidó a tiempo. Si sí nos transferiste ese saldo, escríbenos por WhatsApp con tu comprobante: te devolvemos tu dinero.",` (`:218`);
   - fila 3, ancla `        "Si sí nos transferiste, escríbenos por WhatsApp con tu comprobante: te devolvemos tu dinero.",` (`:227`);
   - ancla `      titulo: "Tienes un plazo nuevo",` (`:282`): después, `botonChat` con `sin_subida`;
   - el comentario, ancla `        // ya no puede subirlo: lo manda por WhatsApp antes de la fecha nueva, como el tercer rechazo.` (`:289`);
-  - fila 5, ancla ``          `Ya no puedes subir comprobantes desde el sitio: mándanos tu comprobante por WhatsApp antes del ${vence ? fechaHora(vence) : "la fecha que ves en «Mi pedido»"}.`,`` (`:292`);
+  - fila 5, ancla ``          `Ya no puedes subir comprobantes desde el sitio: mándanos tu comprobante por WhatsApp antes del ${vence ? fechaHora(vence) : "la fecha que ves en «Mi pedido»"}.`,`` (`:292`), con `antesDel` para la forma sin fecha;
   - ancla `      titulo: "Venció tu apartado",` (`:325`): después, `botonChat` con `tardio`;
   - ancla `    titulo: "Venció el plazo para pagar",` (`:344`): después, `botonChat` con `tardio`, `sin_intentos` y sin `recibido`;
   - fila 7, ancla ``          ? `¿Ya habías transferido? Escríbenos por WhatsApp con tu comprobante antes del ${fechaHora(tardio)}: ${siguen}` `` (`:360`).
 - Modify: `saskesita/src/lib/avisos/plantillas/dinero.ts`
   - fila 9, ancla `        "Si ya nos mandaste tus piezas, te escribimos por WhatsApp para regresártelas sin costo para ti.",` (`:273`).
-- Test: `saskesita/tests/unit/plantillas-pago.test.ts`: los imports de `:8-9`, `:188`, `:291`, `:399`, `:406`, `:460`, `:464` y un `describe` al final (después de su último `});`, hoy `:715`).
+- Test: `saskesita/tests/unit/plantillas-pago.test.ts`: los imports de `:8-9`, `:188`, `:291`, `:399`, `:406`, `:460`, `:464` y dos `describe` al final (después de su último `});`, hoy `:715`): el de `botonChat` y el de la forma sin fecha.
 - Test: `saskesita/tests/unit/plantillas-avisos.test.ts`: `:773`, `:1284` y `:1286`, y `:1294`. `:1298-1300` no cambian.
 - Test: `saskesita/tests/contract/avisos-procesar.test.ts`: un `describe` al final (después del de T2).
 - Test: `saskesita/tests/integracion/preventa-plazo-nuevo.test.ts`: `:408`, `:411` y el comentario de `:416`. Por la regla 1 de «Si algo se rompe» (contrato, sección 3): hoy fija el texto viejo de la fila 5 en el correo.
@@ -1230,9 +1285,9 @@ EOF
 
 **Interfaces:**
 - Consumes: `Contenido.botonChat` y la rama de `componer` (T1); `PLANTILLAS` y `TIPOS_AVISO` (T2); `PlantillaIncompleta`.
-- Produces: «Escribir un mensaje» en las cinco ramas de 13.3 («Cómo lleva cada correo al chat») y en ninguna otra; los textos nuevos de las filas 2, 3, 5, 7 y 9 (13.3, «Textos nuevos»). P7·T3 (`chat-whatsapp.encendido.spec.ts`) cuenta con este botón en el correo del tercer rechazo.
+- Produces: «Escribir un mensaje» en las cinco ramas de 13.3 («Cómo lleva cada correo al chat») y en ninguna otra; los textos nuevos de las filas 2, 3, 5, 7 y 9 (13.3, «Textos nuevos»); sin fecha, el tercer rechazo, la fila 5 y, en `comprobante_rechazado`, «Sube el comprobante del resto…» y «Sube otro…» dicen «antes de la fecha que ves en «Mi pedido»» (nunca «antes del la fecha…»). P7·T3 (`chat-whatsapp.encendido.spec.ts`) cuenta con este botón en el correo del tercer rechazo.
 
-**Depende de:** T2. P3·T8 ya cambió las filas 1, 4 y 6 de `pago.ts` (P5-1): esta tarea no las toca y no depende de su texto.
+**Depende de:** T2. P3·T8 ya cambió las filas 1, 4 y 6 de `pago.ts` (P5-1): esta tarea no cambia su texto con fecha; de `tercerRechazo` (fila 1 de P3·T8) solo cambia la forma sin fecha, y su ancla es la línea que deja P3·T8.
 
 - [ ] **Step 1: Escribir las pruebas que fallan**
 
@@ -1424,6 +1479,51 @@ describe("botonChat «Escribir un mensaje» (0053, P5·T3)", () => {
     expect(texto).not.toContain("Ver mi pedido");
   });
 });
+
+// P5·T3 (diseño 13.3; decidido el 2026-12-29): sin la fecha, «antes de la fecha que ves en «Mi pedido»»,
+// nunca «antes del la fecha…» (como `antesDel` de preventa.ts). Con la fecha, «antes del {fecha}» no cambia.
+describe("sin la fecha: «antes de la fecha que ves en «Mi pedido»» (P5·T3)", () => {
+  const sinFecha = { ...base.pago!, vence_en: null };
+
+  it("tercer rechazo (recordatorio_pago con sin_subida) sin vence_en", () => {
+    const { texto } = correo("recordatorio_pago", { pago: sinFecha, datos: { pago_id: "p1", sin_subida: true } });
+    expect(texto).toContain(
+      "Ya no puedes subir comprobantes desde el sitio. Escríbenos un mensaje antes de la fecha que ves en «Mi pedido»; si nos escribes a tiempo, tu pedido no se cancela hasta que lo resolvamos contigo.",
+    );
+    expect(texto).not.toContain("antes del la fecha");
+  });
+
+  it("plazo_extendido con plazo nuevo y sin_subida, sin vence_en", () => {
+    const { texto } = correo("plazo_extendido", {
+      pago: sinFecha,
+      datos: { pago_id: "p1", plazo_nuevo: true, sin_subida: true },
+    });
+    expect(texto).toContain(
+      "Ya no puedes subir comprobantes desde el sitio: escríbenos un mensaje con una captura de tu comprobante antes de la fecha que ves en «Mi pedido».",
+    );
+    expect(texto).not.toContain("antes del la fecha");
+  });
+
+  // Pedido de `base` en «pendiente_pago» (no cancelado), sin `tardio`, sin `preventa_caida`, sin `sin_subida`
+  // y con intentos: la rama de «Sube otro» y la de `subeElResto`, no la tardía.
+  it("comprobante_rechazado sin vence y sin faltante: «Sube otro antes de la fecha que ves en «Mi pedido».»", () => {
+    const { texto } = correo("comprobante_rechazado", {
+      pago: sinFecha,
+      datos: { pago_id: "p1", motivo: MOTIVO, intentos_restantes: 2 },
+    });
+    expect(texto).toContain("Sube otro antes de la fecha que ves en «Mi pedido».");
+    expect(texto).not.toContain("antes del la fecha");
+  });
+
+  it("comprobante_rechazado sin vence y con faltante: «Sube el comprobante del resto antes de la fecha que ves en «Mi pedido».»", () => {
+    const { texto } = correo("comprobante_rechazado", {
+      pago: sinFecha,
+      datos: { pago_id: "p1", motivo: MOTIVO, intentos_restantes: 3, faltante: 100 },
+    });
+    expect(texto).toContain("Sube el comprobante del resto antes de la fecha que ves en «Mi pedido».");
+    expect(texto).not.toContain("antes del la fecha");
+  });
+});
 ```
 
 En `saskesita/tests/unit/plantillas-avisos.test.ts`:
@@ -1579,7 +1679,7 @@ npx vitest run --project integracion tests/integracion/preventa-plazo-nuevo.test
 `npx supabase status` debe mostrar la API en `http://127.0.0.1:54331` y la base en el puerto `54332`; si no, se detiene (G8).
 
 Esperado: las cuatro corridas de pruebas en `FAIL`, y en cada una solo estas rojas:
-- `plantillas-pago.test.ts`, 14: «tardío sin ventana…», «saldo de una preventa ya cancelada… (preventa_caida)…», «sin intentos: no dice «Súbelo», dice «Escríbenos un mensaje con una captura de tu comprobante antes del …»», «sin intentos: el resto con un mensaje, no «Súbelo»» (las cuatro, `expected … to contain …`: el correo todavía dice «por WhatsApp»), las 9 «lo lleva: …» (`expected undefined to be 'Escribir un mensaje'`) y «en el correo, el botón dice «Escribir un mensaje»…».
+- `plantillas-pago.test.ts`, 18: «tardío sin ventana…», «saldo de una preventa ya cancelada… (preventa_caida)…», «sin intentos: no dice «Súbelo», dice «Escríbenos un mensaje con una captura de tu comprobante antes del …»», «sin intentos: el resto con un mensaje, no «Súbelo»» (las cuatro, `expected … to contain …`: el correo todavía dice «por WhatsApp»), las 9 «lo lleva: …» (`expected undefined to be 'Escribir un mensaje'`), «en el correo, el botón dice «Escribir un mensaje»…» y las cuatro del `describe` «sin la fecha…» (`expected … to contain …`: hoy dicen «antes del la fecha que ves en «Mi pedido»», también «Sube otro antes del la fecha…» y «Sube el comprobante del resto antes del la fecha…»).
 - `plantillas-avisos.test.ts`, 2: «no_procede (reclamación)…» y «plazo nuevo sin poder subir comprobantes: nos lo manda en un mensaje…».
 - `avisos-procesar.test.ts`, 2: las del `describe` nuevo (el correo trae «Ver mi pedido: …/p/skp_…»).
 - Integración, 2: «§1.3-2 · saldo con 3 rondas rechazadas…» y «tarde, rechazado y adjuntado otra vez…».
@@ -1606,7 +1706,103 @@ const intentos = (n: number) => (n === 1 ? "Te queda 1 intento." : `Te quedan ${
  * es escribirnos. Sin `export`, como `intentos`.
  */
 const ESCRIBIR = "Escribir un mensaje";
+
+/**
+ * «antes del {fecha}», o «antes de la fecha que ves en «Mi pedido»» sin la fecha (nunca «antes del la
+ * fecha…»), como `antesDel` de preventa.ts. Sin `export`, como `intentos`.
+ */
+const antesDel = (iso?: string | null) => (iso ? `antes del ${fechaHora(iso)}` : "antes de la fecha que ves en «Mi pedido»");
 ```
+
+1b. `tercerRechazo`. Busca (la línea que dejó P3·T8):
+
+```ts
+const tercerRechazo = (cuando: string) =>
+  `Ya no puedes subir comprobantes desde el sitio. Escríbenos un mensaje antes del ${cuando}; si nos escribes a tiempo, tu pedido no se cancela hasta que lo resolvamos contigo.`;
+```
+
+y reemplázala por:
+
+```ts
+const tercerRechazo = (vence?: string | null) =>
+  `Ya no puedes subir comprobantes desde el sitio. Escríbenos un mensaje ${antesDel(vence)}; si nos escribes a tiempo, tu pedido no se cancela hasta que lo resolvamos contigo.`;
+```
+
+1c. Busca (en `recordatorio_pago`):
+
+```ts
+      parrafos: [tercerRechazo(r.pago?.vence_en ? fechaHora(r.pago.vence_en) : "la fecha que ves en «Mi pedido»")],
+```
+
+y reemplázala por:
+
+```ts
+      parrafos: [tercerRechazo(r.pago?.vence_en)],
+```
+
+1d. Busca (en `comprobante_rechazado`):
+
+```ts
+  if (sinSubida) return correo(false, [...queFallo, tercerRechazo(cuando)]);
+```
+
+y reemplázala por:
+
+```ts
+  if (sinSubida) return correo(false, [...queFallo, tercerRechazo(vence)]);
+```
+
+1e. `subeElResto` (en `comprobante_rechazado`). Busca:
+
+```ts
+  const subeElResto = (cuando: string) => [
+    ...motivoAntes,
+    `${recibido} Sube el comprobante del resto antes del ${cuando}.${quedan}`,
+  ];
+```
+
+y reemplázala por:
+
+```ts
+  const subeElResto = (antes: string) => [
+    ...motivoAntes,
+    `${recibido} Sube el comprobante del resto ${antes}.${quedan}`,
+  ];
+```
+
+1f. La rama tardía le pasa la frase armada; con fecha, el texto queda igual que hoy. Busca:
+
+```ts
+        ? subeElResto(hasta)
+```
+
+y reemplázala por:
+
+```ts
+        ? subeElResto(`antes del ${hasta}`)
+```
+
+1g. «Sube otro» y `subeElResto` sin la rama tardía. Busca:
+
+```ts
+    faltante > 0 ? subeElResto(cuando) : [noAceptado(d.motivo), `Sube otro antes del ${cuando}.${quedan}`];
+```
+
+y reemplázala por:
+
+```ts
+    faltante > 0 ? subeElResto(antesDel(vence)) : [noAceptado(d.motivo), `Sube otro ${antesDel(vence)}.${quedan}`];
+```
+
+Luego busca (abajo de `const vence = d.vence_en ?? r.pago?.vence_en ?? null;`):
+
+```ts
+  const cuando = vence ? fechaHora(vence) : "la fecha que ves en «Mi pedido»";
+```
+
+y bórrala, sin dejar una línea en blanco en su lugar.
+
+`cuando` desaparece: después de 1d, 1e y 1g ya no la usa nadie (`tercerRechazo`, `subeElResto` y «Sube otro» reciben `vence` por `antesDel`), y `eslint` marcaría la variable sin uso. Al terminar, `grep -c -e '(cuando' -e '{cuando}' -e 'const cuando' src/lib/avisos/plantillas/pago.ts` da `0` (las dos «cuando llegue» de `pedido_recibido` no son la variable).
 
 2. Busca:
 
@@ -1693,7 +1889,7 @@ y reemplázala por:
 y reemplázala por:
 
 ```ts
-          `Ya no puedes subir comprobantes desde el sitio: escríbenos un mensaje con una captura de tu comprobante antes del ${vence ? fechaHora(vence) : "la fecha que ves en «Mi pedido»"}.`,
+          `Ya no puedes subir comprobantes desde el sitio: escríbenos un mensaje con una captura de tu comprobante ${antesDel(vence)}.`,
 ```
 
 9. Busca:
@@ -1761,7 +1957,7 @@ npx tsc --noEmit
 npx eslint src/lib/avisos/plantillas/pago.ts src/lib/avisos/plantillas/dinero.ts tests/unit/plantillas-pago.test.ts tests/unit/plantillas-avisos.test.ts tests/contract/avisos-procesar.test.ts tests/integracion/preventa-plazo-nuevo.test.ts tests/integracion/preventa-revertir-pena.test.ts
 ```
 
-Esperado: todo en verde, `tsc` sin salida y `eslint` sin errores. `lo-que-sigue-pago.test.ts` sigue en verde: compara los `parrafos` del correo con «Mi pedido» en las filas 1, 4 y 6, y esta tarea no las toca.
+Esperado: todo en verde, `tsc` sin salida y `eslint` sin errores. `lo-que-sigue-pago.test.ts` sigue en verde: compara los `parrafos` del correo con «Mi pedido» en las filas 1, 4 y 6, siempre con fecha, y con fecha `antesDel` da el mismo «antes del {fecha}» de antes. Por lo mismo, las pruebas de `comprobante_rechazado` con fecha («con 2 intentos…», «con faltante…», «tardío con faltante e intentos…») siguen en verde sin tocarlas, y las cuatro del `describe` «sin la fecha…» pasan. `grep -c "antes del la fecha" src/lib/avisos/plantillas/pago.ts` da `0`.
 
 - [ ] **Step 5: Commit**
 
@@ -1774,7 +1970,10 @@ feat(chat): los correos de 13.3 invitan a escribir un mensaje (P5·T3)
 Filas 2, 3, 5, 7 y 9: «escríbenos un mensaje con una captura de tu
 comprobante» y «te escribimos» sin canal. Las cinco ramas en las que lo
 único que le queda a la clienta es escribirnos llevan el botón «Escribir un
-mensaje», que abre la conversación del pedido.
+mensaje», que abre la conversación del pedido. Sin fecha, el tercer rechazo,
+la fila 5 y «Sube otro» y «Sube el comprobante del resto» del comprobante
+rechazado dicen «antes de la fecha que ves en «Mi pedido»», no «antes del
+la fecha…».
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 EOF
@@ -3168,7 +3367,7 @@ npx supabase status
 PRUEBA_ENCENDIDO=1 CRON_SECRET=desechable-chat RESEND_API_KEY= npx playwright test -c playwright.fase7a.config.ts --project encendido --workers 1 tests/chat-clienta.encendido.spec.ts tests/chat-invitada.encendido.spec.ts tests/chat-panel.encendido.spec.ts
 ```
 
-Esperado: `FAIL` en las tres pruebas nuevas, al llegar a `adelantarAvisosChat` («adelantarAvisosChat is not a function» o «does not provide an export named 'adelantarAvisosChat'», según cómo cargue Playwright el ayudante; si es lo segundo, la spec entera no carga y se cuentan como fallidas también las de P3 y P4 de ese archivo). Lo que ya estaba de P3 y P4 pasa en cuanto la spec carga.
+Esperado: `FAIL` en las tres pruebas nuevas, al llegar a `adelantarAvisosChat` («adelantarAvisosChat is not a function» o «does not provide an export named 'adelantarAvisosChat'», según cómo cargue Playwright el ayudante; si es lo segundo, la spec entera no carga y se cuentan como fallidas también las de P3 y P4 de ese archivo). Lo que ya estaba de P3 y P4 pasa en cuanto la spec carga. Ninguna saltada: si alguna sale «skipped», a la orden le falta una de las tres variables (`PRUEBA_ENCENDIDO=1 CRON_SECRET=desechable-chat RESEND_API_KEY=`).
 
 - [ ] **Step 7: `adelantarAvisosChat`**
 
@@ -3241,7 +3440,7 @@ npx tsc --noEmit
 npx eslint tests/helpers/chat-e2e.ts tests/chat-clienta.encendido.spec.ts tests/chat-invitada.encendido.spec.ts tests/chat-panel.encendido.spec.ts tests/integracion/chat-avisos.test.ts
 ```
 
-Esperado: las tres specs en verde: `chat-clienta` 3 pruebas (P3·T7, P4·T10 y la nueva), `chat-invitada` 3 (las dos de P3·T6 y la nueva) y `chat-panel` 9 (las 8 de P4·T10 y la nueva). `tsc` sin salida y `eslint` sin errores. Si la nueva de `chat-invitada` falla en `toHaveURL(…#mensajes$)` porque el navegador perdió el ancla en el 303, se detiene y se reporta: el diseño (9) cuenta con que se conserva.
+Esperado: las tres specs en verde: `chat-clienta` 3 pruebas (P3·T7, P4·T10 y la nueva), `chat-invitada` 3 (las dos de P3·T6 y la nueva) y `chat-panel` 9 (las 8 de P4·T10 y la nueva). `tsc` sin salida y `eslint` sin errores. Si la nueva de `chat-invitada` falla en `toHaveURL(…#mensajes$)` porque el navegador perdió el ancla en el 303, se detiene y se reporta: el diseño (9) cuenta con que se conserva. Ninguna saltada: si alguna sale «skipped», a la orden le falta una de las tres variables (`PRUEBA_ENCENDIDO=1 CRON_SECRET=desechable-chat RESEND_API_KEY=`).
 
 - [ ] **Step 9: Commit**
 
@@ -3343,10 +3542,18 @@ Esperado: PASS: `chat-clienta` 3, `chat-invitada` 3 y `chat-panel` 9, sin ningun
 ```bash
 cd /Users/charlycn/Desktop/Proyectos/saskesitashop/.worktrees/fase7a/saskesita
 export PATH=/opt/homebrew/bin:/opt/homebrew/opt/libpq/bin:/usr/local/bin:$PATH
+PW_YA_CONSTRUIDO=1 PRUEBA_ENCENDIDO=1 CRON_SECRET=desechable-chat RESEND_API_KEY= npx playwright test -c playwright.fase7a.config.ts --project encendido-movil --workers 1 tests/chat-movil.encendido-movil.spec.ts
+```
+
+Esperado: PASS (P3·T9; importa `chat-e2e.ts`, que T7 hizo crecer). Ninguna saltada: si alguna sale «skipped», a la orden le falta una de las tres variables (`PRUEBA_ENCENDIDO=1 CRON_SECRET=desechable-chat RESEND_API_KEY=`).
+
+```bash
+cd /Users/charlycn/Desktop/Proyectos/saskesitashop/.worktrees/fase7a/saskesita
+export PATH=/opt/homebrew/bin:/opt/homebrew/opt/libpq/bin:/usr/local/bin:$PATH
 PW_YA_CONSTRUIDO=1 PRUEBA_ENCENDIDO=1 CRON_SECRET=desechable-chat RESEND_API_KEY= npx playwright test -c playwright.fase7a.config.ts --project encendido --workers 1 tests/correos-bandeja.encendido.spec.ts tests/postventa-correos.encendido.spec.ts
 ```
 
-Esperado: PASS. Son los recorridos que ya mandaban correos por la bandeja; siguen en verde con el trabajador sin cambios (P5-1) y los textos nuevos.
+Esperado: PASS. Son los recorridos que ya mandaban correos por la bandeja; siguen en verde con el trabajador sin cambios (P5-1) y los textos nuevos. Ninguna saltada: si alguna sale «skipped», a la orden le falta una de las tres variables (`PRUEBA_ENCENDIDO=1 CRON_SECRET=desechable-chat RESEND_API_KEY=`).
 
 ```bash
 cd /Users/charlycn/Desktop/Proyectos/saskesitashop/.worktrees/fase7a/saskesita
@@ -3402,9 +3609,11 @@ Todo lo que esta parte pone frente a la clienta, para la lista de P2·T7 y P6·T
 **Las filas de 13.3 que cambia esta parte** (T3):
 - Fila 2 (`pago.ts`, `comprobante_rechazado` de la preventa cancelada): «Tu preventa ya se canceló porque su saldo no se liquidó a tiempo. Si sí nos transferiste ese saldo, escríbenos un mensaje con una captura de tu comprobante: te devolvemos tu dinero.»
 - Fila 3 (`pago.ts`, `comprobante_rechazado` con el pedido ya cancelado y sin ventana: pasaron los 7 días): «Si sí nos transferiste, escríbenos un mensaje con una captura de tu comprobante: te devolvemos tu dinero.»
-- Fila 5 (`pago.ts`, `plazo_extendido` con plazo nuevo de la preventa, cuando ya no puede subir): «Ya no puedes subir comprobantes desde el sitio: escríbenos un mensaje con una captura de tu comprobante antes del {fecha y hora}.» (sin fecha: «… antes del la fecha que ves en «Mi pedido».», como hoy).
+- Fila 5 (`pago.ts`, `plazo_extendido` con plazo nuevo de la preventa, cuando ya no puede subir): «Ya no puedes subir comprobantes desde el sitio: escríbenos un mensaje con una captura de tu comprobante antes del {fecha y hora}.» Sin fecha: «… antes de la fecha que ves en «Mi pedido».» (hoy dice «antes del la fecha…»).
 - Fila 7 (`pago.ts`, `cancelado_plazo` de transferencia con `tardio` y sin intentos): «¿Ya habías transferido? Escríbenos un mensaje con una captura de tu comprobante antes del {fecha y hora}: {lo que sigue}»
 - Fila 9 (`dinero.ts`): «Si ya nos mandaste tus piezas, te escribimos para regresártelas sin costo para ti.»
+- El tercer rechazo sin fecha (`pago.ts`, `tercerRechazo`, en `recordatorio_pago` con `sin_subida` y en `comprobante_rechazado` sin poder subir; el texto con fecha es de P3·T8): «Ya no puedes subir comprobantes desde el sitio. Escríbenos un mensaje antes de la fecha que ves en «Mi pedido»; si nos escribes a tiempo, tu pedido no se cancela hasta que lo resolvamos contigo.» (hoy dice «antes del la fecha…»).
+- `comprobante_rechazado` sin fecha, cuando todavía puede subir (`pago.ts`, «Sube otro» y `subeElResto`; con fecha no cambian): «No pudimos aceptar tu comprobante: {motivo} Sube otro antes de la fecha que ves en «Mi pedido». {intentos}» y, con dinero de menos, «Recibimos {monto}; faltan {faltante}. Sube el comprobante del resto antes de la fecha que ves en «Mi pedido». {intentos}» (hoy dicen «antes del la fecha…»).
 - El botón nuevo de las cinco ramas de 13.3: «Escribir un mensaje». Abre la conversación del pedido (la invitada, en «Mi pedido» por su enlace privado; la de cuenta, en «Mi cuenta → Mensajes»).
 
 **Lo que se quita** (T4, fila 19): `correoConfirmacionPedido` y su «Escríbenos por WhatsApp…». No se mandaba a nadie (no tiene quien lo llame); se borra para que la lista del abogado no lo cuente.
@@ -3428,6 +3637,7 @@ Todo lo que esta parte pone frente a la clienta, para la lista de P2·T7 y P6·T
 | 12 · paso 2: no depende de `LIMPIEZA_HUERFANOS`; tope de 1000 con alerta; sus errores no tumban el cron | T6 (pruebas 1, 3, 4, 5, 6 y 7) |
 | 13.3 · filas 2, 3, 5, 7 y 9 | T3 |
 | 13.3 · «Escribir un mensaje» en las cinco ramas y en ninguna otra; el comentario de `pago.ts:289` | T3 |
+| 13.3 · la forma sin fecha del tercer rechazo, de la fila 5 y de «Sube otro» y «Sube el comprobante del resto» de `comprobante_rechazado`: «antes de la fecha que ves en «Mi pedido»», no «antes del la fecha…» (decidido el 2026-12-29) | T3 (`antesDel`; `cuando` desaparece; las cuatro pruebas del `describe` «sin la fecha…» de `plantillas-pago.test.ts`) |
 | 13.3 · filas 10 a 18 se quedan | T5 (lista blanca; cada frase sigue y ninguna otra aparece) |
 | 13.3 · fila 8 (`REGRESO_SIN_COSTO`, la cambia P3·T8) | T5 (la prueba fija el texto nuevo) |
 | 13.3 · fila 19, borrar `correoConfirmacionPedido` | T4 |
@@ -3449,7 +3659,7 @@ Todo lo que esta parte pone frente a la clienta, para la lista de P2·T7 y P6·T
 
 **3. Nombres y tipos que se repiten.** `Render.con_cuenta?: boolean` y `Contenido.botonChat?: string` (T1) son los que usan T2 y T3. `ESCRIBIR` (T3) es `const` sin `export`, y ninguna prueba lo importa: las pruebas usan el texto «Escribir un mensaje». `borrarFotosMensajes(supabase: Admin): Promise<number | null>` (T6) da `fotos_mensajes` en la respuesta, y las pruebas de T6 esperan `number` o `null`. `adelantarAvisosChat(request: APIRequestContext, conversacionId: string): Promise<void>` (T7) es la de 5.12, y las tres E2E la llaman así. `procesarAvisos`, `correosPara`, `textoDe`, `esperarCorreo` y `borrarCorreosPara` se usan con sus firmas de hoy (`src/lib/avisos/procesar.ts:136`, `tests/helpers/mailpit.ts:24`, `:31`, `:40` y `:58`).
 
-**4. Anclas.** Las de `src/` y de las pruebas que ya existen se comprobaron en esta rama (`59ba7c7`, con `grep`; cada una está una sola vez en su archivo); las de `chat-avisos.test.ts`, `chat-e2e.ts` y las tres specs son las que dejan escritas P2·T2, P3·T6, P3·T7 y P4·T10 en sus planes (P5-4).
+**4. Anclas.** Las de `src/` y de las pruebas que ya existen se comprobaron en esta rama (`feat/chat` sobre `main` 693728a, cabeza `e3e6852` o un commit de documentos encima; con `grep`; cada una está una sola vez en su archivo); las de `chat-avisos.test.ts`, `chat-e2e.ts` y las tres specs son las que dejan escritas P2·T2, P3·T6, P3·T7 y P4·T10 en sus planes (P5-4).
 
 ## Notas para quien ejecuta
 

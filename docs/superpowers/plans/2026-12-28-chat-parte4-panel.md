@@ -73,7 +73,7 @@ El almacén no ve nada de esto.
   - tipos: `npx tsc --noEmit`; estilo: `npx eslint <rutas>`.
 - **G11 · Playwright (R7).**
   - Siempre con `-c playwright.fase7a.config.ts`: puerto 3100, no versionado, y construye solo salvo `PW_YA_CONSTRUIDO=1`.
-  - Specs encendidas: `PRUEBA_ENCENDIDO=1 npx playwright test -c playwright.fase7a.config.ts --project encendido --workers 1 <spec>`. Con `--project encendido-movil` para las del celular y `--project admin` para las del panel sin encender.
+  - Specs encendidas: `PRUEBA_ENCENDIDO=1 CRON_SECRET=desechable-chat RESEND_API_KEY= npx playwright test -c playwright.fase7a.config.ts --project encendido --workers 1 <spec>`. Con `--project encendido-movil` para las del celular (con las mismas variables) y `--project admin` para las del panel sin encender. Las reglas de esas órdenes y de las pruebas que apagan la tienda están en 5.12 («E2E con la tienda encendida y apagada»).
   - Para correr varias seguidas: `NEXT_PUBLIC_SITE_URL=http://localhost:3100 npm run build` una vez y luego `PW_YA_CONSTRUIDO=1`.
 - **G12 · Reversas y runbook únicos (R8).** `saskesita/supabase/reversa/reversa-0053.sql` y `reversa-0054.sql`; un solo runbook, `docs/runbooks/antes-de-encender.md`.
 - **G13 · Scripts de producción (R9).** Solo P7·T5 a P7·T8 escriben en `.superpowers/`. Ninguna otra tarea lo toca.
@@ -189,7 +189,7 @@ Todas llevan `set search_path = ''`. «definer» quiere decir `security definer`
 
 | # | Firma (como la lee `to_regprocedure`) | Regresa | Atributos | `grant execute` a | Tarea |
 |---|---|---|---|---|---|
-| 14 | `public.bandeja_mensajes_panel(text,integer,integer)` | `jsonb` | definer, stable, plpgsql | `authenticated` | P1·T4 |
+| 14 | `public.bandeja_mensajes_panel(text,text,integer)` | `jsonb` | definer, stable, plpgsql | `authenticated` | P1·T4 |
 | 15 | `public.conversacion_panel(uuid,bigint,bigint)` | `jsonb` | definer, stable, plpgsql | `authenticated` | P1·T4 |
 | 16 | `public.enviar_mensaje_panel(uuid,uuid,text,uuid[],bigint)` | `bigint` | definer, volatile, plpgsql | `authenticated` | P1·T4 |
 | 17 | `public.abrir_conversacion_panel(uuid,uuid)` | `uuid` | definer, volatile, plpgsql | `authenticated` | P1·T4 |
@@ -200,7 +200,7 @@ Todas llevan `set search_path = ''`. «definer» quiere decir `security definer`
 | 22 | `public.mensajes_de_pedido_panel(uuid,integer)` | `jsonb` | definer, stable, plpgsql | `authenticated` | P1·T4 |
 
 **Nombres de los argumentos y valores por omisión**, los del diseño 7.1 y 7.2:
-- 14 `p_filtro text default 'todas', p_q text default null, p_pagina integer default 1`; 15 `p_id, p_desde_id bigint default null, p_antes_id bigint default null`; 16 `p_conversacion_id, p_pedido_id, p_texto, p_fotos, p_visto_hasta`; 17 `p_cliente_id, p_pedido_id`; 18 `p_conversacion_id, p_hasta_id`; 19 `p_conversacion_id`; 20 `p_conversacion_id, p_mime, p_tamano`; 21 `p_conversacion_id, p_ruta, p_sha256`; 22 `p_pedido_id, p_limite integer default 5`; 23 `p_tope integer default 1000`.
+- 14 `p_filtro text default 'todas', p_q text default null, p_pagina integer default 1` (por eso la firma de la fila 14 es `(text,text,integer)`, corregida el 2026-12-29); 15 `p_id, p_desde_id bigint default null, p_antes_id bigint default null`; 16 `p_conversacion_id, p_pedido_id, p_texto, p_fotos, p_visto_hasta`; 17 `p_cliente_id, p_pedido_id`; 18 `p_conversacion_id, p_hasta_id`; 19 `p_conversacion_id`; 20 `p_conversacion_id, p_mime, p_tamano`; 21 `p_conversacion_id, p_ruta, p_sha256`; 22 `p_pedido_id, p_limite integer default 5`; 23 `p_tope integer default 1000`.
 
 ### De 5.3 · Qué hacen y qué regresan
 
@@ -294,7 +294,7 @@ export type EstadoConversacion = "abierta" | "resuelta";
 export type FiltroBandeja = "todas" | "sin_contestar" | "resueltas";
 
 /** Resultado de las acciones de la clienta: el código va aparte para que la vista decida qué pintar. */
-export type ResultadoChat<T extends object = Record<string, never>> =
+export type ResultadoChat<T extends object = object> =
   | ({ ok: true } & T)
   | { ok: false; codigo: string; error: string };
 
@@ -592,7 +592,7 @@ export function Conversacion(p: PropsConversacion): React.JSX.Element;
 **Rutas de foto.** Las tres responden como `src/app/panel/comprobantes/[id]/archivo/route.ts`: `VIGENCIA_S = 120`, `Cache-Control: no-store` en toda respuesta y 302 a la URL firmada.
 - `src/app/(tienda)/pedido/[numero]/mensajes/foto/[id]/route.ts` (P3·T4): `params: Promise<{ numero: string; id: string }>`. Con el service role: `rpc("foto_clienta", { p_numero, p_token: await leerTokenPedido(numero), p_auth_uid, p_foto_id })`; con `ok`, firma la `ruta` en el depósito `mensajes`.
 - `src/app/(tienda)/cuenta/mensajes/foto/[id]/route.ts` (P3·T4): `params: Promise<{ id: string }>`. Sin sesión, 404 sin llamar a la base; con sesión, `foto_clienta` con `p_numero: null` y `p_token: null`.
-- `src/app/panel/mensajes/foto/[id]/route.ts` (P4·T3): con la sesión. `id` sin forma de uuid, 404; `esPersonal` falso, 403; lee `ruta` de `mensajes_fotos` con la sesión (sin fila, 404) y firma con la sesión (política `mensajes_select_personal`).
+- `src/app/panel/mensajes/foto/[id]/route.ts` (P4·T3): con la sesión. `id` sin forma de uuid, 404; `esPersonal` falso, 403; lee `ruta` de `mensajes_fotos` con la sesión y `.not("sha256", "is", null)` (sin fila, o una foto autorizada sin `sha256`, 404) y firma con la sesión (política `mensajes_select_personal`).
 - En las dos de la clienta, cualquier otra cosa (id sin forma de uuid, sin service role, `ok` falso, error de la base o de la firma) da 404.
 
 **Del panel** (P4; sus nombres los usan solo sus tareas): `src/lib/chat/bandeja.ts` (`filtroDe`, `nombreFila`, `textoUltimo`, `cuandoFila` y, en P4·T6, `textoResuelta`), `src/app/panel/mensajes/[id]/_componentes/resolver.tsx`, `src/app/panel/_componentes/escribirle-clienta.tsx` (`{ clienteId: string | null; pedidoId: string | null }`) y `src/app/panel/pedidos/[id]/_componentes/mensajes-pedido.tsx`. Las páginas `/panel/mensajes` y `/panel/mensajes/[id]` llevan `requiereRol(["administradora", "auxiliar"])`; la de la conversación pasa `apagada={!config.pedidoConfiableActivo}`.
@@ -653,6 +653,8 @@ P4·T8:
 export type MimeFoto = "image/jpeg" | "image/png" | "image/webp";
 /** Bytes que pasan firmaCoincide para ese tipo, más 16 al azar: cada llamada da otro sha256. */
 export function bytesFoto(mime?: MimeFoto): Buffer;
+/** Sube `bytes` a `ruta` del depósito `mensajes` con el service role y la anota para borrarla. */
+export async function subirAlDeposito(ruta: string, bytes: Buffer, mime: string): Promise<void>;
 export async function sembrarConversacion(o: { clienteId?: string; pedidoId?: string; creadaEn?: Date }, c?: Client): Promise<string>;
 /** Solo la fila (no mueve marcas ni encola avisos). */
 export async function sembrarMensaje(
@@ -699,33 +701,63 @@ export async function avisosChat(
   conversacionId: string,
   c?: Client,
 ): Promise<Database["public"]["Tables"]["avisos"]["Row"][]>;
+/** Enciende la tienda dentro de la transacción `c`: se deshace con ella (G6). */
+export async function encenderEn(c: Client): Promise<void>;
+/** Quién llama en `rpcEn`: postgres, el service role (la tienda web) o una usuaria con sesión. */
+export type QuienLlama = "postgres" | "servidor" | { userId: string };
+/**
+ * Llama `public.<fn>(arg => valor, …)` dentro de la transacción `c`, como `quien`, en un savepoint:
+ * un error no tumba la transacción. Regresa el resultado o el mensaje del error.
+ */
+export async function rpcEn<T = unknown>(
+  c: Client,
+  quien: QuienLlama,
+  fn: string,
+  args: Record<string, unknown>,
+): Promise<{ data: T | null; error: string | null }>;
 // P1·T3
 export function accesoChat(o: { numero: string | null; token?: string | null; authUid?: string | null }): {
   p_numero: string | null;
   p_token: string | null;
   p_auth_uid: string | null;
 };
-/** autorizar_foto_clienta → sube con el service role → registrar_foto_clienta. */
-export async function subirFotoClienta(o: {
-  numero: string | null;
-  token?: string | null;
-  authUid?: string | null;
-  mime?: MimeFoto;
-  bytes?: Buffer;
-}): Promise<{ fotoId: string; ruta: string; sha256: string }>;
+/**
+ * autorizar_foto_clienta → sube con el service role → registrar_foto_clienta. Con `c`, las dos
+ * funciones corren en esa transacción (la tienda encendida con `encenderEn`); sin `c`, por la API
+ * del service role.
+ */
+export async function subirFotoClienta(
+  o: {
+    numero: string | null;
+    token?: string | null;
+    authUid?: string | null;
+    mime?: MimeFoto;
+    bytes?: Buffer;
+  },
+  c?: Client,
+): Promise<{ fotoId: string; ruta: string; sha256: string }>;
 // P1·T4
-/** autorizar_foto_panel y registrar_foto_panel con la sesión de `personal`; sube con el service role. */
-export async function subirFotoPanel(o: {
-  personal: UsuarioPrueba;
-  conversacionId: string;
-  mime?: MimeFoto;
-  bytes?: Buffer;
-}): Promise<{ fotoId: string; ruta: string; sha256: string }>;
+/**
+ * autorizar_foto_panel y registrar_foto_panel con la sesión de `personal`; sube con el service
+ * role. Con `c`, las dos corren en esa transacción como `personal` (la tienda encendida con
+ * `encenderEn`); sin `c`, por la API con `personal.sb`.
+ */
+export async function subirFotoPanel(
+  o: {
+    personal: UsuarioPrueba;
+    conversacionId: string;
+    mime?: MimeFoto;
+    bytes?: Buffer;
+  },
+  c?: Client,
+): Promise<{ fotoId: string; ruta: string; sha256: string }>;
 ```
 `avisosChat` regresa los avisos con `datos->>'conversacion_id'` igual a esa conversación, por `id`.
+- `subirFotoClienta` y `subirFotoPanel` llevan el segundo argumento opcional `c?: Client`: sin `c` se comportan igual que antes; con `c` corren en la transacción de la prueba, con la tienda encendida dentro de ella (G6). En los dos casos el archivo queda fuera de la transacción y se anota para `borrarFotosChatDePrueba`.
+- `encenderEn`, `QuienLlama` y `rpcEn` (P1·T2) son para las pruebas que encienden la tienda dentro de su transacción. Los `bigint` que regresa una función por `rpcEn` llegan como texto (pg); los de un `jsonb`, como número.
 
 
-**`tests/helpers/chat-e2e.ts`** (Playwright). P3·T6 lo crea; P4·T10 y P5·T7 agregan al final:
+**`tests/helpers/chat-e2e.ts`** (Playwright). P3·T6 lo crea; P4·T10 (Step 3) y P5·T7 agregan al final. Las firmas de P4·T10 son fijas: P5·T7 las usa tal cual.
 ```ts
 // P3·T6
 /** La región de la conversación: «Mensajes con la tienda» en «Mi pedido» o la de «Mi cuenta → Mensajes». */
@@ -735,6 +767,17 @@ export async function adjuntar(page: Page, archivos: { name: string; mimeType: s
 /** _chat_registrar_mensaje como postgres, del lado de la tienda: el mismo efecto que contestar en el panel. */
 export async function contestarDesdeLaBase(o: { conversacionId: string; texto: string; personalId?: string | null }): Promise<number>;
 export async function conversacionDe(o: { clienteId?: string; pedidoId?: string }): Promise<string | null>;
+// P4·T10
+/** La lista de mensajes (role="log") dentro de #contenido. */
+export function mensajesPanel(page: Page): Locator;
+/** El renglón de la bandeja que enlaza a esa conversación. */
+export function filaBandeja(page: Page, conversacionId: string): Locator;
+/** Escribe en «Tu mensaje» (dentro de #contenido), pulsa «Enviar» y espera el mensaje en la lista. */
+export async function contestarEnPanel(page: Page, texto: string): Promise<void>;
+/** Agrega fotos con el input de «Agregar fotos» (dentro de #contenido) y espera a que «Enviar» se habilite. */
+export async function adjuntarEnPanel(page: Page, archivos: { name: string; mimeType: string; buffer: Buffer }[]): Promise<void>;
+/** _chat_registrar_mensaje como postgres, del lado de la clienta: el mismo efecto que escribir en la tienda web. */
+export async function escribeLaClienta(o: { conversacionId: string; texto: string; pedidoId?: string | null }): Promise<number>;
 // P5·T7
 /**
  * Pone `enviar_desde` en el pasado a los avisos pendientes de esa conversación, quita la pausa de la bandeja
@@ -756,6 +799,11 @@ export function tieneExif(bytes: Uint8Array): boolean;
 
 
 **E2E que crecen en varias partes.** La parte que crea un spec deja un solo `test.describe` principal. Las que siguen agregan sus `test(…)` al final de ese `describe`, inmediatamente antes de su `});` de cierre, sin tocar los que ya están.
+
+**E2E con la tienda encendida y apagada.**
+- Toda prueba que llame a `apagarTienda()` (`tests/helpers/encendido.ts`) para comprobar algo «apagado» lleva `test.skip(TIENDA_ENCENDIDA, …)` (`tests/helpers/entorno.ts`). Sin eso, la corrida nocturna (`TIENDA_ENCENDIDA=1`) la rompe, porque `apagarTienda` regresa a la configuración del globalSetup, que ya está encendida.
+- Toda orden que corre los proyectos `encendido` o `encendido-movil` lleva `PRUEBA_ENCENDIDO=1 CRON_SECRET=desechable-chat RESEND_API_KEY=` (G11), y su «Esperado» pide «ninguna saltada». `CRON_SECRET=desechable-chat` es el único valor desechable de todos los planes: no dispara gitleaks.
+- Toda orden con `TIENDA_ENCENDIDA=1` (la pasada encendida de cualquier proyecto, como `compra-topes.dinero.spec.ts` en P3·T8 y P3·T10) lleva también `--workers 1` y `PRUEBA_ENCENDIDO=1 CRON_SECRET=desechable-chat RESEND_API_KEY=`. Sin ellas, el globalSetup (`tests/global-encendida.ts`, que llama a `revisarOrdenEncendida` de `tests/helpers/guardas-encendida.ts`) se niega con «No se encendió nada.» y la orden falla.
 
 ### Lo que esta parte agrega y el contrato no nombra
 
@@ -797,20 +845,7 @@ export function MensajesPedido(p: { datos: MensajesDePedido | null; pedidoId: st
 
 **`src/lib/hoy/tareas.ts`** (T8): `cuantoLleva` es `antiguedad` sin el «hace »: así las dos dicen lo mismo con las mismas cuentas.
 
-**`tests/helpers/chat-e2e.ts`** (T10, al final):
-```ts
-// P4·T10
-/** La lista de mensajes (role="log") dentro de #contenido. */
-export function mensajesPanel(page: Page): Locator;
-/** El renglón de la bandeja que enlaza a esa conversación. */
-export function filaBandeja(page: Page, conversacionId: string): Locator;
-/** Escribe en «Tu mensaje» (dentro de #contenido), pulsa «Enviar» y espera el mensaje en la lista. */
-export async function contestarEnPanel(page: Page, texto: string): Promise<void>;
-/** Agrega fotos con el input de «Agregar fotos» (dentro de #contenido) y espera a que «Enviar» se habilite. */
-export async function adjuntarEnPanel(page: Page, archivos: { name: string; mimeType: string; buffer: Buffer }[]): Promise<void>;
-/** _chat_registrar_mensaje como postgres, del lado de la clienta: el mismo efecto que escribir en la tienda web. */
-export async function escribeLaClienta(o: { conversacionId: string; texto: string; pedidoId?: string | null }): Promise<number>;
-```
+**`tests/helpers/chat-e2e.ts`** (T10, al final): sus cinco firmas (`mensajesPanel`, `filaBandeja`, `contestarEnPanel`, `adjuntarEnPanel` y `escribeLaClienta`) ya las fija el contrato; están en la copia de 5.12 de arriba, bajo `// P4·T10`.
 
 ## Tareas
 
@@ -1076,7 +1111,7 @@ MSG
 - Modify: `saskesita/src/lib/chat/leer.ts`. Anclas:
   - la línea `import type { ChatDeMiPedido, PaginaClienta } from "@/lib/chat/tipos";` (la deja P3·T3);
   - el final del archivo (sección 6 del contrato: «Al final»).
-- Create: `saskesita/tests/contract/acciones-chat-panel.test.ts` (un `describe` por tarea; P6·T6 decidió no tocarlo, ver su plan)
+- Create: `saskesita/tests/contract/acciones-chat-panel.test.ts` (un `describe` por tarea; P6·T6 agrega un `describe` al final, contrato §6)
 
 **Interfaces:**
 - Consumes:
@@ -4024,7 +4059,7 @@ Crear `saskesita/tests/chat-panel.encendido.spec.ts`:
  * con sus filtros, su orden y su búsqueda; «Marcar como resuelta» y la reapertura; la tarjeta de «Hoy»; el
  * contador del menú; y el almacén sin acceso. Axe en la bandeja y en la conversación (G30). P5·T7 agrega al final
  * de este describe «abrir antes de 15 min evita el correo». Corre con la tienda encendida en la base LOCAL:
- *   PRUEBA_ENCENDIDO=1 CRON_SECRET=<desechable> \
+ *   PRUEBA_ENCENDIDO=1 CRON_SECRET=desechable-chat RESEND_API_KEY= \
  *     npx playwright test -c playwright.fase7a.config.ts --project encendido --workers 1 tests/chat-panel.encendido.spec.ts
  */
 import "./helpers/setup-ws";
@@ -4426,7 +4461,7 @@ test.describe("E2E · el chat en el panel con la tienda encendida", () => {
 - [ ] **Step 2: Correrla y verla fallar**
 
 Run: `npx supabase status && PRUEBA_ENCENDIDO=1 CRON_SECRET=desechable-chat RESEND_API_KEY= npx playwright test -c playwright.fase7a.config.ts --project encendido --workers 1 tests/chat-panel.encendido.spec.ts`
-Expected: FAIL en la prueba 1, al final de su primer paso («desde el pedido…»): `mensajesPanel is not a function`. Los cinco ayudantes todavía no existen en `tests/helpers/chat-e2e.ts` y Playwright compila las specs a CommonJS (`package.json` no tiene `"type"`), así que el `import` da `undefined` en vez de tronar al cargar. Lo de antes en ese paso (el recuadro, el botón, la URL, la fila de la base y «Sobre el pedido») ya pasa: el panel es de T1 a T7. `tsc` también fallaría: el módulo no exporta esos nombres.
+Expected: FAIL en la prueba 1, al final de su primer paso («desde el pedido…»): `mensajesPanel is not a function`. Los cinco ayudantes todavía no existen en `tests/helpers/chat-e2e.ts` y Playwright compila las specs a CommonJS (`package.json` no tiene `"type"`), así que el `import` da `undefined` en vez de tronar al cargar. Lo de antes en ese paso (el recuadro, el botón, la URL, la fila de la base y «Sobre el pedido») ya pasa: el panel es de T1 a T7. `tsc` también fallaría: el módulo no exporta esos nombres. Ninguna saltada: si alguna sale «skipped», a la orden le falta una de las tres variables (`PRUEBA_ENCENDIDO=1 CRON_SECRET=desechable-chat RESEND_API_KEY=`).
 
 - [ ] **Step 3: Los ayudantes**
 
@@ -4484,7 +4519,7 @@ export async function escribeLaClienta(o: {
 - [ ] **Step 4: Correrla y verla pasar**
 
 Run: `npx supabase status && PRUEBA_ENCENDIDO=1 CRON_SECRET=desechable-chat RESEND_API_KEY= npx playwright test -c playwright.fase7a.config.ts --project encendido --workers 1 tests/chat-panel.encendido.spec.ts`
-Expected: PASS, las 8 pruebas. Si la 4 falla en `waitForURL` con `/panel/mensajes`, `requiereRol` no está en las páginas de T5 o T6; si falla en el 403, la ruta de T3 no llama a `esPersonal`.
+Expected: PASS, las 8 pruebas. Si la 4 falla en `waitForURL` con `/panel/mensajes`, `requiereRol` no está en las páginas de T5 o T6; si falla en el 403, la ruta de T3 no llama a `esPersonal`. Ninguna saltada: si alguna sale «skipped», a la orden le falta una de las tres variables (`PRUEBA_ENCENDIDO=1 CRON_SECRET=desechable-chat RESEND_API_KEY=`).
 
 - [ ] **Step 5: La parte de la dueña en «Mi cuenta → Mensajes» (15.2-1)**
 
@@ -4600,7 +4635,7 @@ Los demás nombres que usa (`crearUsuario`, `pedidoConToken`, `nuevoContexto`, `
 - [ ] **Step 6: Correr las dos E2E**
 
 Run: `npx supabase status && PRUEBA_ENCENDIDO=1 CRON_SECRET=desechable-chat RESEND_API_KEY= npx playwright test -c playwright.fase7a.config.ts --project encendido --workers 1 tests/chat-clienta.encendido.spec.ts tests/chat-panel.encendido.spec.ts`
-Expected: PASS: la prueba de P3·T7 y la nueva en `chat-clienta`, y las 8 de `chat-panel`.
+Expected: PASS: la prueba de P3·T7 y la nueva en `chat-clienta`, y las 8 de `chat-panel`. Ninguna saltada: si alguna sale «skipped», a la orden le falta una de las tres variables (`PRUEBA_ENCENDIDO=1 CRON_SECRET=desechable-chat RESEND_API_KEY=`).
 
 Run: `npx tsc --noEmit && npx eslint tests/helpers/chat-e2e.ts tests/chat-panel.encendido.spec.ts tests/chat-clienta.encendido.spec.ts`
 Expected: sin errores.
@@ -4650,8 +4685,11 @@ Expected: PASS. Esta parte no agrega pruebas de base: `tareas-hoy`, `tareas-hoy-
 Run: `NEXT_PUBLIC_SITE_URL=http://localhost:3100 npm run build`
 Expected: el build termina sin errores (G11: después se corre con `PW_YA_CONSTRUIDO=1`).
 
-Run: `PW_YA_CONSTRUIDO=1 PRUEBA_ENCENDIDO=1 CRON_SECRET=desechable-chat RESEND_API_KEY= npx playwright test -c playwright.fase7a.config.ts --project encendido --workers 1 tests/chat-panel.encendido.spec.ts tests/chat-clienta.encendido.spec.ts`
-Expected: PASS: las 8 de `chat-panel` y las de `chat-clienta` (la de P3·T7 y la de T10).
+Run: `PW_YA_CONSTRUIDO=1 PRUEBA_ENCENDIDO=1 CRON_SECRET=desechable-chat RESEND_API_KEY= npx playwright test -c playwright.fase7a.config.ts --project encendido --workers 1 tests/chat-panel.encendido.spec.ts tests/chat-clienta.encendido.spec.ts tests/chat-invitada.encendido.spec.ts`
+Expected: PASS: las 8 de `chat-panel`, las de `chat-clienta` (la de P3·T7 y la de T10) y las 2 de `chat-invitada` (P3·T6; T4 cambió `canal.ts`, que usa su `Conversacion`). Ninguna saltada: si alguna sale «skipped», a la orden le falta una de las tres variables (`PRUEBA_ENCENDIDO=1 CRON_SECRET=desechable-chat RESEND_API_KEY=`).
+
+Run: `PW_YA_CONSTRUIDO=1 PRUEBA_ENCENDIDO=1 CRON_SECRET=desechable-chat RESEND_API_KEY= npx playwright test -c playwright.fase7a.config.ts --project encendido-movil --workers 1 tests/chat-movil.encendido-movil.spec.ts`
+Expected: PASS (P3·T9: el chat desde un iPhone, con el `canal.ts` de T4 y el `chat-e2e.ts` de T10). Ninguna saltada: si alguna sale «skipped», a la orden le falta una de las tres variables (`PRUEBA_ENCENDIDO=1 CRON_SECRET=desechable-chat RESEND_API_KEY=`).
 
 Run: `PW_YA_CONSTRUIDO=1 npx playwright test -c playwright.fase7a.config.ts --project admin --workers 1 tests/hoy-colas.admin.spec.ts`
 Expected: PASS, las dos pruebas (tienda apagada).
@@ -4749,16 +4787,16 @@ Hecha con la lista de writing-plans: cobertura del diseño, sin marcadores pendi
 
 - **Orden y dependencias.** P4-1 antes de la Tarea 1. Las tareas van en orden: cada una usa lo que dejó la anterior (contrato, sección 4).
 - **Lo que este plan agrega o cambia respecto al contrato** (cada punto, con su porqué en la tarea):
-  - **T3:** la ruta de foto del panel lee `mensajes_fotos` con `.not("sha256", "is", null)`: una foto autorizada que nunca se confirmó no tiene bytes revisados y da 404. El contrato (5.9) solo dice «sin fila, 404».
+  - **T3:** la ruta de foto del panel lee `mensajes_fotos` con `.not("sha256", "is", null)`: una foto autorizada que nunca se confirmó no tiene bytes revisados y da 404. El contrato (5.9) lo dice así desde el 2026-12-29.
   - **T1:** además de lo que nombra el contrato, cambian `tests/unit/panel-layout-alertas.test.ts` y `tests/unit/caja-busqueda-panel.test.ts` (su doble de `createClient` necesita `.not(…)`) y `tests/acceso-personal.dinero.spec.ts` (el menú de la auxiliar suma «Mensajes»). **T7:** `tests/unit/panel-ficha-clienta.test.ts` (la ficha importa `config-publica` y el botón). Las cuatro, por «Si algo se rompe», 1.
-  - **T4:** cambian además `tests/unit/mi-pedido-vista.test.ts`, `mi-pedido-chat.test.ts`, `cuenta-mensajes.test.ts` y `whatsapp-mi-pedido.test.ts`, y `chat-vista.test.ts` lleva un `vi.mock` arriba: `canal.ts` importa ahora `acciones-chat-panel.ts`, que trae `server-only`, y esas pruebas cargan `canal.ts` sin doble de las acciones del panel. Por «Si algo se rompe», 1; la sección 6 del contrato no lo anota.
+  - **T4:** cambian además `tests/unit/mi-pedido-vista.test.ts`, `mi-pedido-chat.test.ts`, `cuenta-mensajes.test.ts` y `whatsapp-mi-pedido.test.ts`, y `chat-vista.test.ts` lleva un `vi.mock` arriba: `canal.ts` importa ahora `acciones-chat-panel.ts`, que trae `server-only`, y esas pruebas cargan `canal.ts` sin doble de las acciones del panel. Por «Si algo se rompe», 1; la sección 6 del contrato lo anota (renglones de `chat-vista.test.ts`, `mi-pedido-vista.test.ts` y de `mi-pedido-chat`, `cuenta-mensajes` y `whatsapp-mi-pedido`).
   - **T2:** la clave de Sentry de la firma de subida es `chat.panel.foto.firma`, con `{ conversacionId }`; el contrato no la fija.
   - **T4:** `canalPanel` envuelve cada acción en `seguroPanel`: un rechazo (red caída, origen ajeno) se vuelve `ERROR_DESCONOCIDO` con su texto, como `conFallo`, y `Conversacion` no truena.
   - **T7:** «Escribirle a la clienta» manda `clienteId: null` desde el pedido (la base encuentra la conversación de la cuenta dueña o la de la invitada) y `pedidoId: null` desde la ficha. «Abrir la conversación» lleva `?pedido=<id>`.
   - **T7:** la prueba de fuente del detalle del pedido acepta que P6·T7 sume variables al final del `Promise.all` (`paraConstancia`).
   - **T8:** el `switch (def.caso)` vive en `destinoCaso`, que `textoCaso` llama; el efecto es el del contrato (5.10).
   - **T10:** «Mensajes (1)» del diseño (15.2-1) se prueba contra la cuenta de la base en el mismo intento, no contra un 1 fijo: la base es compartida.
-- **Lo que no es de esta parte:** «Abrir antes de 15 min evita el correo a la tienda» (15.2-3) y `adelantarAvisosChat` son de P5·T7, que los agrega al final de `tests/chat-panel.encendido.spec.ts` y de `tests/helpers/chat-e2e.ts`. P6·T7 cambia el doble de `@/lib/datos/acciones-chat-panel` en `panel-vistas.test.ts` y crea su propio `constancia-chat-panel.test.ts`; no toca `acciones-chat-panel.test.ts`.
+- **Lo que no es de esta parte:** «Abrir antes de 15 min evita el correo a la tienda» (15.2-3) y `adelantarAvisosChat` son de P5·T7, que los agrega al final de `tests/chat-panel.encendido.spec.ts` y de `tests/helpers/chat-e2e.ts`. P6·T6 agrega un `describe` al final de `tests/contract/acciones-chat-panel.test.ts` (contrato §6), que reusa los nombres `m`, `sesion`, `llamadas`, `PEDIDO` y `CONV` del `describe` de T2 y se ancla en la línea `  marcarLeidaPanelAction,` de su bloque de `import`; P6·T7 cambia el doble de `@/lib/datos/acciones-chat-panel` en `panel-vistas.test.ts`.
 - **Para P5·T7:** la línea de `import` de `./helpers/chat-e2e` en `tests/chat-clienta.encendido.spec.ts` queda en varias líneas (T10, Step 5). Si P5 suma `adelantarAvisosChat`, la agrega a esa lista.
 - **`chat-clienta.encendido.spec.ts` importa ahora `./helpers/panel-cobro`.** Con `EXIGIR_SESION=1` y sin `tests/.auth/admin.json`, ese módulo truena al cargar (B7 T1), como ya pasa con `corregir-envio.encendido.spec.ts`. Las specs encendidas corren después del proyecto `setup` (G15, paso 1).
 - **La auxiliar y el almacén entran por la pantalla** (`entrarPorPantalla`) con su propio contexto y su IP; nunca se enrola un factor en la sesión compartida de la dueña (R14).
