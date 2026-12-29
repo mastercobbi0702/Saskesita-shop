@@ -56,6 +56,8 @@ export const DE_ANTES_0053 = [
 
 /** Vacía el chat dentro de la transacción (se deshace): filas y registros de Storage del depósito. */
 export async function vaciarChat(c: Client): Promise<void> {
+  await c.query("savepoint vaciar_chat");
+  await c.query("release savepoint vaciar_chat");
   await c.query("delete from public.mensajes_fotos");
   await c.query("delete from public.mensajes");
   await c.query("delete from public.conversaciones");
@@ -64,12 +66,27 @@ export async function vaciarChat(c: Client): Promise<void> {
   await c.query("select set_config('storage.allow_delete_query', 'false', true)");
 }
 
-/** Lo que va encima de la 0053. P6·T3 cambia este cuerpo por `await sin0054(c);`. */
-async function antesDe0053(c: Client): Promise<void> {
+/**
+ * Si la 0054 está aplicada (existe _constancia_chat), la quita con reversa-0054.sql: las cinco funciones de
+ * dinero vuelven a las de la 0048 y la 0049 y se van las tres nuevas. Antes pasa a WhatsApp las devoluciones
+ * «chat» que haya en la base local, para que la reversa quite también `mensaje_id` y deje el CHECK de tres
+ * valores (como sinDatosDe0049). Todo se deshace con la transacción. Es la primera de la cadena: nada va encima.
+ */
+export async function sin0054(c: Client): Promise<void> {
   const { rows } = await c.query<{ con0054: boolean }>(
     `select to_regprocedure('public._constancia_chat(uuid,text)') is not null as con0054`,
   );
-  if (rows[0].con0054) throw new Error("antesDe0053: la 0054 está aplicada y sin0054 todavía no existe");
+  if (!rows[0].con0054) return;
+  await c.query("set local session_replication_role = replica");
+  await c.query("update public.devoluciones set origen_aviso = 'whatsapp', mensaje_id = null where origen_aviso = 'chat'");
+  await c.query("set local session_replication_role = origin");
+  const error = await errorSql(c, sinTransaccion(leerSql("supabase/reversa/reversa-0054.sql")));
+  if (error) throw new Error(`reversa-0054.sql falló: ${error}`);
+}
+
+/** Lo que va encima de la 0053. P6·T3 cambia este cuerpo por `await sin0054(c);`. */
+async function antesDe0053(c: Client): Promise<void> {
+  await sin0054(c);
 }
 
 /** Si la 0053 está aplicada (existe mensajes_clienta), la quita con reversa-0053.sql. Se deshace con la transacción. */

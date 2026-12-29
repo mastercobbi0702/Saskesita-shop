@@ -16,7 +16,7 @@ import { leerSql, sinTransaccion } from "../helpers/encendido-bd";
 import { credencialesPresentes, MARCA } from "../helpers/entorno";
 import { historialComoProduccion, VERSION_0033 } from "../helpers/historial";
 import { consultaPg, enTransaccion, errorSql } from "../helpers/pedido-confiable";
-import { DE_ANTES_0053 as DE_ANTES, vaciarChat } from "../helpers/reversas";
+import { DE_ANTES_0053 as DE_ANTES, sin0054, vaciarChat } from "../helpers/reversas";
 
 const RUNBOOK = readFileSync(
   fileURLToPath(new URL("../../../docs/runbooks/antes-de-encender.md", import.meta.url)),
@@ -108,7 +108,11 @@ function renglones(sql: string): { firma: string; md5: string }[] {
   return [...sql.matchAll(/\('(public\.[^']+)', '([0-9a-f]{32})'/g)].map((m) => ({ firma: m[1], md5: m[2] }));
 }
 
-const reversa = (c: Client) => errorSql(c, sinTransaccion(leerSql("supabase/reversa/reversa-0053.sql")));
+// P6·T3: con la 0054 puesta, reversa-0053.sql se niega; sin0054 la quita antes (se deshace con la transacción).
+const reversa = async (c: Client) => {
+  await sin0054(c);
+  return errorSql(c, sinTransaccion(leerSql("supabase/reversa/reversa-0053.sql")));
+};
 
 describe("Runbook §0053 · texto", () => {
   it("tiene sus partes, sus 13 marcas una vez cada una y termina antes de la Etapa B", () => {

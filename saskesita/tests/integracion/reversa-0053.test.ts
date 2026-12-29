@@ -19,7 +19,7 @@ import { sembrarConversacion, sembrarMensaje } from "../helpers/chat";
 import { leerSql, sinTransaccion } from "../helpers/encendido-bd";
 import { credencialesPresentes, MARCA } from "../helpers/entorno";
 import { enTransaccion, errorSql } from "../helpers/pedido-confiable";
-import { DE_ANTES_0053, sin0053, vaciarChat } from "../helpers/reversas";
+import { DE_ANTES_0053, sin0053, sin0054, vaciarChat } from "../helpers/reversas";
 
 const ACTIVA = credencialesPresentes() && process.env.PRUEBA_ENCENDIDO === "1";
 const REVERSA = leerSql("supabase/reversa/reversa-0053.sql");
@@ -145,6 +145,8 @@ describe.skipIf(!ACTIVA)("reversa-0053.sql · en la base (transacción que se de
   it("ida, vuelta y otra vez ida: reversa → H0 dos veces, 0053 → H1 dos veces, reversa → H0", async () => {
     await enTransaccion(async (c) => {
       await c.query("set local lock_timeout = '5s'");
+      // P6·T3: con la 0054 puesta, reversa-0053.sql se niega; sin0054 la quita antes (se deshace con la transacción).
+      await sin0054(c);
       await vaciarChat(c);
       const h1 = await huella(c);
       expect(h1.tablas).toHaveLength(3);
@@ -172,6 +174,8 @@ describe.skipIf(!ACTIVA)("reversa-0053.sql · en la base (transacción que se de
   it("con datos: las tablas, sus políticas y _mensajes_inmutables se quedan; las funciones vuelven; los avisos pendientes se descartan", async () => {
     await enTransaccion(async (c) => {
       await c.query("set local lock_timeout = '5s'");
+      // P6·T3: con la 0054 puesta, reversa-0053.sql se niega; sin0054 la quita antes (se deshace con la transacción).
+      await sin0054(c);
       const { rows } = await c.query<{ id: string }>(
         "insert into public.clientes (nombre, email) values ('QA reversa', $1) returning id",
         [`${MARCA}-reversa-0053@saskesita.test`],
@@ -217,31 +221,26 @@ describe.skipIf(!ACTIVA)("reversa-0053.sql · en la base (transacción que se de
   }, 120_000);
 
   it("se niega con la 0054 puesta: «Primero la reversa de la 0054»", async () => {
+    // P6·T3: la 0054 de verdad ya está en la pila (antes, un _constancia_chat de mentira).
     await enTransaccion(async (c) => {
-      await c.query(
-        `create function public._constancia_chat(p_conversacion_id uuid, p_texto text) returns jsonb
-           language sql as $f$ select '{}'::jsonb $f$`,
+      const { rows } = await c.query<{ con0054: boolean }>(
+        "select to_regprocedure('public._constancia_chat(uuid,text)') is not null as con0054",
       );
+      expect(rows[0].con0054).toBe(true);
       expect(await reversa(c)).toMatch(/Primero la reversa de la 0054/);
     });
   }, 60_000);
 
-  it("sin0053 la quita (y no hace nada la segunda vez); con la 0054 puesta, antesDe0053 se detiene", async () => {
+  it("sin0053 quita la 0054 y la 0053 (y no hace nada la segunda vez)", async () => {
     await enTransaccion(async (c) => {
       await sin0053(c);
-      const { rows } = await c.query<{ sin: boolean }>(
-        "select to_regprocedure('public.mensajes_clienta(text,text,uuid,bigint,bigint)') is null as sin",
+      const { rows } = await c.query<{ sin: boolean; sin0054: boolean }>(
+        `select to_regprocedure('public.mensajes_clienta(text,text,uuid,bigint,bigint)') is null as sin,
+                to_regprocedure('public._constancia_chat(uuid,text)') is null as sin0054`,
       );
-      expect(rows[0].sin).toBe(true);
+      expect(rows[0]).toEqual({ sin: true, sin0054: true });
       expect(await md5DeLasCuatro(c)).toEqual(DE_ANTES_0053.map((d) => d.md5));
       await sin0053(c);
-    });
-    await enTransaccion(async (c) => {
-      await c.query(
-        `create function public._constancia_chat(p_conversacion_id uuid, p_texto text) returns jsonb
-           language sql as $f$ select '{}'::jsonb $f$`,
-      );
-      await expect(sin0053(c)).rejects.toThrow(/antesDe0053: la 0054 está aplicada/);
     });
   }, 120_000);
 });
