@@ -7,13 +7,59 @@
  * El envío de punta a punta a Mailpit lo suma P5·T7 en otro `describe`. Se SALTA sin Supabase local.
  */
 import type { Client } from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { fijarActivo, fijarConfig, insertarAviso, sembrarPedido } from "../helpers/avisos-sql";
-import { fijarMarcas, sembrarConversacion } from "../helpers/chat";
+import { fijarMarcas, sembrarConversacion, sembrarFoto } from "../helpers/chat";
 import { crearAdmin } from "../helpers/clientes";
 import { credencialesPresentes, MARCA } from "../helpers/entorno";
 import { enTransaccion } from "../helpers/pedido-confiable";
 import { limpiarTodo } from "../helpers/siembra";
+import { procesarAvisos } from "@/lib/avisos/procesar";
+import { borrarCorreosPara, correosPara, urlMailpit } from "../helpers/mailpit";
+
+// P5·T7 (P5-6): el trabajador real habla con la base por este puente. Cada .rpc corre su función en la
+// conexión de la transacción de la prueba (como postgres): ve lo sembrado y todo se deshace al final.
+const puente = vi.hoisted(() => {
+  const estado: { c: Client | null; llamadas: string[] } = { c: null, llamadas: [] };
+  /** Las tres funciones que usa procesarAvisos, con sus argumentos con nombre, en el orden de su firma. */
+  const FUNCIONES: Record<string, { sql: string; args: string[]; vacia?: boolean }> = {
+    tomar_avisos: {
+      sql: "select coalesce(jsonb_agg(to_jsonb(t) order by t.id), '[]'::jsonb) as data from public.tomar_avisos($1::integer, $2::uuid) t",
+      args: ["p_limite", "p_pedido_id"],
+    },
+    registrar_acceso_aviso: {
+      sql: "select public.registrar_acceso_aviso($1::bigint, $2::bytea) as data",
+      args: ["p_aviso_id", "p_token_hash"],
+    },
+    marcar_aviso: {
+      sql: "select public.marcar_aviso($1::bigint, $2::text, $3::text)",
+      args: ["p_id", "p_resultado", "p_error"],
+      vacia: true,
+    },
+  };
+  const capturarError = vi.fn();
+  function cliente(c: Client) {
+    return {
+      rpc: async (fn: string, args: Record<string, unknown> = {}) => {
+        estado.llamadas.push(fn);
+        const f = FUNCIONES[fn];
+        if (!f) return { data: null, error: { code: "PUENTE", message: `el puente no conoce ${fn}` } };
+        try {
+          const { rows } = await c.query<{ data?: unknown }>(f.sql, f.args.map((k) => args[k] ?? null));
+          return { data: f.vacia ? null : (rows[0]?.data ?? null), error: null };
+        } catch (e) {
+          return { data: null, error: { code: "PUENTE", message: e instanceof Error ? e.message : String(e) } };
+        }
+      },
+    };
+  }
+  return { estado, cliente, capturarError };
+});
+vi.mock("server-only", () => ({}));
+vi.mock("@/lib/observabilidad", () => ({ capturarError: puente.capturarError }));
+vi.mock("@/lib/supabase/admin", () => ({
+  crearClienteAdmin: () => (puente.estado.c ? puente.cliente(puente.estado.c) : null),
+}));
 
 const HAY_DB = credencialesPresentes();
 const SECRETO = `Mensaje secreto ${MARCA}`;
@@ -217,6 +263,9 @@ describe.skipIf(!HAY_DB)("Avisos del chat (0053 §7)", () => {
 
   it("render de la invitada: 17 llaves, destinatarios de la tienda, ruta al panel y nunca el texto; tomar_avisos lo congela", async () => {
     await enTransaccion(async (c) => {
+      // Una sola foto de la base para la lista de administradoras y el render (otra suite puede crear o
+      // borrar administradoras en medio).
+      await c.query("set transaction isolation level repeatable read");
       await fijarActivo(c, true);
       await fijarConfig(c, "avisos", "pausado", false);
       await fijarConfig(c, "avisos", "correos_tienda", ["tienda-qa@saskesita.test"]);
@@ -255,6 +304,15 @@ describe.skipIf(!HAY_DB)("Avisos del chat (0053 §7)", () => {
       expect(Object.keys(r.pedido).sort()).toEqual(["id", "numero"]);
       expect(JSON.stringify(r)).not.toContain(SECRETO);
 
+      // Una administradora inactiva y una auxiliar activa, con su correo: ninguna recibe el aviso.
+      const INACTIVA = `${MARCA}-chat-admin-inactiva@saskesita.test`;
+      const AUXILIAR = `${MARCA}-chat-auxiliar@saskesita.test`;
+      await c.query(
+        `insert into public.usuarios_admin (nombre, email, rol, activo)
+         values ('Inactiva QA', $1, 'administradora', false), ('Auxiliar QA', $2, 'auxiliar', true)`,
+        [INACTIVA, AUXILIAR],
+      );
+
       // «Correos de la tienda» vacío: las administradoras activas con correo, por correo.
       await fijarConfig(c, "avisos", "correos_tienda", []);
       const { rows } = await c.query<{ correos: string[] }>(
@@ -263,7 +321,10 @@ describe.skipIf(!HAY_DB)("Avisos del chat (0053 §7)", () => {
           where ua.activo and ua.rol = 'administradora' and ua.email is not null`,
       );
       expect(rows[0].correos.length).toBeGreaterThan(0);
-      expect((await render(c, a1.id))!.para).toEqual(rows[0].correos);
+      const paraTienda = (await render(c, a1.id))!.para;
+      expect(paraTienda).not.toContain(INACTIVA);
+      expect(paraTienda).not.toContain(AUXILIAR);
+      expect(paraTienda).toEqual(rows[0].correos);
 
       // La tienda contesta: a la invitada, a su correo y sin ruta (su botón sale del enlace, P5).
       await escribir(c, conv, "tienda");
@@ -338,6 +399,179 @@ describe.skipIf(!HAY_DB)("Avisos del chat (0053 §7)", () => {
       const ana = await clienta(c, "Ana QA");
       await c.query("update public.pedidos set cliente_id = $1 where id = $2", [ana.id, p.id]);
       expect((await render(c, id))!.con_cuenta).toBe(true);
+    });
+  }, 60_000);
+});
+
+// P5·T7 (diseño 9 y 15.1; contrato 5.11, P5-2 y P5-6): el envío con el trabajador real, procesarAvisos, por
+// el puente, al Mailpit de la pila. Nunca lleva el texto ni las fotos; un correo por ronda; la invitada
+// recibe su enlace propio con #mensajes; la cuenta, /cuenta/mensajes sin enlace privado; y si el otro lado
+// ya leyó, el aviso se descarta con 'premisa' y no sale nada.
+describe.skipIf(!HAY_DB)("Avisos del chat · el envío por el trabajador real (0053, P5·T7)", () => {
+  const SITIO = "http://localhost:3100";
+  const TIENDA = `${MARCA}-tienda-p5t7@saskesita.test`;
+
+  beforeEach(() => {
+    vi.stubEnv("RESEND_API_KEY", "");
+    vi.stubEnv("CORREO_PRUEBA_MAILPIT", urlMailpit());
+    vi.stubEnv("SK_SECRETO_ENLACES", "desechable-chat");
+    vi.stubEnv("NEXT_PUBLIC_SITE_URL", SITIO);
+    puente.estado.llamadas = [];
+    puente.capturarError.mockClear();
+  });
+  afterEach(() => {
+    puente.estado.c = null;
+    vi.unstubAllEnvs();
+  });
+
+  /** Aparta los pendientes ajenos que ya podían salir (se deshace con la transacción). */
+  async function apartarAjenos(c: Client, conv: string): Promise<void> {
+    await c.query(
+      `update public.avisos set descartado_en = now(), ultimo_error = 'p5_t7_ajeno'
+        where enviado_en is null and descartado_en is null and enviar_desde <= now()
+          and coalesce(datos->>'conversacion_id', '') <> $1`,
+      [conv],
+    );
+  }
+
+  /** Los 15 minutos ya pasaron: los avisos pendientes de esa conversación pueden salir. */
+  async function adelantar(c: Client, conv: string): Promise<void> {
+    await c.query(
+      `update public.avisos set enviar_desde = now() - interval '1 minute'
+        where enviado_en is null and descartado_en is null and datos->>'conversacion_id' = $1`,
+      [conv],
+    );
+  }
+
+  /** El correo de `para` con ese asunto, con su texto y su HTML. Falla si no llega en 15 s. */
+  async function mensajeDe(para: string, asunto: string): Promise<{ Text: string; HTML: string }> {
+    const hasta = Date.now() + 15_000;
+    for (;;) {
+      const m = (await correosPara(para)).find((x) => x.Subject === asunto);
+      if (m) return (await (await fetch(`${urlMailpit()}/api/v1/message/${m.ID}`)).json()) as { Text: string; HTML: string };
+      if (Date.now() > hasta) throw new Error(`No llegó «${asunto}» a ${para} en Mailpit`);
+      await new Promise((listo) => setTimeout(listo, 300));
+    }
+  }
+
+  const enviados = async (c: Client, conv: string) =>
+    (
+      await c.query<{ tipo: string; enviado: boolean }>(
+        `select tipo, enviado_en is not null as enviado from public.avisos
+          where tipo in ('tienda_mensaje_nuevo', 'te_contestamos') and datos->>'conversacion_id' = $1 order by id`,
+        [conv],
+      )
+    ).rows;
+
+  it("invitada: a la tienda y a la clienta, un correo por ronda, sin el texto ni la foto; ella con su enlace a #mensajes", async () => {
+    await enTransaccion(async (c) => {
+      puente.estado.c = c;
+      await fijarActivo(c, true);
+      await fijarConfig(c, "avisos", "pausado", false);
+      await fijarConfig(c, "avisos", "correos_tienda", [TIENDA]);
+      const p = await sembrarPedido(c);
+      const conv = await sembrarConversacion({ pedidoId: p.id }, c);
+      const foto = await sembrarFoto({ conversacionId: conv, subidaPor: "clienta", confirmada: true }, c);
+      const { rows } = await c.query<{ r: { ok: boolean; error?: string } }>(
+        "select public._chat_registrar_mensaje($1, 'clienta', null, null, null, $2, $3::uuid[], null) as r",
+        [conv, SECRETO, [foto.id]],
+      );
+      expect(rows[0].r.ok, rows[0].r.error).toBe(true);
+      await escribir(c, conv, "clienta"); // misma ronda: no encola
+      await apartarAjenos(c, conv);
+      await adelantar(c, conv);
+      await borrarCorreosPara(TIENDA);
+      await borrarCorreosPara(p.email);
+
+      // La tienda: «Tienes un mensaje nuevo de QA (pedido …)», con el botón al panel.
+      expect(await procesarAvisos()).toEqual({ enviados: 1, fallidos: 0 });
+      const t = await mensajeDe(TIENDA, `Tienes un mensaje nuevo de QA (pedido ${p.numero})`);
+      expect(t.Text).toContain(
+        "QA te escribió en la tienda web y nadie lo ha leído desde hace 15 minutos. Por seguridad, el mensaje no viene en este correo.",
+      );
+      expect(t.Text).toContain(`Abrir en el panel: ${SITIO}/panel/mensajes/${conv}`);
+      for (const secreto of [SECRETO, foto.ruta, foto.id]) expect(`${t.Text}\n${t.HTML}`).not.toContain(secreto);
+      expect(`${t.Text}\n${t.HTML}`).not.toMatch(/whatsapp|wa\.me|skp_/i);
+
+      // La tienda contesta tres veces: un solo aviso y un solo correo a la clienta.
+      for (let i = 0; i < 3; i++) await escribir(c, conv, "tienda");
+      await adelantar(c, conv);
+      expect(await procesarAvisos()).toEqual({ enviados: 1, fallidos: 0 });
+      const m = await mensajeDe(p.email, "Saskesita te contestó");
+      expect((await correosPara(p.email)).filter((x) => x.Subject === "Saskesita te contestó")).toHaveLength(1);
+      expect(m.Text).toContain(
+        `Tienes una respuesta de Saskesita sobre tu pedido ${p.numero}. Por seguridad, el mensaje no viene en este correo: léelo en «Mi pedido».`,
+      );
+      const href = m.Text.match(/Leer la respuesta: (\S+)/)?.[1] ?? "";
+      expect(href).toMatch(new RegExp(`^${SITIO}/p/skp_[A-Za-z0-9_-]+#mensajes$`));
+      expect(m.HTML).toContain(`href="${href}"`);
+      expect(m.Text).not.toContain("Ver mi pedido");
+      for (const secreto of [SECRETO, foto.ruta, foto.id]) expect(`${m.Text}\n${m.HTML}`).not.toContain(secreto);
+      expect(`${m.Text}\n${m.HTML}`).not.toMatch(/whatsapp|wa\.me/i);
+
+      // El enlace del botón es el que registró el trabajador para este aviso y este pedido.
+      const token = href.slice(`${SITIO}/p/`.length, -"#mensajes".length);
+      const aviso = (await avisos(c, conv)).find((a) => a.tipo === "te_contestamos")!;
+      const { rows: accesos } = await c.query<{ n: number }>(
+        `select count(*)::int as n from public.pedido_accesos
+          where aviso_id = $1 and pedido_id = $2 and token_hash = public._hash($3) and origen = 'correo'`,
+        [aviso.id, p.id, token],
+      );
+      expect(accesos[0].n).toBe(1);
+
+      expect(await enviados(c, conv)).toEqual([
+        { tipo: "tienda_mensaje_nuevo", enviado: true },
+        { tipo: "te_contestamos", enviado: true },
+      ]);
+      expect(puente.capturarError).not.toHaveBeenCalled();
+    });
+  }, 60_000);
+
+  it("cuenta, la tienda escribió primero (opción 1): «Saskesita te escribió», sin pedido, botón a /cuenta/mensajes y sin enlace privado", async () => {
+    await enTransaccion(async (c) => {
+      puente.estado.c = c;
+      await fijarActivo(c, true);
+      await fijarConfig(c, "avisos", "pausado", false);
+      const ana = await clienta(c, "Ana QA");
+      const conv = await sembrarConversacion({ clienteId: ana.id }, c);
+      await escribir(c, conv, "tienda"); // «Escribirle a la clienta» (diseño 5.5)
+      await apartarAjenos(c, conv);
+      await adelantar(c, conv);
+      await borrarCorreosPara(ana.email);
+
+      expect(await procesarAvisos()).toEqual({ enviados: 1, fallidos: 0 });
+      const m = await mensajeDe(ana.email, "Saskesita te escribió");
+      expect(m.Text).toContain(
+        "Tienes un mensaje de Saskesita. Por seguridad, el mensaje no viene en este correo: léelo en Mi cuenta → Mensajes.",
+      );
+      expect(m.Text).toContain(`Leer el mensaje: ${SITIO}/cuenta/mensajes`);
+      expect(m.HTML).toContain(`href="${SITIO}/cuenta/mensajes"`);
+      expect(m.Text).not.toContain("sobre tu pedido");
+      expect(`${m.Text}\n${m.HTML}`).not.toMatch(/\/p\/|skp_|whatsapp|wa\.me/i);
+      expect(`${m.Text}\n${m.HTML}`).not.toContain(SECRETO);
+      expect(puente.estado.llamadas).not.toContain("registrar_acceso_aviso");
+      expect(await enviados(c, conv)).toEqual([{ tipo: "te_contestamos", enviado: true }]);
+    });
+  }, 60_000);
+
+  it("si la tienda ya leyó, el trabajador lo descarta con 'premisa' y no sale ningún correo", async () => {
+    await enTransaccion(async (c) => {
+      puente.estado.c = c;
+      await fijarActivo(c, true);
+      await fijarConfig(c, "avisos", "pausado", false);
+      await fijarConfig(c, "avisos", "correos_tienda", [TIENDA]);
+      const p = await sembrarPedido(c);
+      const conv = await sembrarConversacion({ pedidoId: p.id }, c);
+      const m1 = await escribir(c, conv, "clienta");
+      await fijarMarcas(conv, { tienda_leyo_hasta: m1, tienda_sin_leer_desde: null }, c); // la abrió antes de 15 min
+      await apartarAjenos(c, conv);
+      await adelantar(c, conv);
+      await borrarCorreosPara(TIENDA);
+
+      expect(await procesarAvisos()).toEqual({ enviados: 0, fallidos: 0 });
+      expect((await avisos(c, conv))[0]).toMatchObject({ descartado: true, ultimo_error: "premisa" });
+      expect(await enviados(c, conv)).toEqual([{ tipo: "tienda_mensaje_nuevo", enviado: false }]);
+      expect(await correosPara(TIENDA)).toEqual([]);
     });
   }, 60_000);
 });

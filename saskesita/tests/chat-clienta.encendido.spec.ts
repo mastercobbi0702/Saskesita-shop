@@ -13,6 +13,7 @@ import { test, expect } from "./fixtures";
 import { entrarPorPantalla, nuevoContexto } from "./helpers/acceso";
 import { borrarFotosChatDePrueba } from "./helpers/chat";
 import {
+  adelantarAvisosChat,
   adjuntar,
   contestarDesdeLaBase,
   contestarEnPanel,
@@ -24,11 +25,12 @@ import {
 } from "./helpers/chat-e2e";
 import { crearUsuario } from "./helpers/clientes";
 import { apagarTienda, encenderTienda } from "./helpers/encendido";
-import { credencialesPresentes } from "./helpers/entorno";
+import { credencialesPresentes, MARCA } from "./helpers/entorno";
 import { consultaPg, pedidoConToken } from "./helpers/pedido-confiable";
 import { asegurarConfig, limpiarTodo } from "./helpers/siembra";
 import { HAY_SESION_ADMIN } from "./helpers/panel-cobro";
 import { abrirDuena, ir } from "./helpers/simulacion";
+import { borrarCorreosPara, correosPara, esperarCorreo } from "./helpers/mailpit";
 
 test.describe.configure({ mode: "serial" });
 
@@ -249,6 +251,79 @@ test.describe("E2E · «Mi cuenta → Mensajes» con la tienda encendida", () =>
       });
     } finally {
       await duena.contexto.close();
+      await contexto.close();
+    }
+  });
+
+  // P5·T7 · 15.2-1, el correo: Ana no lee la respuesta; la prueba adelanta el aviso y le llega a Mailpit un solo
+  // «Saskesita te contestó», sin el texto, aunque la tienda mande tres. Su botón abre «Mi cuenta → Mensajes».
+  test("Ana no lee: le llega un solo «Saskesita te contestó», sin el texto, aunque la tienda mande tres (15.2-1)", async ({
+    browser,
+    request,
+  }) => {
+    test.skip(process.env.RESEND_API_KEY !== "", "Solo con RESEND_API_KEY= vacía en la orden: nunca sale un correo real.");
+    test.setTimeout(150_000);
+    const TIENDA = `${MARCA}-tienda-p5c@saskesita.test`;
+    const PREGUNTA = "¿Tienen la figura en rosa? (e2e P5)";
+    const RESPUESTAS = ["Sí la tenemos. (e2e P5)", "Te apartamos una. (e2e P5)", "Llega el lunes. (e2e P5)"];
+    await consultaPg(
+      `update public.configuracion
+          set valor = valor || jsonb_build_object('correos_tienda', jsonb_build_array($1::text))
+        where clave = 'avisos'`,
+      [TIENDA],
+    );
+    const ana = await crearUsuario();
+    await borrarCorreosPara(ana.email);
+    await borrarCorreosPara(TIENDA);
+    const contexto = await nuevoContexto(browser);
+    try {
+      const page = await contexto.newPage();
+      await entrarPorPantalla(page, ana.email, ana.password);
+      await page.goto("/cuenta/mensajes");
+      await escribirYEnviar(page, PREGUNTA);
+      const conversacionId = await conversacionDe({ clienteId: ana.clienteId! });
+      expect(conversacionId, "la conversación es de la cuenta").not.toBeNull();
+      conversaciones.push(conversacionId!);
+      // Ana deja la página: nadie lee lo que conteste la tienda.
+      await page.goto("about:blank");
+
+      await test.step("la tienda manda tres mensajes: un solo aviso a Ana, con sus 15 minutos", async () => {
+        for (const texto of RESPUESTAS) await contestarDesdeLaBase({ conversacionId: conversacionId!, texto });
+        const avisos = await consultaPg<{ espera: number }>(
+          `select extract(epoch from enviar_desde - now())::int as espera from public.avisos
+            where tipo = 'te_contestamos' and datos->>'conversacion_id' = $1`,
+          [conversacionId],
+        );
+        expect(avisos).toHaveLength(1);
+        expect(avisos[0].espera).toBeGreaterThan(800);
+      });
+
+      let href = "";
+      await test.step("al adelantarlo, a Mailpit le llega uno solo, sin el texto; y uno a la tienda, también sin él", async () => {
+        await adelantarAvisosChat(request, conversacionId!);
+        const texto = await esperarCorreo(ana.email, "Saskesita te contestó");
+        expect(texto).toContain(
+          "Tienes una respuesta de Saskesita. Por seguridad, el mensaje no viene en este correo: léelo en Mi cuenta → Mensajes.",
+        );
+        href = texto.match(/Leer la respuesta: (\S+)/)?.[1] ?? "";
+        expect(href).toMatch(/^https?:\/\/[^/\s]+\/cuenta\/mensajes$/);
+        for (const t of [PREGUNTA, ...RESPUESTAS]) expect(texto).not.toContain(t);
+        expect(texto).not.toMatch(/whatsapp|\/p\/skp_/i);
+        expect((await correosPara(ana.email)).filter((m) => m.Subject === "Saskesita te contestó")).toHaveLength(1);
+
+        const tienda = (await correosPara(TIENDA)).filter((m) => m.Subject.startsWith("Tienes un mensaje nuevo de "));
+        expect(tienda).toHaveLength(1);
+        const textoTienda = await esperarCorreo(TIENDA, tienda[0].Subject);
+        expect(textoTienda).toMatch(new RegExp(`Abrir en el panel: https?://[^/\\s]+/panel/mensajes/${conversacionId}`));
+        expect(textoTienda).not.toContain(PREGUNTA);
+      });
+
+      await test.step("el botón del correo abre «Mi cuenta → Mensajes» con las tres respuestas", async () => {
+        await page.goto(new URL(href).pathname);
+        const registro = seccionMensajes(page).getByRole("log");
+        for (const t of RESPUESTAS) await expect(registro.getByText(t)).toBeVisible();
+      });
+    } finally {
       await contexto.close();
     }
   });

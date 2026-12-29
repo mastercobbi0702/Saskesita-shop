@@ -13,16 +13,24 @@ import { test, expect } from "./fixtures";
 import { entrarPorPantalla, nuevoContexto } from "./helpers/acceso";
 import { axeDePagina } from "./helpers/axe";
 import { borrarFotosChatDePrueba, sembrarConversacion } from "./helpers/chat";
-import { adjuntarEnPanel, contestarEnPanel, escribeLaClienta, filaBandeja, mensajesPanel } from "./helpers/chat-e2e";
+import {
+  adelantarAvisosChat,
+  adjuntarEnPanel,
+  contestarEnPanel,
+  escribeLaClienta,
+  filaBandeja,
+  mensajesPanel,
+} from "./helpers/chat-e2e";
 import { crearAdmin, crearUsuario, type UsuarioPrueba } from "./helpers/clientes";
 import { apagarTienda, encenderTienda } from "./helpers/encendido";
-import { credencialesPresentes } from "./helpers/entorno";
+import { credencialesPresentes, MARCA } from "./helpers/entorno";
 import { imagenDeRuido } from "./helpers/imagenes";
 import { ESTADO_SESION, HAY_SESION_ADMIN } from "./helpers/panel-cobro";
 import { consultaPg, pedidoConToken, type PedidoConToken } from "./helpers/pedido-confiable";
 import { esperarRecarga } from "./helpers/recarga-panel";
 import { asegurarConfig, limpiarTodo } from "./helpers/siembra";
 import { ir } from "./helpers/simulacion";
+import { borrarCorreosPara, correosPara, textoDe } from "./helpers/mailpit";
 
 test.describe.configure({ mode: "serial" });
 // El panel con la sesión de la administradora compartida (sin enrolar factores, R14).
@@ -399,5 +407,58 @@ test.describe("E2E · el chat en el panel con la tienda encendida", () => {
       await ir(page, "/panel");
       await expect(menu(page).getByRole("link", { name: nombre(ahora), exact: true })).toBeVisible({ timeout: 3_000 });
     }).toPass({ timeout: 45_000 });
+  });
+
+  // P5·T7 · 15.2-3: si la tienda abre la conversación antes de 15 minutos, el aviso se descarta al tomarlo
+  // (la premisa, diseño 9) y no sale el correo; el de la conversación que nadie abrió sí sale.
+  test("9. Abrir antes de 15 minutos evita el correo a la tienda; el de la que nadie abrió sí sale", async ({
+    page,
+    request,
+  }) => {
+    test.skip(process.env.RESEND_API_KEY !== "", "Solo con RESEND_API_KEY= vacía en la orden: nunca sale un correo real.");
+    test.setTimeout(150_000);
+    const TIENDA = `${MARCA}-tienda-p5p@saskesita.test`;
+    await consultaPg(
+      `update public.configuracion
+          set valor = valor || jsonb_build_object('correos_tienda', jsonb_build_array($1::text))
+        where clave = 'avisos'`,
+      [TIENDA],
+    );
+    await borrarCorreosPara(TIENDA);
+    const abierta = await pedidoConToken();
+    const cerrada = await pedidoConToken();
+    const convAbierta = await sembrarConversacion({ pedidoId: abierta.id });
+    const convCerrada = await sembrarConversacion({ pedidoId: cerrada.id });
+    conversaciones.push(convAbierta, convCerrada);
+    await escribeLaClienta({ conversacionId: convAbierta, texto: "¿Me cambian la dirección? (e2e P5)" });
+    await escribeLaClienta({ conversacionId: convCerrada, texto: "¿Puedo pagar mañana? (e2e P5)" });
+
+    await test.step("la dueña abre una antes de los 15 minutos: queda leída", async () => {
+      await ir(page, `/panel/mensajes/${convAbierta}`);
+      await expect(mensajesPanel(page).getByText("¿Me cambian la dirección? (e2e P5)")).toBeVisible();
+      await expect.poll(async () => (await marcas(convAbierta)).sin_leer, { timeout: 15_000 }).toBe(false);
+    });
+
+    await test.step("al adelantar su aviso, el trabajador lo descarta con 'premisa' y no sale nada", async () => {
+      await adelantarAvisosChat(request, convAbierta);
+      const filasAviso = await consultaPg<{ enviado: boolean; descartado: boolean; ultimo_error: string | null }>(
+        `select enviado_en is not null as enviado, descartado_en is not null as descartado, ultimo_error
+           from public.avisos where tipo = 'tienda_mensaje_nuevo' and datos->>'conversacion_id' = $1`,
+        [convAbierta],
+      );
+      expect(filasAviso).toEqual([{ enviado: false, descartado: true, ultimo_error: "premisa" }]);
+      expect(await correosPara(TIENDA)).toEqual([]);
+    });
+
+    await test.step("la que nadie abrió sí manda «Tienes un mensaje nuevo…», sin el texto", async () => {
+      await adelantarAvisosChat(request, convCerrada);
+      await expect.poll(async () => (await correosPara(TIENDA)).length, { timeout: 15_000 }).toBe(1);
+      const [correo] = await correosPara(TIENDA);
+      expect(correo.Subject).toMatch(new RegExp(`^Tienes un mensaje nuevo de .+ \\(pedido ${cerrada.numero}\\)$`));
+      const texto = await textoDe(correo.ID);
+      expect(texto).toMatch(new RegExp(`Abrir en el panel: https?://[^/\\s]+/panel/mensajes/${convCerrada}`));
+      expect(texto).not.toContain("¿Puedo pagar mañana? (e2e P5)");
+      expect(texto).not.toContain(abierta.numero);
+    });
   });
 });

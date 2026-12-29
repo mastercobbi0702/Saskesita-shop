@@ -10,12 +10,19 @@ import "./helpers/setup-ws";
 import AxeBuilder from "@axe-core/playwright";
 import { test, expect } from "./fixtures";
 import { nuevoContexto } from "./helpers/acceso";
-import { contestarDesdeLaBase, conversacionDe, escribirYEnviar, seccionMensajes } from "./helpers/chat-e2e";
+import {
+  adelantarAvisosChat,
+  contestarDesdeLaBase,
+  conversacionDe,
+  escribirYEnviar,
+  seccionMensajes,
+} from "./helpers/chat-e2e";
 import { crearUsuario } from "./helpers/clientes";
 import { apagarTienda, encenderTienda } from "./helpers/encendido";
-import { credencialesPresentes } from "./helpers/entorno";
+import { credencialesPresentes, MARCA } from "./helpers/entorno";
 import { consultaPg, pedidoConToken, tokenDe } from "./helpers/pedido-confiable";
 import { asegurarConfig, limpiarTodo } from "./helpers/siembra";
+import { borrarCorreosPara, correosPara, esperarCorreo, textoDe } from "./helpers/mailpit";
 
 test.describe.configure({ mode: "serial" });
 
@@ -127,5 +134,70 @@ test.describe("E2E · mensajes de la invitada en «Mi pedido» con la tienda enc
     await expect(seccion.getByRole("textbox", { name: "Tu mensaje" })).toHaveCount(0);
     expect(await conversacionDe({ pedidoId: p.id })).toBeNull();
     await contexto.close();
+  });
+
+  // P5·T7 · 15.2-2, el correo: con «Saskesita te contestó», el botón la lleva por su enlace propio a «Mi pedido»,
+  // en #mensajes (el navegador conserva el ancla al seguir el 303 de /p/<token>, diseño 9).
+  test("con el correo «Saskesita te contestó», el botón la lleva a #mensajes de su pedido (15.2-2)", async ({
+    browser,
+    request,
+  }) => {
+    test.skip(process.env.RESEND_API_KEY !== "", "Solo con RESEND_API_KEY= vacía en la orden: nunca sale un correo real.");
+    test.setTimeout(150_000);
+    const TIENDA = `${MARCA}-tienda-p5i@saskesita.test`;
+    const PREGUNTA = "¿Ya salió mi pedido? (e2e P5)";
+    const RESPUESTA = "Sale hoy por Estafeta. (e2e P5)";
+    await consultaPg(
+      `update public.configuracion
+          set valor = valor || jsonb_build_object('correos_tienda', jsonb_build_array($1::text))
+        where clave = 'avisos'`,
+      [TIENDA],
+    );
+    const p = await pedidoConToken();
+    await borrarCorreosPara(p.email);
+    await borrarCorreosPara(TIENDA);
+    const contexto = await nuevoContexto(browser);
+    const otro = await nuevoContexto(browser);
+    try {
+      const page = await contexto.newPage();
+      await page.goto(`/p/${p.token}`);
+      await expect(page).toHaveURL(new RegExp(`/pedido/${p.numero}$`));
+      await escribirYEnviar(page, PREGUNTA);
+      const conversacionId = await conversacionDe({ pedidoId: p.id });
+      expect(conversacionId, "la conversación es del pedido").not.toBeNull();
+      await page.goto("about:blank");
+      await contestarDesdeLaBase({ conversacionId: conversacionId!, texto: RESPUESTA });
+
+      await adelantarAvisosChat(request, conversacionId!);
+      const texto = await esperarCorreo(p.email, "Saskesita te contestó");
+      expect(texto).toContain(
+        `Tienes una respuesta de Saskesita sobre tu pedido ${p.numero}. Por seguridad, el mensaje no viene en este correo: léelo en «Mi pedido».`,
+      );
+      expect(texto).not.toContain(RESPUESTA);
+      expect(texto).not.toContain(PREGUNTA);
+      expect(texto).not.toMatch(/whatsapp|Ver mi pedido/i);
+      expect((await correosPara(p.email)).filter((m) => m.Subject === "Saskesita te contestó")).toHaveLength(1);
+      const href = texto.match(/Leer la respuesta: (\S+)/)?.[1] ?? "";
+      expect(href).toMatch(/^https?:\/\/[^/\s]+\/p\/skp_[A-Za-z0-9_-]+#mensajes$/);
+
+      // A la tienda, su aviso con el número del pedido y el botón al panel, sin el texto.
+      const tienda = (await correosPara(TIENDA)).filter((m) => m.Subject.endsWith(`(pedido ${p.numero})`));
+      expect(tienda).toHaveLength(1);
+      const textoTienda = await textoDe(tienda[0].ID);
+      expect(textoTienda).toContain(`/panel/mensajes/${conversacionId}`);
+      expect(textoTienda).not.toContain(PREGUNTA);
+
+      // El botón, en otro navegador (como al abrir el correo en el celular).
+      const u = new URL(href);
+      const pagina = await otro.newPage();
+      await pagina.goto(`${u.pathname}${u.hash}`);
+      await expect(pagina).toHaveURL(new RegExp(`/pedido/${p.numero}#mensajes$`));
+      const seccion = seccionMensajes(pagina);
+      await expect(seccion).toBeInViewport();
+      await expect(seccion.getByRole("log").getByText(RESPUESTA)).toBeVisible();
+    } finally {
+      await otro.close();
+      await contexto.close();
+    }
   });
 });

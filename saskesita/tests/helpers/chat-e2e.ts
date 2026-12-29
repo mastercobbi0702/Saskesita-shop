@@ -2,7 +2,7 @@
  * Ayudantes de Playwright para el chat (contrato 5.12). P3·T6 crea los de la clienta; P4·T10 y P5·T7
  * agregan los suyos al final.
  */
-import { expect, type Locator, type Page } from "@playwright/test";
+import { expect, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import { consultaPg } from "./pedido-confiable";
 
 // P3·T6
@@ -97,4 +97,44 @@ export async function escribeLaClienta(o: {
   );
   if (!f.r.ok) throw new Error(`escribeLaClienta: ${f.r.error}`);
   return Number(f.r.mensaje_id);
+}
+
+// P5·T7
+/**
+ * Pone `enviar_desde` en el pasado a los avisos pendientes de esa conversación, quita la pausa de la bandeja
+ * (como abrirBandejaDe), llama POST /api/avisos/procesar con `Bearer ${process.env.CRON_SECRET}` hasta que no
+ * quede ninguno pendiente de ella (cinco vueltas como máximo) y vuelve a pausar (como cerrarBandeja).
+ */
+export async function adelantarAvisosChat(request: APIRequestContext, conversacionId: string): Promise<void> {
+  const PENDIENTE = "enviado_en is null and descartado_en is null";
+  // Los de otras conversaciones que ya podían salir se apartan, como descartarAjenos de
+  // correos-bandeja.encendido.spec.ts: la ruta toma 20 por vuelta y por id, y sin esto los de esta
+  // conversación podrían no entrar.
+  await consultaPg(
+    `update public.avisos set descartado_en = now(), ultimo_error = 'e2e_chat'
+      where ${PENDIENTE} and enviar_desde <= now() and coalesce(datos->>'conversacion_id', '') <> $1`,
+    [conversacionId],
+  );
+  await consultaPg(
+    `update public.avisos set enviar_desde = now() - interval '1 minute'
+      where ${PENDIENTE} and datos->>'conversacion_id' = $1`,
+    [conversacionId],
+  );
+  await consultaPg(`update public.configuracion set valor = valor || '{"pausado": false}'::jsonb where clave = 'avisos'`);
+  try {
+    for (let vuelta = 1; vuelta <= 5; vuelta++) {
+      const r = await request.post("/api/avisos/procesar", {
+        headers: { authorization: `Bearer ${process.env.CRON_SECRET}` },
+      });
+      expect(r.status(), await r.text()).toBe(200);
+      const [{ quedan }] = await consultaPg<{ quedan: number }>(
+        `select count(*)::int as quedan from public.avisos where ${PENDIENTE} and datos->>'conversacion_id' = $1`,
+        [conversacionId],
+      );
+      if (quedan === 0) return;
+    }
+    throw new Error(`adelantarAvisosChat: después de 5 vueltas siguen avisos pendientes de ${conversacionId}`);
+  } finally {
+    await consultaPg(`update public.configuracion set valor = valor || '{"pausado": true}'::jsonb where clave = 'avisos'`);
+  }
 }
