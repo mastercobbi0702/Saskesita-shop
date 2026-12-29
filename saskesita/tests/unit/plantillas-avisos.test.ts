@@ -6,7 +6,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { componer, fechaHora, PlantillaIncompleta, type Render } from "@/lib/avisos/plantillas/componer";
+import { componer, fechaHora, PlantillaIncompleta, type Contenido, type Contexto, type Render } from "@/lib/avisos/plantillas/componer";
 import { pesos } from "@/lib/formato";
 import { ETIQUETA_CANCELACION_PANEL, ETIQUETA_CANCELACION_PREVENTA } from "@/lib/avisos/cancelacion-panel";
 import { PLANTILLAS, TIPOS_AVISO } from "@/lib/avisos/plantillas";
@@ -1501,5 +1501,97 @@ describe("B7-ter T2 · la forma de pago, con las mismas etiquetas en el correo y
       const texto = readFileSync(archivo, "utf8");
       expect(texto, archivo).not.toMatch(/"Transferencia manual"|"SPEI automático"|"Contra entrega"/);
     }
+  });
+});
+
+// P5·T1 (diseño 9 y 13.3; contrato 5.11): con enlace privado, `botonChat` cambia el botón y lo lleva
+// a la conversación del pedido: la invitada, a `<enlace>#mensajes`; con `con_cuenta`, a «Mi cuenta →
+// Mensajes» con su pedido. Para la tienda y sin enlace nada cambia, y el pie de la clienta se queda.
+describe("componer · botonChat y con_cuenta (0053, P5·T1)", () => {
+  const clienta: Contexto = { enlace: ENLACE, sitio: SITIO, paraTienda: false };
+  const contenido = (extra: Partial<Contenido> = {}): Contenido => ({
+    asunto: "Asunto",
+    titulo: "Título",
+    parrafos: ["Un párrafo."],
+    ...extra,
+  });
+  const r = renderCompleto({ tipo: "pago_verificado" });
+  const PIE_WA = `WhatsApp: https://wa.me/527443370833?text=${encodeURIComponent("Hola, te escribo por mi pedido SK-01023")}`;
+
+  it("con botonChat y enlace, el botón dice botonChat y abre <enlace>#mensajes", () => {
+    const { html, texto } = componer(contenido({ botonChat: "Escribir un mensaje" }), r, clienta);
+    expect(texto).toContain(`Escribir un mensaje: ${ENLACE}#mensajes`);
+    expect(html).toContain(`href="${ENLACE}#mensajes"`);
+    expect(html).toContain(">Escribir un mensaje</a>");
+    expect(texto).not.toContain("Ver mi pedido");
+  });
+
+  it("con con_cuenta, el botón abre /cuenta/mensajes?pedido=… y el correo no trae /p/", () => {
+    const { html, texto } = componer(contenido({ botonChat: "Escribir un mensaje" }), { ...r, con_cuenta: true }, clienta);
+    expect(texto).toContain(`Escribir un mensaje: ${SITIO}/cuenta/mensajes?pedido=SK-01023`);
+    expect(html).toContain(`href="${SITIO}/cuenta/mensajes?pedido=SK-01023"`);
+    expect(html).not.toContain("/p/");
+    expect(texto).not.toContain("/p/");
+  });
+
+  it("el número del pedido va codificado en el enlace de la cuenta", () => {
+    const raro = { ...r, con_cuenta: true, pedido: { ...r.pedido!, numero: "SK 01&23" } };
+    const { texto } = componer(contenido({ botonChat: "Escribir un mensaje" }), raro, clienta);
+    expect(texto).toContain(`Escribir un mensaje: ${SITIO}/cuenta/mensajes?pedido=SK%2001%2623`);
+  });
+
+  it("con con_cuenta en falso, o sin la llave (los renders de antes de la 0053), va a #mensajes", () => {
+    for (const render of [{ ...r, con_cuenta: false }, r]) {
+      const { texto } = componer(contenido({ botonChat: "Escribir un mensaje" }), render, clienta);
+      expect(texto).toContain(`Escribir un mensaje: ${ENLACE}#mensajes`);
+    }
+  });
+
+  it("sin botonChat sigue «Ver mi pedido», aunque el pedido sea de una cuenta", () => {
+    for (const render of [r, { ...r, con_cuenta: true }]) {
+      const { texto } = componer(contenido(), render, clienta);
+      expect(texto).toContain(`Ver mi pedido: ${ENLACE}`);
+      expect(texto).not.toContain("#mensajes");
+      expect(texto).not.toContain("/cuenta/mensajes");
+    }
+  });
+
+  it("con botonChat pero sin pedido (sin número), sigue «Ver mi pedido»", () => {
+    const { texto } = componer(contenido({ botonChat: "Escribir un mensaje" }), { ...r, pedido: null }, clienta);
+    expect(texto).toContain(`Ver mi pedido: ${ENLACE}`);
+    expect(texto).not.toContain("Escribir un mensaje");
+  });
+
+  const SIN_ENLACE: [string, Contexto, Partial<Contenido>][] = [
+    ["a la tienda, con ruta", { enlace: null, sitio: SITIO, paraTienda: true }, { ruta: "/panel/pedidos/1" }],
+    ["a la tienda, sin ruta", { enlace: null, sitio: SITIO, paraTienda: true }, {}],
+    [
+      "a la clienta sin enlace, con ruta y botón",
+      { enlace: null, sitio: SITIO, paraTienda: false },
+      { ruta: "/cuenta/mensajes", boton: "Leer la respuesta" },
+    ],
+    ["a la clienta sin enlace ni ruta", { enlace: null, sitio: SITIO, paraTienda: false }, {}],
+  ];
+  for (const [caso, ctx, extra] of SIN_ENLACE) {
+    it(`${caso}: botonChat no cambia nada`, () => {
+      for (const render of [r, { ...r, con_cuenta: true }]) {
+        expect(componer(contenido({ ...extra, botonChat: "Escribir un mensaje" }), render, ctx)).toEqual(
+          componer(contenido(extra), render, ctx),
+        );
+      }
+    });
+  }
+
+  it("el pie de la clienta conserva su WhatsApp, también con botonChat", () => {
+    expect(componer(contenido(), r, clienta).texto).toContain(PIE_WA);
+    expect(componer(contenido({ botonChat: "Escribir un mensaje" }), r, clienta).texto).toContain(PIE_WA);
+  });
+
+  it("sin WhatsApp de la tienda (como en los dos correos del chat) el pie no lo nombra", () => {
+    const sinWa = { ...r, tienda: { ...r.tienda, whatsapp: null } };
+    const { html, texto } = componer(contenido({ botonChat: "Leer la respuesta" }), sinWa, clienta);
+    expect(texto).not.toContain("WhatsApp");
+    expect(html).not.toContain("wa.me");
+    expect(texto).toContain("Te vende Titular Ejemplo");
   });
 });
