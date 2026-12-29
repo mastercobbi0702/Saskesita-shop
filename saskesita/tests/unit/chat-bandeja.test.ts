@@ -3,19 +3,22 @@
  * página /panel/mensajes. La página se revisa como árbol: sin renderer, los componentes hijos no corren
  * (`buscar` y `texto` del arnés). La sesión, la lectura, Link y Paginacion son dobles.
  */
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { FilaBandeja } from "@/lib/chat/tipos";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ConversacionPanel, FilaBandeja } from "@/lib/chat/tipos";
 import { fechaHoraPanel } from "@/lib/comprobantes/revision";
-import { buscar, texto } from "./_arnes-react";
+import { buscar, esperar, montar, pulsar, reiniciar, texto } from "./_arnes-react";
 
 const m = vi.hoisted(() => ({
   requiereRol: vi.fn(),
   leerBandeja: vi.fn(),
+  leerConversacionPanel: vi.fn(),
+  obtenerConfigCheckout: vi.fn(),
+  Conversacion: vi.fn((_p: unknown) => null),
   Paginacion: vi.fn((_p: unknown) => null),
   Link: vi.fn((_p: unknown) => null),
 }));
 vi.mock("@/lib/auth/roles", () => ({ requiereRol: m.requiereRol }));
-vi.mock("@/lib/chat/leer", () => ({ leerBandeja: m.leerBandeja }));
+vi.mock("@/lib/chat/leer", () => ({ leerBandeja: m.leerBandeja, leerConversacionPanel: m.leerConversacionPanel }));
 vi.mock("@/components/ui/Paginacion", () => ({ default: m.Paginacion }));
 vi.mock("next/link", () => ({ default: m.Link }));
 
@@ -27,6 +30,7 @@ import {
   hrefBandeja,
   nombreFila,
   POR_PAGINA_BANDEJA,
+  textoResuelta,
   textoFotos,
   textoUltimo,
   textoVacio,
@@ -201,5 +205,192 @@ describe("la página /panel/mensajes (P4·T5)", () => {
       basePath: "/panel/mensajes",
       parametros: { filtro: "resueltas", q: "ana" },
     });
+  });
+});
+
+// P4·T6 · La conversación del panel (diseño 5.4). Los vi.mock se izan: el arnés de hooks para «Marcar como
+// resuelta», la acción, el diálogo, la configuración, Conversacion (de P3) y notFound.
+vi.mock("react", async (o) => ({ ...(await o<typeof import("react")>()), ...(await import("./_arnes-react")).hooks }));
+const chat = vi.hoisted(() => ({
+  resolverConversacionAction: vi.fn(
+    async (_id: string) => ({ ok: true, datos: null }) as { ok: boolean; codigo?: string; error?: string },
+  ),
+}));
+vi.mock("@/lib/datos/acciones-chat-panel", () => chat);
+vi.mock("@/app/panel/_componentes/confirmacion", () => ({ pedirConfirmacion: vi.fn(async () => true) }));
+vi.mock("@/lib/datos/config-publica", () => ({ obtenerConfigCheckout: m.obtenerConfigCheckout }));
+vi.mock("@/components/chat/Conversacion", () => ({ Conversacion: m.Conversacion }));
+vi.mock("next/navigation", () => ({
+  notFound: vi.fn(() => {
+    throw new Error("NOT_FOUND");
+  }),
+}));
+
+const { default: PaginaConversacion } = await import("@/app/panel/mensajes/[id]/page");
+const { Resolver } = await import("@/app/panel/mensajes/[id]/_componentes/resolver");
+const { MensajesAccion } = await import("@/app/panel/_componentes/accion-panel");
+const { vistaDePanel } = await import("@/lib/chat/vista");
+
+describe("la conversación del panel y «Marcar como resuelta» (P4·T6)", () => {
+  const CONV = "11111111-1111-4111-8111-111111111111";
+  const P1 = "33333333-3333-4333-8333-333333333333";
+  const P2 = "44444444-4444-4444-8444-444444444444";
+  const CLIENTA = "77777777-7777-4777-8777-777777777777";
+  const conversacion = (
+    extra: Partial<ConversacionPanel["conversacion"]> = {},
+    clienta: Partial<ConversacionPanel["clienta"]> = {},
+  ): ConversacionPanel => ({
+    conversacion: {
+      id: CONV,
+      estado: "abierta",
+      resuelta_en: null,
+      resuelta_por_nombre: null,
+      creada_en: "2026-12-20T16:00:00Z",
+      ultimo_mensaje_en: "2026-12-24T16:05:00Z",
+      ultimo_autor: "clienta",
+      esperando_desde: "2026-12-24T16:05:00Z",
+      sin_leer: true,
+      tienda_leyo_hasta: 0,
+      fotos_usadas: 0,
+      ...extra,
+    },
+    clienta: {
+      nombre: "Ana López",
+      email: "ana@saskesita.test",
+      telefono: "744 123 4567",
+      cliente_id: CLIENTA,
+      invitada: false,
+      ...clienta,
+    },
+    pedidos: [
+      { id: P1, numero: "SK-01023", estado: "pagado", creado_en: "2026-12-20T16:00:00Z" },
+      { id: P2, numero: "SK-01030", estado: "enviado", creado_en: "2026-12-10T16:00:00Z" },
+    ],
+    mensajes: [
+      {
+        id: 1,
+        autor: "clienta",
+        personal_nombre: null,
+        texto: "Hola",
+        creado_en: "2026-12-24T16:05:00Z",
+        pedido_id: null,
+        pedido_numero: null,
+        fotos: [],
+      },
+    ],
+    hay_anteriores: false,
+  });
+  const abrir = (sp: { pedido?: string } = {}) =>
+    PaginaConversacion({ params: Promise.resolve({ id: CONV }), searchParams: Promise.resolve(sp) }) as Promise<unknown>;
+  const propsConversacion = (arbol: unknown) =>
+    (buscar(arbol, (n) => n.type === m.Conversacion)[0] as Nodo).props as Record<string, unknown>;
+  const hayResolver = (arbol: unknown) => buscar(arbol, (n) => n.type === Resolver).length > 0;
+  const recarga = vi.fn();
+
+  beforeEach(() => {
+    reiniciar();
+    recarga.mockClear();
+    chat.resolverConversacionAction.mockClear();
+    vi.stubGlobal("window", { location: { reload: recarga, pathname: "/panel/mensajes" } });
+    m.requiereRol.mockResolvedValue({ activo: true, rol: "administradora", nombre: "Luz" });
+    m.leerConversacionPanel.mockResolvedValue(conversacion());
+    m.obtenerConfigCheckout.mockResolvedValue({ pedidoConfiableActivo: true });
+  });
+  afterEach(async () => {
+    await esperar();
+    vi.unstubAllGlobals();
+  });
+
+  it("es de la administradora y la auxiliar; si no se puede leer, notFound", async () => {
+    m.leerConversacionPanel.mockResolvedValue(null);
+    await expect(abrir()).rejects.toThrow("NOT_FOUND");
+    expect(m.requiereRol).toHaveBeenCalledWith(["administradora", "auxiliar"]);
+    expect(m.leerConversacionPanel).toHaveBeenCalledWith(CONV);
+  });
+
+  it("le pasa a Conversacion la clave del panel, la vista, sus pedidos y el ?pedido= solo si es suyo (D19)", async () => {
+    expect(propsConversacion(await abrir({ pedido: P2 }))).toEqual({
+      clave: { lado: "panel", conversacionId: CONV },
+      inicial: vistaDePanel(conversacion()),
+      pedidos: [
+        { valor: P1, etiqueta: "SK-01023" },
+        { valor: P2, etiqueta: "SK-01030" },
+      ],
+      pedidoInicial: P2,
+      apagada: false,
+    });
+    expect(propsConversacion(await abrir({ pedido: "55555555-5555-4555-8555-555555555555" })).pedidoInicial).toBeNull();
+    expect(propsConversacion(await abrir()).pedidoInicial).toBeNull();
+  });
+
+  it("con la tienda apagada, Conversacion va con apagada y «Marcar como resuelta» sigue", async () => {
+    m.obtenerConfigCheckout.mockResolvedValue({ pedidoConfiableActivo: false });
+    const arbol = await abrir();
+    expect(propsConversacion(arbol).apagada).toBe(true);
+    expect(hayResolver(arbol)).toBe(true);
+  });
+
+  it("al lado: sus datos, «Con cuenta», sus pedidos con enlace y «Ver ficha» solo para la administradora", async () => {
+    let arbol = await abrir();
+    for (const t of ["Ana López", "ana@saskesita.test", "744 123 4567", "Con cuenta", "Sus pedidos"]) {
+      expect(texto(arbol), t).toContain(t);
+    }
+    expect(enlace(arbol, `/panel/pedidos/${P1}`)).toBeDefined();
+    expect(texto(enlace(arbol, `/panel/pedidos/${P2}`))).toBe("SK-01030");
+    expect(texto(enlace(arbol, `/panel/clientes/${CLIENTA}`))).toBe("Ver ficha");
+    expect(texto(enlace(arbol, "/panel/mensajes"))).toBe("← Volver a Mensajes");
+
+    m.requiereRol.mockResolvedValue({ activo: true, rol: "auxiliar", nombre: "Mar" });
+    arbol = await abrir();
+    expect(enlace(arbol, `/panel/clientes/${CLIENTA}`)).toBeUndefined();
+    expect(texto(arbol)).toContain("ana@saskesita.test");
+
+    m.requiereRol.mockResolvedValue({ activo: true, rol: "administradora", nombre: "Luz" });
+    m.leerConversacionPanel.mockResolvedValue(conversacion({}, { nombre: null, cliente_id: null, invitada: true }));
+    arbol = await abrir();
+    expect(texto(arbol)).toContain("Invitada");
+    expect(texto(arbol)).not.toContain("Con cuenta");
+    expect(buscar(arbol, (n) => n.type === m.Link && texto(n) === "Ver ficha")).toEqual([]);
+  });
+
+  it("una resuelta dice cuándo y quién, sin el botón", async () => {
+    m.leerConversacionPanel.mockResolvedValue(
+      conversacion({ estado: "resuelta", resuelta_en: "2026-12-24T16:15:00Z", resuelta_por_nombre: "Luz", esperando_desde: null }),
+    );
+    const arbol = await abrir();
+    expect(texto(arbol)).toContain("Resuelta el 24/12 a las 10:15 por Luz");
+    expect(hayResolver(arbol)).toBe(false);
+  });
+
+  it("textoResuelta: en hora del Centro; sin nombre, sin «por»", () => {
+    expect(textoResuelta({ resuelta_en: "2026-12-24T16:15:00Z", resuelta_por_nombre: "Luz" })).toBe(
+      "Resuelta el 24/12 a las 10:15 por Luz",
+    );
+    expect(textoResuelta({ resuelta_en: "2026-01-05T08:05:00Z", resuelta_por_nombre: null })).toBe(
+      "Resuelta el 05/01 a las 02:05",
+    );
+    expect(textoResuelta({ resuelta_en: null, resuelta_por_nombre: null })).toBe("Resuelta");
+  });
+
+  it("«Marcar como resuelta» corre la acción y recarga (G23)", async () => {
+    const a = montar(Resolver, { conversacionId: CONV });
+    pulsar(a, "Marcar como resuelta");
+    await esperar();
+    expect(chat.resolverConversacionAction).toHaveBeenCalledWith(CONV);
+    expect(recarga).toHaveBeenCalledTimes(1);
+  });
+
+  it("si falla, dice por qué y no recarga", async () => {
+    chat.resolverConversacionAction.mockResolvedValueOnce({
+      ok: false,
+      codigo: "CHAT_NO_EXISTE",
+      error: "Esa conversación ya no existe. Recarga la página.",
+    });
+    pulsar(montar(Resolver, { conversacionId: CONV }), "Marcar como resuelta");
+    await esperar();
+    const a = montar(Resolver, { conversacionId: CONV });
+    const [mensajes] = buscar(a, (n) => n.type === MensajesAccion) as Nodo[];
+    expect(mensajes.props?.error).toBe("Esa conversación ya no existe. Recarga la página.");
+    expect(recarga).not.toHaveBeenCalled();
   });
 });

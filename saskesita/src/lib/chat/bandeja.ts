@@ -1,6 +1,7 @@
 import { fechaHoraPanel } from "@/lib/comprobantes/revision";
 import { antiguedad } from "@/lib/hoy/tareas";
-import type { FilaBandeja, FiltroBandeja } from "./tipos";
+import { formatearInstante } from "@/lib/fechas";
+import type { ConversacionPanel, FilaBandeja, FiltroBandeja } from "./tipos";
 
 /**
  * La bandeja de /panel/mensajes (diseño 5.3; contrato 5.9, «Del panel»): lo que no es componente. Puro: lo
@@ -63,4 +64,14 @@ export function textoVacio(filtro: FiltroBandeja, q: string | null): string {
   if (filtro === "sin_contestar") return "No hay mensajes sin contestar.";
   if (filtro === "resueltas") return "No hay conversaciones resueltas.";
   return "Todavía no hay mensajes.";
+}
+
+/** «Resuelta el 24/12 a las 10:15 por Luz», en hora del Centro (diseño 5.4). Sin nombre, sin «por …». */
+export function textoResuelta(
+  c: Pick<ConversacionPanel["conversacion"], "resuelta_en" | "resuelta_por_nombre">,
+): string {
+  if (!c.resuelta_en) return "Resuelta";
+  const dia = formatearInstante(c.resuelta_en, { day: "2-digit", month: "2-digit" });
+  const hora = formatearInstante(c.resuelta_en, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  return `Resuelta el ${dia} a las ${hora}${c.resuelta_por_nombre ? ` por ${c.resuelta_por_nombre}` : ""}`;
 }
