@@ -329,3 +329,31 @@ describe.skipIf(!HAY_DB)("RLS · chat (0053): las nueve del personal y las inter
     }
   }, 60_000);
 });
+
+describe.skipIf(!HAY_DB)("RLS · chat (0053): fotos_mensajes_por_borrar (P2·T1)", () => {
+  let jefa: UsuarioPrueba;
+  let ana: UsuarioPrueba;
+
+  beforeAll(async () => {
+    [jefa, ana] = await Promise.all([crearAdmin(), crearUsuario()]);
+  }, 120_000);
+
+  afterAll(async () => {
+    await limpiarTodo();
+  }, 120_000);
+
+  it("solo el service role la ejecuta: ni anon, ni una clienta con sesión, ni la administradora", async () => {
+    for (const [quien, sb] of [
+      ["anon", anonimo()],
+      ["clienta", ana.sb],
+      ["administradora", jefa.sb],
+    ] as const) {
+      const { data, error } = await sb.rpc("fotos_mensajes_por_borrar", { p_tope: 10 });
+      expect(error?.message ?? "", quien).toMatch(/permission denied for function fotos_mensajes_por_borrar/);
+      expect(data, quien).toBeNull();
+    }
+    const { data, error } = await admin().rpc("fotos_mensajes_por_borrar", { p_tope: 1_000_000 });
+    expect(error).toBeNull();
+    expect(data).toEqual({ rutas: expect.any(Array), alerta: null });
+  });
+});

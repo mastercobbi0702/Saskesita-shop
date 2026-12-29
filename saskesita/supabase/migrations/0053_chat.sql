@@ -1264,6 +1264,41 @@ grant execute on function public.mensajes_de_pedido_panel(uuid, integer) to auth
 comment on function public.mensajes_de_pedido_panel(uuid, integer) is
   '0053: los últimos mensajes sobre un pedido para su ficha del panel: de cuenta, los marcados; de invitada, todos.';
 
+-- ── §6 · fotos_mensajes_por_borrar
+-- Los archivos del depósito mensajes sin fila en mensajes_fotos y con más de 24 h. Los borra el
+-- cron diario de Vercel con la API de Storage (diseño 12): un objeto no se borra con SQL. Gemela de
+-- subidas_huerfanas (0036:4448-4476): con más del tope no regresa ninguno y alerta (D28).
+create or replace function public.fotos_mensajes_por_borrar(p_tope integer default 1000)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_rutas text[];
+begin
+  perform public._solo_servidor();
+  select coalesce(array_agg(o.name order by o.name), '{}')
+    into v_rutas
+    from storage.objects o
+   where o.bucket_id = 'mensajes'
+     and o.created_at < now() - interval '24 hours'
+     and not exists (select 1 from public.mensajes_fotos f where f.ruta = o.name);
+  if cardinality(v_rutas) > coalesce(p_tope, 1000) then
+    return jsonb_build_object(
+      'rutas', '[]'::jsonb,
+      'alerta', format('Hay %s fotos de mensajes sin fila en mensajes/ (tope %s): revísalas antes de borrar.',
+                       cardinality(v_rutas), coalesce(p_tope, 1000)));
+  end if;
+  return jsonb_build_object('rutas', to_jsonb(v_rutas), 'alerta', null);
+end;
+$$;
+revoke all on function public.fotos_mensajes_por_borrar(integer) from public, anon, authenticated, service_role;
+grant execute on function public.fotos_mensajes_por_borrar(integer) to service_role;
+comment on function public.fotos_mensajes_por_borrar(integer) is
+  '0053: las rutas del depósito mensajes sin fila en mensajes_fotos y con más de 24 h, para que el cron las borre con la API de Storage; con más del tope, ninguna y una alerta.';
+
 -- ── Cierre
 notify pgrst, 'reload schema';
 

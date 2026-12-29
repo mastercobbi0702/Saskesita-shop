@@ -3302,6 +3302,10 @@ export type Database = {
         }
         Returns: Json
       }
+      fotos_mensajes_por_borrar: {
+        Args: { p_tope?: number }
+        Returns: Json
+      }
       iniciar_plazo_liquidacion: { Args: { p_pago_id: string }; Returns: Json }
       liberar_reservas_vencidas: { Args: never; Returns: number }
       mantenimiento_diario: { Args: never; Returns: Json }
