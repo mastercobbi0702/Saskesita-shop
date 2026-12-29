@@ -601,6 +601,7 @@ Dos tipos nuevos en `TIPOS_AVISO` (`src/lib/avisos/plantillas/index.ts:11-31`; h
 | Mensajes de la clienta | base: `consumir_rate_limit('chat:' \|\| conversacion_id, 20, 600)` (última versión: `0029_rate_limit_autopurga.sql:12-43`) | 20 cada 10 min por conversación | `CHAT_ESPERA` |
 | Envíos desde una conexión | acción: `limitePorIp("chat", 40, 600)` (`src/lib/seguridad/rate-limit.ts:85-100`), falla cerrado | 40 cada 10 min por IP | `CHAT_ESPERA` |
 | Fotos desde una conexión | acción: `limitePorIp("chat_foto", 30, 600)` | 30 cada 10 min por IP | `DEMASIADOS_INTENTOS` |
+| Confirmaciones de foto desde una conexión | acción: `limitePorIp("chat_confirmar", 30, 600)`, antes de bajar la foto del depósito (cada vuelta baja hasta 5 MB), con su propio contador | 30 cada 10 min por IP | `DEMASIADOS_INTENTOS` |
 | Fotos por mensaje | base | 3 | `CHAT_FOTOS_MAXIMO` |
 | Fotos por conversación | base, con la conversación bloqueada (`_chat_fotos_vivas`) | 50 vivas, contando las de la tienda | `CHAT_FOTOS_TOPE` |
 | Fotos de todas las clientas al día | base, al autorizar: `consumir_rate_limit('chat_fotos:global', 200, 86400)` y la suma de `tamano_bytes` de sus fotos desde las 00:00 del Centro (una autorizada sin confirmar cuenta 5 MB) | 200 fotos y 150 MB (aceptado el 2026-12-28) | `CHAT_CUOTA_DIARIA` |

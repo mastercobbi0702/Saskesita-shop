@@ -40,7 +40,9 @@ function admin(): SupabaseClient | null {
 }
 
 /** Regla 4: el token de la cookie de ese pedido y el uid de la sesión. Sin número ni sesión, nulo. */
-async function acceso(numero: string | null): Promise<Acceso | null> {
+async function acceso(e: string | null): Promise<Acceso | null> {
+  // Un número que no es texto (una llamada armada a mano) vale nulo: no llega crudo a la cookie ni a la base.
+  const numero = typeof e === "string" ? e : null;
   const [token, usuario] = await Promise.all([numero ? leerTokenPedido(numero) : null, obtenerUsuario()]);
   if (!numero && !usuario) return null;
   return { p_numero: numero, p_token: token, p_auth_uid: usuario?.id ?? null };
@@ -158,6 +160,8 @@ export async function confirmarFotoAction(e: {
   ruta: string;
 }): Promise<ResultadoChat<{ fotoId: string }>> {
   await exigirMismoOrigen();
+  // Contador propio: cada vuelta baja hasta 5 MB del depósito antes de que la base revise el acceso.
+  if (!(await limitePorIp("chat_confirmar", 30, 600))) return fallo("DEMASIADOS_INTENTOS");
   if (typeof e.ruta !== "string" || !RUTA_FOTO.test(e.ruta)) return fallo("CHAT_FOTO_VENCIDA");
   const quien = await acceso(e.numero);
   if (!quien) return fallo("SIN_ACCESO");

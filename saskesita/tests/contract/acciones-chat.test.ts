@@ -100,12 +100,27 @@ describe("acciones-chat: origen, límites y acceso", () => {
     expect(m.rpc).not.toHaveBeenCalled();
   });
 
-  it("leer, confirmar y marcar no llevan límite (diseño 10)", async () => {
-    m.revisarFotoSubida.mockResolvedValue({ ok: true, sha256: "a".repeat(64), mime: "image/jpeg", tamano: 10 });
+  it("confirmar foto: límite chat_confirmar 30 en 600 s, falla cerrado con DEMASIADOS_INTENTOS, sin bajar la foto", async () => {
+    m.limitePorIp.mockResolvedValue(false);
+    expect(await confirmarFotoAction({ numero: NUM, ruta: RUTA })).toEqual(fallo("DEMASIADOS_INTENTOS"));
+    expect(m.limitePorIp).toHaveBeenCalledWith("chat_confirmar", 30, 600);
+    expect(m.revisarFotoSubida).not.toHaveBeenCalled();
+    expect(m.rpc).not.toHaveBeenCalled();
+  });
+
+  it("leer y marcar no llevan límite (diseño 10)", async () => {
     await leerMensajesAction({ numero: NUM });
-    await confirmarFotoAction({ numero: NUM, ruta: RUTA });
     await marcarLeidaAction({ numero: NUM, hastaId: 7 });
     expect(m.limitePorIp).not.toHaveBeenCalled();
+  });
+
+  it("un número que no es texto vale nulo: sin sesión, SIN_ACCESO sin cookie ni base", async () => {
+    const raro = 5 as unknown as string;
+    expect(await leerMensajesAction({ numero: raro })).toEqual(fallo("SIN_ACCESO"));
+    expect(await marcarLeidaAction({ numero: raro, hastaId: 1 })).toEqual(fallo("SIN_ACCESO"));
+    expect(m.leerTokenPedido).not.toHaveBeenCalled();
+    expect(m.rpc).not.toHaveBeenCalled();
+    expect(m.capturarError).not.toHaveBeenCalled();
   });
 
   it("con número: el token de la cookie de ese pedido", async () => {

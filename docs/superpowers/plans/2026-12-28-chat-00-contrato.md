@@ -139,7 +139,7 @@ Cada parte escribe **un** archivo, `docs/superpowers/plans/2026-12-28-chat-parte
 | 9 | Texto de la tarjeta «Correos de la tienda» | P4·T9 |
 | 10 | `chat:` 20/600 en la base | P1·T2 |
 | 10 | 50 fotos vivas y la cuota diaria (200 fotos y 150 MB) | P1·T3 |
-| 10 | `limitePorIp("chat", 40, 600)` y `limitePorIp("chat_foto", 30, 600)` | P3·T3 |
+| 10 | `limitePorIp("chat", 40, 600)`, `limitePorIp("chat_foto", 30, 600)` y `limitePorIp("chat_confirmar", 30, 600)` | P3·T3 (`chat_confirmar`: arreglos de la revisión final de P3) |
 | 11 | `tareas_hoy` (la fila de `permisos`, en el orden 2 de D8, y la rama `mensajes_sin_contestar`), `ClaveCola`, `DefCola.caso`, `COLAS` y `TARJETAS` | P2·T4 |
 | 11 | `textoCaso` con `switch`, `cuantoLleva` y la E2E de «Hoy» | P4·T8 |
 | 12 | Paso 1: el bloque del chat en `mantenimiento_diario`, con sus candados | P2·T3 |
@@ -1547,7 +1547,8 @@ Reglas, en este orden:
 2. Límites por IP:
    - `enviarMensajeAction`: `limitePorIp("chat", 40, 600)`; si da falso, `CHAT_ESPERA`;
    - `prepararFotoAction`: `limitePorIp("chat_foto", 30, 600)`; si da falso, `DEMASIADOS_INTENTOS`;
-   - las demás no llevan límite (diseño 10).
+   - `confirmarFotoAction`: `limitePorIp("chat_confirmar", 30, 600)`; si da falso, `DEMASIADOS_INTENTOS`. Contador propio, para no partir las 30 de `chat_foto`: cada confirmación baja hasta 5 MB del depósito antes de que la base revise el acceso (revisión final de P3, F2);
+   - leer y marcar no llevan límite (diseño 10).
 3. Argumentos, sin llamar a la base:
    - más de 3 fotos, `CHAT_FOTOS_MAXIMO`; una foto sin forma de `UUID`, `CHAT_FOTO_VENCIDA`;
    - `mime` que no pasa `esMimeFotoChat`, o `tamano` que no es entero de 1 a `TAMANO_MAXIMO`, `CHAT_FOTO_INVALIDA`;
