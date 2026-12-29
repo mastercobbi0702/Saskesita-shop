@@ -10,51 +10,18 @@
  *     npx playwright test --project=encendido-movil --workers 1
  */
 import "./helpers/setup-ws";
-import type { Page } from "@playwright/test";
 import { test, expect } from "./fixtures";
 import { ipDePrueba } from "./helpers/acceso";
 import { admin } from "./helpers/clientes";
 import { apagarTienda, encenderTienda } from "./helpers/encendido";
 import { credencialesPresentes } from "./helpers/entorno";
-import { dimensionesJpeg } from "./helpers/imagenes";
+import { dimensionesJpeg, imagenDeRuido } from "./helpers/imagenes";
 import { borrarSubidasDePrueba, consultaPg } from "./helpers/pedido-confiable";
 import { asegurarConfig, crearVariante, limpiarTodo, payloadPedido } from "./helpers/siembra";
 
 test.describe.configure({ mode: "serial" });
 
 const MB = 1024 * 1024;
-
-/**
- * Una imagen de ruido gris hecha con canvas en la página: el ruido no se
- * comprime, así que pesa como una foto real del carrete. Los bytes pasan a
- * Node en base64.
- */
-async function imagenDeRuido(page: Page, ancho: number, alto: number, mime: string, calidad: number) {
-  const base64 = await page.evaluate(
-    async ([w, h, tipo, q]) => {
-      const lienzo = document.createElement("canvas");
-      lienzo.width = w;
-      lienzo.height = h;
-      const ctx = lienzo.getContext("2d")!;
-      const img = ctx.createImageData(w, h);
-      for (let i = 0; i < img.data.length; i += 4) {
-        const v = Math.random() * 255;
-        img.data[i] = v;
-        img.data[i + 1] = v;
-        img.data[i + 2] = v;
-        img.data[i + 3] = 255;
-      }
-      ctx.putImageData(img, 0, 0);
-      const blob = await new Promise<Blob | null>((r) => lienzo.toBlob(r, tipo, q));
-      const bytes = new Uint8Array(await blob!.arrayBuffer());
-      let bin = "";
-      for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-      return btoa(bin);
-    },
-    [ancho, alto, mime, calidad] as const,
-  );
-  return Buffer.from(base64, "base64");
-}
 
 type Comprobante = { id: string; archivo_url: string; estado_revision: string; ronda: number; mime: string; tamano_bytes: number };
 
