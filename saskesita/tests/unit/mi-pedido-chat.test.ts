@@ -23,6 +23,14 @@ vi.mock("@/lib/datos/acciones-chat", () => ({
   confirmarFotoAction: vi.fn(),
   marcarLeidaAction: vi.fn(),
 }));
+// P4·T4: canal.ts también importa las acciones del panel, que traen server-only (no instalado en Vitest).
+vi.mock("@/lib/datos/acciones-chat-panel", () => ({
+  leerConversacionPanelAction: vi.fn(),
+  enviarMensajePanelAction: vi.fn(),
+  marcarLeidaPanelAction: vi.fn(),
+  prepararFotoPanelAction: vi.fn(),
+  confirmarFotoPanelAction: vi.fn(),
+}));
 
 import { VistaMiPedido } from "@/components/pedido/VistaMiPedido";
 import type { ChatDeMiPedido, PaginaClienta } from "@/lib/chat/tipos";

@@ -10,9 +10,17 @@ import {
   marcarLeidaAction,
   prepararFotoAction,
 } from "@/lib/datos/acciones-chat";
-import { vistaDeClienta, type PaginaVista } from "@/lib/chat/vista";
+import { vistaDeClienta, vistaDePanel, type PaginaVista } from "@/lib/chat/vista";
+import {
+  confirmarFotoPanelAction,
+  enviarMensajePanelAction,
+  leerConversacionPanelAction,
+  marcarLeidaPanelAction,
+  prepararFotoPanelAction,
+} from "@/lib/datos/acciones-chat-panel";
+import { mensajeDeError } from "@/lib/errores/codigos";
 
-export type ClaveCanal = { lado: "clienta"; numero: string | null };
+export type ClaveCanal = { lado: "clienta"; numero: string | null } | { lado: "panel"; conversacionId: string };
 export type RespuestaCanal<T> = { ok: true; datos: T } | { ok: false; codigo: string; error: string };
 export interface CanalChat {
   leer(e: { desdeId?: number; antesId?: number }): Promise<RespuestaCanal<PaginaVista>>;
@@ -74,5 +82,54 @@ export function canalClienta(numero: string | null): CanalChat {
 }
 
 export function canalDe(clave: ClaveCanal): CanalChat {
-  return canalClienta(clave.numero);
+  return clave.lado === "panel" ? canalPanel(clave.conversacionId) : canalClienta(clave.numero);
+}
+
+/** Una acción del panel que rechaza (red caída u origen ajeno) llega a la vista como un error más. */
+async function seguroPanel<T>(accion: Promise<RespuestaCanal<T>>): Promise<RespuestaCanal<T>> {
+  try {
+    return await accion;
+  } catch {
+    return { ok: false, codigo: "ERROR_DESCONOCIDO", error: mensajeDeError(null) };
+  }
+}
+
+/**
+ * El canal del panel (P4·T4; contrato 5.9): las acciones de acciones-chat-panel.ts con la sesión del personal.
+ * `leer` convierte con vistaDePanel; `pedido` es el id del pedido marcado; las fotos se ven por la ruta del
+ * panel, que firma con la sesión.
+ */
+export function canalPanel(conversacionId: string): CanalChat {
+  // La marca más alta que falló (0, ninguna). Como en canalClienta, la reintenta la siguiente lectura buena:
+  // si se queda sin marcar, sale el correo «Tienes un mensaje nuevo» a la tienda aunque ya lo leyeron (diseño 9).
+  let pendiente = 0;
+  async function marcar(hastaId: number) {
+    // Nunca falla a la vista: seguroPanel vuelve un rechazo un error más.
+    const r = await seguroPanel(marcarLeidaPanelAction({ conversacionId, hastaId }));
+    if (!r.ok) pendiente = Math.max(pendiente, hastaId);
+    else if (hastaId >= pendiente) pendiente = 0;
+  }
+  return {
+    async leer(e) {
+      const r = await seguroPanel(
+        leerConversacionPanelAction({ id: conversacionId, desdeId: e.desdeId, antesId: e.antesId }),
+      );
+      if (r.ok && pendiente > 0) void marcar(pendiente);
+      return r.ok ? { ok: true, datos: vistaDePanel(r.datos) } : r;
+    },
+    enviar: (e) =>
+      seguroPanel(
+        enviarMensajePanelAction({
+          conversacionId,
+          pedidoId: e.pedido,
+          texto: e.texto,
+          fotos: e.fotos,
+          vistoHasta: e.vistoHasta,
+        }),
+      ),
+    prepararFoto: (e) => seguroPanel(prepararFotoPanelAction({ conversacionId, mime: e.mime, tamano: e.tamano })),
+    confirmarFoto: (ruta) => seguroPanel(confirmarFotoPanelAction({ conversacionId, ruta })),
+    marcarLeida: marcar,
+    urlFoto: (fotoId) => `/panel/mensajes/foto/${fotoId}`,
+  };
 }

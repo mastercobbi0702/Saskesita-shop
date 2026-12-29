@@ -2,7 +2,7 @@
  * `vistaDeClienta` y `canalClienta` (contrato 5.9). P4·T4 agrega al final el `describe` de `vistaDePanel`
  * y `canalPanel`.
  */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const m = vi.hoisted(() => ({
   leer: vi.fn(),
@@ -18,10 +18,19 @@ vi.mock("@/lib/datos/acciones-chat", () => ({
   confirmarFotoAction: m.confirmar,
   marcarLeidaAction: m.marcar,
 }));
+// P4·T4: canal.ts también importa las acciones del panel, que traen server-only (no instalado en Vitest).
+vi.mock("@/lib/datos/acciones-chat-panel", () => ({
+  leerConversacionPanelAction: vi.fn(),
+  enviarMensajePanelAction: vi.fn(),
+  marcarLeidaPanelAction: vi.fn(),
+  prepararFotoPanelAction: vi.fn(),
+  confirmarFotoPanelAction: vi.fn(),
+}));
 
 import { canalClienta, canalDe } from "@/lib/chat/canal";
-import type { PaginaClienta } from "@/lib/chat/tipos";
+import type { ConversacionPanel, PaginaClienta } from "@/lib/chat/tipos";
 import { vistaDeClienta } from "@/lib/chat/vista";
+import { mensajeDeError } from "@/lib/errores/codigos";
 
 const CONV = "9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c6b";
 const FOTO = "3f2a1c4e-5b6d-4e7f-8a9b-0c1d2e3f4a5b";
@@ -167,5 +176,241 @@ describe("canalClienta", () => {
     await c.leer({});
     await new Promise((r) => setTimeout(r, 0));
     expect(m.marcar).toHaveBeenCalledTimes(2);
+  });
+});
+
+/**
+ * P4·T4 · El panel (diseño 5.4; contrato 5.9, D18 y D19): vistaDePanel, canalPanel y la rama "panel" de
+ * canalDe. Las acciones son dobles (doMock): las del panel y las de la clienta, que canal.ts también importa.
+ */
+describe("el panel: vistaDePanel, canalPanel y canalDe (P4·T4)", () => {
+  const CONV = "11111111-1111-4111-8111-111111111111";
+  const PEDIDO = "33333333-3333-4333-8333-333333333333";
+  const F1 = "55555555-5555-4555-8555-555555555555";
+  const F2 = "66666666-6666-4666-8666-666666666666";
+  const a = {
+    leer: vi.fn(),
+    enviar: vi.fn(),
+    abrir: vi.fn(),
+    marcar: vi.fn(),
+    resolver: vi.fn(),
+    preparar: vi.fn(),
+    confirmar: vi.fn(),
+  };
+  let vista: typeof import("@/lib/chat/vista");
+  let canal: typeof import("@/lib/chat/canal");
+
+  const conversacion = (clienta: Partial<ConversacionPanel["clienta"]> = {}): ConversacionPanel => ({
+    conversacion: {
+      id: CONV,
+      estado: "abierta",
+      resuelta_en: null,
+      resuelta_por_nombre: null,
+      creada_en: "2026-12-24T16:00:00Z",
+      ultimo_mensaje_en: "2026-12-24T16:20:00Z",
+      ultimo_autor: "tienda",
+      esperando_desde: null,
+      sin_leer: false,
+      tienda_leyo_hasta: 1,
+      fotos_usadas: 2,
+    },
+    clienta: { nombre: "Ana López", email: "ana@saskesita.test", telefono: null, cliente_id: null, invitada: false, ...clienta },
+    pedidos: [{ id: PEDIDO, numero: "SK-01023", estado: "pagado", creado_en: "2026-12-20T16:00:00Z" }],
+    mensajes: [
+      {
+        id: 1,
+        autor: "clienta",
+        personal_nombre: null,
+        texto: "Hola, ¿ya salió mi pedido?",
+        creado_en: "2026-12-24T16:05:00Z",
+        pedido_id: PEDIDO,
+        pedido_numero: "SK-01023",
+        fotos: [F1],
+      },
+      {
+        id: 2,
+        autor: "tienda",
+        personal_nombre: "Luz",
+        texto: "Sí, hoy sale.",
+        creado_en: "2026-12-24T16:10:00Z",
+        pedido_id: null,
+        pedido_numero: null,
+        fotos: [],
+      },
+      {
+        id: 3,
+        autor: "tienda",
+        personal_nombre: null,
+        texto: "",
+        creado_en: "2026-12-24T16:20:00Z",
+        pedido_id: null,
+        pedido_numero: null,
+        fotos: [F2],
+      },
+    ],
+    hay_anteriores: true,
+  });
+
+  beforeAll(async () => {
+    vi.resetModules();
+    vi.doMock("@/lib/datos/acciones-chat-panel", () => ({
+      leerConversacionPanelAction: a.leer,
+      enviarMensajePanelAction: a.enviar,
+      abrirConversacionAction: a.abrir,
+      marcarLeidaPanelAction: a.marcar,
+      resolverConversacionAction: a.resolver,
+      prepararFotoPanelAction: a.preparar,
+      confirmarFotoPanelAction: a.confirmar,
+    }));
+    vi.doMock("@/lib/datos/acciones-chat", () => ({
+      leerMensajesAction: vi.fn(),
+      enviarMensajeAction: vi.fn(),
+      prepararFotoAction: vi.fn(),
+      confirmarFotoAction: vi.fn(),
+      marcarLeidaAction: vi.fn(),
+    }));
+    vista = await import("@/lib/chat/vista");
+    canal = await import("@/lib/chat/canal");
+  });
+  afterAll(() => {
+    vi.doUnmock("@/lib/datos/acciones-chat-panel");
+    vi.doUnmock("@/lib/datos/acciones-chat");
+    vi.resetModules();
+  });
+  beforeEach(() => {
+    for (const f of Object.values(a)) f.mockReset();
+  });
+
+  it("vistaDePanel: lo de la tienda es «mío», firma «Saskesita · contestó Luz» y el pedido enlaza al panel", () => {
+    expect(vista.vistaDePanel(conversacion())).toEqual({
+      conversacionId: CONV,
+      mensajes: [
+        {
+          id: 1,
+          mio: false,
+          firma: "Ana López",
+          texto: "Hola, ¿ya salió mi pedido?",
+          creadoEn: "2026-12-24T16:05:00Z",
+          pedido: { numero: "SK-01023", href: `/panel/pedidos/${PEDIDO}` },
+          fotos: [F1],
+        },
+        {
+          id: 2,
+          mio: true,
+          firma: "Saskesita · contestó Luz",
+          texto: "Sí, hoy sale.",
+          creadoEn: "2026-12-24T16:10:00Z",
+          pedido: null,
+          fotos: [],
+        },
+        {
+          id: 3,
+          mio: true,
+          firma: "Saskesita",
+          texto: "",
+          creadoEn: "2026-12-24T16:20:00Z",
+          pedido: null,
+          fotos: [F2],
+        },
+      ],
+      hayAnteriores: true,
+      fotosUsadas: 2,
+    });
+  });
+
+  it("vistaDePanel: sin nombre, la clienta firma «Invitada» o «Clienta»", () => {
+    const firma = (c: ConversacionPanel) => vista.vistaDePanel(c).mensajes[0].firma;
+    expect(firma(conversacion({ nombre: null, invitada: true }))).toBe("Invitada");
+    expect(firma(conversacion({ nombre: null, invitada: false }))).toBe("Clienta");
+  });
+
+  it("canalPanel: cada método llama su acción con la conversación, y leer convierte con vistaDePanel", async () => {
+    const c = canal.canalPanel(CONV);
+    a.leer.mockResolvedValue({ ok: true, datos: conversacion() });
+    expect(await c.leer({ desdeId: 5 })).toEqual({ ok: true, datos: vista.vistaDePanel(conversacion()) });
+    expect(a.leer).toHaveBeenCalledWith({ id: CONV, desdeId: 5, antesId: undefined });
+
+    a.enviar.mockResolvedValue({ ok: true, datos: { mensajeId: 9 } });
+    expect(await c.enviar({ pedido: PEDIDO, texto: "Hola", fotos: [F1], vistoHasta: 3 })).toEqual({
+      ok: true,
+      datos: { mensajeId: 9 },
+    });
+    expect(a.enviar).toHaveBeenCalledWith({
+      conversacionId: CONV,
+      pedidoId: PEDIDO,
+      texto: "Hola",
+      fotos: [F1],
+      vistoHasta: 3,
+    });
+
+    a.preparar.mockResolvedValue({ ok: true, datos: { ruta: `${CONV}/${F1}.jpg`, token: "t" } });
+    await c.prepararFoto({ mime: "image/jpeg", tamano: 100 });
+    expect(a.preparar).toHaveBeenCalledWith({ conversacionId: CONV, mime: "image/jpeg", tamano: 100 });
+
+    a.confirmar.mockResolvedValue({ ok: true, datos: { fotoId: F1 } });
+    expect(await c.confirmarFoto(`${CONV}/${F1}.jpg`)).toEqual({ ok: true, datos: { fotoId: F1 } });
+    expect(a.confirmar).toHaveBeenCalledWith({ conversacionId: CONV, ruta: `${CONV}/${F1}.jpg` });
+
+    expect(c.urlFoto(F1)).toBe(`/panel/mensajes/foto/${F1}`);
+  });
+
+  it("canalPanel: un error de la acción llega tal cual; una acción que rechaza llega como ERROR_DESCONOCIDO", async () => {
+    const c = canal.canalPanel(CONV);
+    a.leer.mockResolvedValue({ ok: false, codigo: "CHAT_NO_EXISTE", error: "Esa conversación ya no existe. Recarga la página." });
+    expect(await c.leer({})).toEqual({
+      ok: false,
+      codigo: "CHAT_NO_EXISTE",
+      error: "Esa conversación ya no existe. Recarga la página.",
+    });
+    a.enviar.mockRejectedValue(new Error("red caída"));
+    expect(await c.enviar({ pedido: null, texto: "Hola", fotos: [], vistoHasta: 0 })).toEqual({
+      ok: false,
+      codigo: "ERROR_DESCONOCIDO",
+      error: mensajeDeError(null),
+    });
+  });
+
+  it("canalPanel: marcarLeida nunca falla a la vista", async () => {
+    const c = canal.canalPanel(CONV);
+    a.marcar.mockResolvedValue({ ok: true, datos: null });
+    await expect(c.marcarLeida(7)).resolves.toBeUndefined();
+    expect(a.marcar).toHaveBeenCalledWith({ conversacionId: CONV, hastaId: 7 });
+    a.marcar.mockResolvedValue({ ok: false, codigo: "ROL_INSUFICIENTE", error: "x" });
+    await expect(c.marcarLeida(8)).resolves.toBeUndefined();
+    a.marcar.mockRejectedValue(new Error("red caída"));
+    await expect(c.marcarLeida(9)).resolves.toBeUndefined();
+  });
+
+  it("canalPanel: una marca de leído que falla se reintenta tras la siguiente lectura buena, con la mayor", async () => {
+    const c = canal.canalPanel(CONV);
+    const tanda = () => new Promise((r) => setTimeout(r, 0));
+    a.marcar
+      .mockRejectedValueOnce(new Error("red caída"))
+      .mockResolvedValueOnce({ ok: false, codigo: "ROL_INSUFICIENTE", error: "x" });
+    await c.marcarLeida(3);
+    await c.marcarLeida(5);
+    // Una lectura que falla no reintenta.
+    a.leer.mockResolvedValueOnce({ ok: false, codigo: "ERROR_DESCONOCIDO", error: "x" });
+    await c.leer({});
+    await tanda();
+    expect(a.marcar).toHaveBeenCalledTimes(2);
+    // La siguiente buena reintenta con la mayor; con ok se limpia, y la que sigue ya no marca.
+    a.leer.mockResolvedValue({ ok: true, datos: conversacion() });
+    a.marcar.mockResolvedValue({ ok: true, datos: null });
+    await c.leer({});
+    await tanda();
+    expect(a.marcar).toHaveBeenCalledTimes(3);
+    expect(a.marcar).toHaveBeenLastCalledWith({ conversacionId: CONV, hastaId: 5 });
+    await c.leer({});
+    await tanda();
+    expect(a.marcar).toHaveBeenCalledTimes(3);
+  });
+
+  it("canalDe: la clave del panel usa las acciones del panel; la de la clienta sigue igual", async () => {
+    a.leer.mockResolvedValue({ ok: true, datos: conversacion() });
+    await canal.canalDe({ lado: "panel", conversacionId: CONV }).leer({});
+    expect(a.leer).toHaveBeenCalledWith({ id: CONV, desdeId: undefined, antesId: undefined });
+    expect(canal.canalDe({ lado: "panel", conversacionId: CONV }).urlFoto(F2)).toBe(`/panel/mensajes/foto/${F2}`);
+    expect(canal.canalDe({ lado: "clienta", numero: null }).urlFoto(F2)).toBe(`/cuenta/mensajes/foto/${F2}`);
   });
 });
