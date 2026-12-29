@@ -7,10 +7,19 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { leerTokenPedido } from "@/lib/acceso/cookie";
 import { obtenerUsuario } from "@/lib/auth/session";
-import type { ChatDeMiPedido, PaginaClienta } from "@/lib/chat/tipos";
+import type {
+  Bandeja,
+  ChatDeMiPedido,
+  ConversacionPanel,
+  FiltroBandeja,
+  MensajesDePedido,
+  PaginaClienta,
+} from "@/lib/chat/tipos";
+import { UUID } from "@/lib/chat/reglas";
 import { codigoDe } from "@/lib/errores/codigos";
 import { capturarError } from "@/lib/observabilidad";
 import { crearClienteAdmin } from "@/lib/supabase/admin";
+import { createClient } from "@/lib/supabase/server";
 
 /**
  * Los 50 mensajes más nuevos de la clienta, con el service role y el acceso de la cookie de ese pedido o
@@ -47,4 +56,51 @@ export async function leerChatClienta(numero: string | null): Promise<ChatDeMiPe
     capturarError("chat.leer", new Error(`mensajes_clienta: ${String(d.error)}`), {});
   }
   return null;
+}
+
+/**
+ * La bandeja del panel (diseño 5.3), con la sesión. `pagina` empieza en 1. Sin búsqueda no se manda `p_q`
+ * (vale nulo en la base). Un error da `null` y va a Sentry.
+ */
+export async function leerBandeja(filtro: FiltroBandeja, q: string | null, pagina: number): Promise<Bandeja | null> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("bandeja_mensajes_panel", {
+    p_filtro: filtro,
+    p_pagina: pagina,
+    ...(q ? { p_q: q } : {}),
+  });
+  if (error) {
+    capturarError("chat.panel.bandeja_mensajes_panel", error, {});
+    return null;
+  }
+  const d = (data ?? {}) as Partial<Bandeja>;
+  return { total: Number(d.total ?? 0), filas: Array.isArray(d.filas) ? d.filas : [] };
+}
+
+/**
+ * La conversación para el primer render de /panel/mensajes/[id] (diseño 5.4), con la sesión. Solo `p_id`: los
+ * 50 más nuevos. No marca leído (eso lo hace `Conversacion` ya a la vista). Un id sin forma de uuid y
+ * `CHAT_NO_EXISTE` dan `null` sin Sentry; cualquier otro error, `null` con Sentry.
+ */
+export async function leerConversacionPanel(id: string): Promise<ConversacionPanel | null> {
+  if (!UUID.test(id)) return null;
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("conversacion_panel", { p_id: id });
+  if (error) {
+    if (codigoDe(error.message) !== "CHAT_NO_EXISTE") capturarError("chat.panel.conversacion_panel", error, {});
+    return null;
+  }
+  return (data ?? null) as ConversacionPanel | null;
+}
+
+/** «Mensajes de este pedido» (diseño 5.5): los 5 más recientes. Un error da `null` y va a Sentry. */
+export async function mensajesDePedidoPanel(pedidoId: string): Promise<MensajesDePedido | null> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("mensajes_de_pedido_panel", { p_pedido_id: pedidoId, p_limite: 5 });
+  if (error) {
+    capturarError("chat.panel.mensajes_de_pedido_panel", error, {});
+    return null;
+  }
+  const d = (data ?? {}) as Partial<MensajesDePedido>;
+  return { conversacion_id: d.conversacion_id ?? null, mensajes: Array.isArray(d.mensajes) ? d.mensajes : [] };
 }
