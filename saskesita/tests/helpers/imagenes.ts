@@ -108,27 +108,41 @@ export function conExifGps(jpeg: Buffer): Buffer {
   return Buffer.concat([jpeg.subarray(0, 2), cabeza, cuerpo, jpeg.subarray(2)]);
 }
 
-/** Si el JPEG trae un APP1 «Exif» antes de que empiece la imagen (SOS). */
-export function tieneExif(bytes: Uint8Array): boolean {
-  if (bytes[0] !== 0xff || bytes[1] !== 0xd8) throw new Error("tieneExif: no es un JPEG");
-  const lee16 = (i: number) => (bytes[i] << 8) | bytes[i + 1];
-  const EXIF = [0x45, 0x78, 0x69, 0x66, 0x00, 0x00];
+const EXIF = [0x45, 0x78, 0x69, 0x66, 0x00, 0x00];
+
+/**
+ * Los segmentos con longitud de un JPEG, desde después de SOI hasta que empieza la imagen (SOS) o termina (EOI).
+ * Salta el relleno 0xFF y los marcadores sin longitud; para con un byte que no es 0xFF.
+ */
+function* segmentos(bytes: Uint8Array): Generator<{ marcador: number; inicio: number; largo: number }> {
   let i = 2;
   while (i + 3 < bytes.length) {
-    if (bytes[i] !== 0xff) return false;
+    if (bytes[i] !== 0xff) return;
     const marcador = bytes[i + 1];
     if (marcador === 0xff) {
       i += 1; // relleno entre marcadores
       continue;
     }
-    if (marcador === 0xda || marcador === 0xd9) return false; // empieza la imagen (o termina): ya no hay metadatos
+    if (marcador === 0xda || marcador === 0xd9) return; // empieza la imagen (o termina): ya no hay metadatos
     if (SIN_LONGITUD.has(marcador)) {
       i += 2;
       continue;
     }
-    if (marcador === 0xe1 && EXIF.every((b, k) => bytes[i + 4 + k] === b)) return true;
-    i += 2 + lee16(i + 2);
+    const largo = (bytes[i + 2] << 8) | bytes[i + 3];
+    yield { marcador, inicio: i, largo };
+    i += 2 + largo;
   }
+}
+
+/** Si el segmento que empieza en `inicio` es un APP1 «Exif». */
+function esExif(bytes: Uint8Array, marcador: number, inicio: number): boolean {
+  return marcador === 0xe1 && EXIF.every((b, k) => bytes[inicio + 4 + k] === b);
+}
+
+/** Si el JPEG trae un APP1 «Exif» antes de que empiece la imagen (SOS). */
+export function tieneExif(bytes: Uint8Array): boolean {
+  if (bytes[0] !== 0xff || bytes[1] !== 0xd8) throw new Error("tieneExif: no es un JPEG");
+  for (const { marcador, inicio } of segmentos(bytes)) if (esExif(bytes, marcador, inicio)) return true;
   return false;
 }
 
@@ -138,25 +152,8 @@ export function tieneExif(bytes: Uint8Array): boolean {
  */
 export function tieneGps(bytes: Uint8Array): boolean {
   if (bytes[0] !== 0xff || bytes[1] !== 0xd8) throw new Error("tieneGps: no es un JPEG");
-  const lee16 = (i: number) => (bytes[i] << 8) | bytes[i + 1];
-  const EXIF = [0x45, 0x78, 0x69, 0x66, 0x00, 0x00];
-  let i = 2;
-  while (i + 3 < bytes.length) {
-    if (bytes[i] !== 0xff) return false;
-    const marcador = bytes[i + 1];
-    if (marcador === 0xff) {
-      i += 1; // relleno entre marcadores
-      continue;
-    }
-    if (marcador === 0xda || marcador === 0xd9) return false;
-    if (SIN_LONGITUD.has(marcador)) {
-      i += 2;
-      continue;
-    }
-    const largo = lee16(i + 2);
-    const esExif = marcador === 0xe1 && EXIF.every((b, k) => bytes[i + 4 + k] === b);
-    if (esExif && ifd0ConGps(bytes.subarray(i + 10, i + 2 + largo))) return true;
-    i += 2 + largo;
+  for (const { marcador, inicio, largo } of segmentos(bytes)) {
+    if (esExif(bytes, marcador, inicio) && ifd0ConGps(bytes.subarray(inicio + 10, inicio + 2 + largo))) return true;
   }
   return false;
 }
