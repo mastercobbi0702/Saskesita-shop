@@ -2205,3 +2205,115 @@ describe("«Paquete por volver» del 7.4: el pedido no se canceló, solo la prev
     expect(pagina).toContain('p.canceladoEn ? ` · cancelado el ${fechaHoraPanel(p.canceladoEn)}` : ` · preventa cancelada el ${fechaHoraPanel(p.desde)}`');
   });
 });
+
+// P4·T7 · «Escribirle a la clienta» y «Mensajes de este pedido» (diseño 5.5; D17, D41). vi.mock se iza: el
+// doble de las acciones del chat del panel vale para todo el archivo (P6·T7 lo cambia).
+const chatPanel = vi.hoisted(() => ({
+  abrirConversacionAction: vi.fn(
+    async (_e: unknown) =>
+      ({ ok: true, datos: { id: "c1" } }) as { ok: boolean; datos?: { id: string }; codigo?: string; error?: string },
+  ),
+}));
+vi.mock("@/lib/datos/acciones-chat-panel", () => chatPanel);
+
+const { EscribirleClienta, destinoConversacion } = await import("@/app/panel/_componentes/escribirle-clienta");
+const { MensajesPedido } = await import("@/app/panel/pedidos/[id]/_componentes/mensajes-pedido");
+
+describe("Chat · «Escribirle a la clienta» y «Mensajes de este pedido» (P4·T7)", () => {
+  const asignar = vi.fn();
+  beforeEach(() => {
+    asignar.mockClear();
+    chatPanel.abrirConversacionAction.mockClear();
+    (window.location as unknown as { assign: (u: string) => void }).assign = asignar;
+  });
+
+  it("desde el pedido: abre (o reutiliza) la conversación y lleva a ella con el pedido marcado, sin recargar", async () => {
+    const a = montar(EscribirleClienta, { clienteId: null, pedidoId: "p1" });
+    pulsar(a, "Escribirle a la clienta");
+    await esperar();
+    expect(chatPanel.abrirConversacionAction).toHaveBeenCalledWith({ clienteId: null, pedidoId: "p1" });
+    expect(asignar).toHaveBeenCalledWith("/panel/mensajes/c1?pedido=p1");
+    expect(recarga).not.toHaveBeenCalled();
+  });
+
+  it("desde la ficha: con la clienta y sin pedido", async () => {
+    pulsar(montar(EscribirleClienta, { clienteId: "cl1", pedidoId: null }), "Escribirle a la clienta");
+    await esperar();
+    expect(chatPanel.abrirConversacionAction).toHaveBeenCalledWith({ clienteId: "cl1", pedidoId: null });
+    expect(asignar).toHaveBeenCalledWith("/panel/mensajes/c1");
+  });
+
+  it("si falla, dice por qué bajo el botón y no navega; si la acción rechaza, el texto genérico", async () => {
+    chatPanel.abrirConversacionAction.mockResolvedValueOnce({
+      ok: false,
+      codigo: "CHAT_NO_DISPONIBLE",
+      error: "Los mensajes todavía no están disponibles. Escríbenos por WhatsApp.",
+    });
+    pulsar(montar(EscribirleClienta, { clienteId: null, pedidoId: "p1" }), "Escribirle a la clienta");
+    await esperar();
+    let a = montar(EscribirleClienta, { clienteId: null, pedidoId: "p1" });
+    expect(error(a)).toBe("Los mensajes todavía no están disponibles. Escríbenos por WhatsApp.");
+
+    chatPanel.abrirConversacionAction.mockRejectedValueOnce(new Error("red caída"));
+    pulsar(a, "Escribirle a la clienta");
+    await esperar();
+    a = montar(EscribirleClienta, { clienteId: null, pedidoId: "p1" });
+    expect(error(a)).toBe("No pudimos completar la acción. Inténtalo de nuevo.");
+    expect(asignar).not.toHaveBeenCalled();
+  });
+
+  it("destinoConversacion: con el pedido en ?pedido=, sin él la conversación sola", () => {
+    expect(destinoConversacion("c1", "p 1")).toBe("/panel/mensajes/c1?pedido=p%201");
+    expect(destinoConversacion("c1", null)).toBe("/panel/mensajes/c1");
+  });
+
+  it("«Mensajes de este pedido»: quién escribió, el texto o «Foto»/«N fotos», «Abrir la conversación» y el botón", () => {
+    const arbol = MensajesPedido({
+      pedidoId: "p1",
+      encendida: true,
+      datos: {
+        conversacion_id: "c1",
+        mensajes: [
+          { id: 3, autor: "tienda", personal_nombre: "Luz", texto: "Ya va en camino.", creado_en: "2026-12-24T16:20:00Z", fotos: 0 },
+          { id: 2, autor: "clienta", personal_nombre: null, texto: "", creado_en: "2026-12-24T16:10:00Z", fotos: 1 },
+          { id: 1, autor: "clienta", personal_nombre: null, texto: "Mira la caja", creado_en: "2026-12-24T16:05:00Z", fotos: 2 },
+        ],
+      },
+    });
+    const t = texto(arbol);
+    for (const s of [
+      "Mensajes de este pedido",
+      `Saskesita · contestó Luz · ${fechaHoraPanel("2026-12-24T16:20:00Z")}`,
+      "Ya va en camino.",
+      `La clienta · ${fechaHoraPanel("2026-12-24T16:10:00Z")}`,
+      "Foto",
+      "Mira la caja · 2 fotos",
+    ]) {
+      expect(t, s).toContain(s);
+    }
+    const [abrirla] = buscar(arbol, (n) => n.props?.href === "/panel/mensajes/c1?pedido=p1");
+    expect(texto(abrirla)).toBe("Abrir la conversación");
+    const [boton] = buscar(arbol, (n) => n.type === EscribirleClienta);
+    expect(props(boton)).toEqual({ clienteId: null, pedidoId: "p1" });
+  });
+
+  it("«Mensajes de este pedido» vacío, sin conversación, con la tienda apagada o con la lectura caída", () => {
+    let arbol = MensajesPedido({ pedidoId: "p1", encendida: false, datos: { conversacion_id: null, mensajes: [] } });
+    expect(texto(arbol)).toContain("Todavía no hay mensajes sobre este pedido.");
+    expect(buscar(arbol, (n) => typeof n.props?.href === "string")).toEqual([]);
+    expect(buscar(arbol, (n) => n.type === EscribirleClienta)).toEqual([]);
+    arbol = MensajesPedido({ pedidoId: "p1", encendida: true, datos: null });
+    expect(texto(arbol)).toContain("No se pudieron leer los mensajes de este pedido.");
+    expect(buscar(arbol, (n) => n.type === EscribirleClienta)).toHaveLength(1);
+  });
+
+  it("el detalle del pedido lee los mensajes y la configuración en su Promise.all y pone el recuadro antes de «Acciones» (D41)", () => {
+    const pagina = readFileSync(join(process.cwd(), "src/app/panel/pedidos/[id]/page.tsx"), "utf8").replace(/\s+/g, " ");
+    // P6·T7 suma `paraConstancia` al final de los dos: la prueba lo deja pasar.
+    expect(pagina).toMatch(/const \[extras, accesos, mensajesPedido, config(, \w+)*\] = await Promise\.all\(\[/);
+    expect(pagina).toContain("resumirAccesos(servidor, pedido.id), mensajesDePedidoPanel(pedido.id), obtenerConfigCheckout(),");
+    expect(pagina).toContain(
+      '<MensajesPedido datos={mensajesPedido} pedidoId={pedido.id} encendida={config.pedidoConfiableActivo} /> <section className={SECCION}> <h2 className={TITULO}>Acciones</h2>',
+    );
+  });
+});
