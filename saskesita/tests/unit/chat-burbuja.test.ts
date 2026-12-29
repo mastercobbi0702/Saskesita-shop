@@ -20,7 +20,7 @@ vi.mock("@/lib/chat/canal", () => ({
 }));
 
 import { Burbuja } from "@/components/chat/Burbuja";
-import { Conversacion } from "@/components/chat/Conversacion";
+import { Conversacion, textoTrasEnviar } from "@/components/chat/Conversacion";
 import type { ClaveCanal } from "@/lib/chat/canal";
 import type { PaginaClienta } from "@/lib/chat/tipos";
 import { vistaDeClienta, type MensajeVista, type PaginaVista } from "@/lib/chat/vista";
@@ -191,5 +191,16 @@ describe("Conversacion", () => {
     const h = html(createElement(Conversacion, { clave: PANEL, inicial: VACIA, apagada: true }));
     expect(texto(h)).toContain("La tienda está apagada: por ahora no se pueden mandar mensajes.");
     expect(h).not.toContain("<textarea");
+  });
+
+  it("al terminar de enviar, la caja queda con lo que se escribió mientras se mandaba, sin repetir lo mandado", () => {
+    expect(textoTrasEnviar("Hola", "Hola")).toBe("");
+    expect(textoTrasEnviar("Hola\n¿Tienen talla M?", "Hola")).toBe("¿Tienen talla M?");
+    // Si cambió lo ya mandado, no se adivina: se queda todo.
+    expect(textoTrasEnviar("Hola, buenas", "Hola!")).toBe("Hola, buenas");
+    expect(textoTrasEnviar("", "Hola")).toBe("");
+    const fuente = readFileSync(join(process.cwd(), "src/components/chat/Conversacion.tsx"), "utf8");
+    expect(fuente).toContain("setTexto((t) => textoTrasEnviar(t, enviado))");
+    expect(fuente).not.toContain('setTexto("")');
   });
 });

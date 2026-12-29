@@ -34,6 +34,14 @@ function juntar(a: MensajeVista[], b: MensajeVista[]): MensajeVista[] {
 }
 
 /**
+ * Lo que queda en la caja al terminar de enviar `enviado`: lo que ella escribió mientras se mandaba, sin
+ * repetir lo mandado. Si cambió lo ya mandado, no se adivina y se queda todo.
+ */
+export function textoTrasEnviar(actual: string, enviado: string): string {
+  return actual.startsWith(enviado) ? actual.slice(enviado.length).trimStart() : actual;
+}
+
+/**
  * La conversación (diseño 4.3; contrato 5.9), igual para la clienta y el panel. Guarda su propio estado y
  * lee con su canal: cada 10 s con la pestaña visible y al volver a ella. Nunca recarga la página ni llama a
  * router.refresh (G23). Marca leído hasta el último mensaje que mostró, con la pestaña visible y la
@@ -188,19 +196,20 @@ export function Conversacion({
     if (!puedeEnviar({ texto, fotosListas: listas.length, fotosPendientes: fotos.length - listas.length, enviando })) {
       return;
     }
+    const enviado = texto;
     setEnviando(true);
     setError(null);
     try {
       const r = await canal.enviar({
         pedido,
-        texto,
+        texto: enviado,
         fotos: listas.map((f) => f.fotoId as string),
         vistoHasta: ultimoRef.current,
       });
       // Si falla, el texto y las fotos se quedan (diseño 4.3).
       if (!r.ok) return setError(r.error);
       for (const f of fotos) URL.revokeObjectURL(f.vista);
-      setTexto("");
+      setTexto((t) => textoTrasEnviar(t, enviado));
       setFotos([]);
       await leerNuevos();
     } catch {
