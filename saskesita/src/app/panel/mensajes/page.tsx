@@ -47,8 +47,9 @@ export default async function PaginaMensajes({
               key={f.filtro}
               href={hrefBandeja(f.filtro, q)}
               aria-current={activo ? "page" : undefined}
+              // text-rosa-osc: rosa-vivo sobre rosa-suave da 3.77, bajo AA (como en validacion-pagos).
               className={`rounded-full border px-3 py-1 text-xs transition-colors ${
-                activo ? "border-rosa-vivo bg-rosa-suave text-rosa-vivo" : "border-linea bg-white text-gris hover:border-dorado"
+                activo ? "border-rosa-vivo bg-rosa-suave text-rosa-osc" : "border-linea bg-white text-gris hover:border-dorado"
               }`}
             >
               {f.etiqueta}
