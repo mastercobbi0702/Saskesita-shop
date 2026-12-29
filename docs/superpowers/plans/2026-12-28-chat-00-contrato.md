@@ -492,7 +492,7 @@ Cada tarea dice su título, los archivos que crea (C) y los que modifica (M), y 
      - Depende de: T7.
   9. **El celular.**
      - C: `tests/chat-movil.encendido-movil.spec.ts` y `tests/unit/imagenes-exif.test.ts`.
-     - M: `tests/helpers/imagenes.ts` (`imagenDeRuido` movida tal cual, `conExifGps` y `tieneExif`) y `tests/subida-celular.encendido-movil.spec.ts` (importa `imagenDeRuido`).
+     - M: `tests/helpers/imagenes.ts` (`imagenDeRuido` movida tal cual, `conExifGps`, `tieneExif` y `tieneGps`) y `tests/subida-celular.encendido-movil.spec.ts` (importa `imagenDeRuido`).
      - Depende de: T8.
   10. **Cierre de la parte.**
       - Depende de: T9.
@@ -2090,6 +2090,8 @@ export async function imagenDeRuido(page: Page, ancho: number, alto: number, mim
 export function conExifGps(jpeg: Buffer): Buffer;
 /** Si el JPEG trae un segmento APP1 «Exif». */
 export function tieneExif(bytes: Uint8Array): boolean;
+/** Si el JPEG trae, antes de SOS, un APP1 «Exif» cuyo IFD0 lleva el puntero al IFD de GPS (0x8825). */
+export function tieneGps(bytes: Uint8Array): boolean;
 ```
 
 **`tests/unit/rpc-revocadas.test.ts`** (P3·T4): una prueba nueva, al final del `describe`, que compara listas ordenadas (`.sort()`) de rutas relativas a `src`:

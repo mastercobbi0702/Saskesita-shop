@@ -795,6 +795,8 @@ export async function imagenDeRuido(page: Page, ancho: number, alto: number, mim
 export function conExifGps(jpeg: Buffer): Buffer;
 /** Si el JPEG trae un segmento APP1 «Exif». */
 export function tieneExif(bytes: Uint8Array): boolean;
+/** Si el JPEG trae, antes de SOS, un APP1 «Exif» cuyo IFD0 lleva el puntero al IFD de GPS (0x8825). */
+export function tieneGps(bytes: Uint8Array): boolean;
 ```
 
 
