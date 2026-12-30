@@ -338,7 +338,12 @@ describe("la conversación del panel y «Marcar como resuelta» (P4·T6)", () =>
     expect(enlace(arbol, `/panel/pedidos/${P1}`)).toBeDefined();
     expect(texto(enlace(arbol, `/panel/pedidos/${P2}`))).toBe("SK-01030");
     expect(texto(enlace(arbol, `/panel/clientes/${CLIENTA}`))).toBe("Ver ficha");
-    expect(texto(enlace(arbol, "/panel/mensajes"))).toBe("← Volver a Mensajes");
+    // Revisión de la rama, A2: «← Volver a Mensajes» es un <a> (navegación dura), no un Link, para que el layout
+    // vuelva a contar «Mensajes, N sin leer».
+    const volver = buscar(arbol, (n) => n.type === "a" && n.props?.href === "/panel/mensajes");
+    expect(volver).toHaveLength(1);
+    expect(texto(volver[0])).toBe("← Volver a Mensajes");
+    expect(enlace(arbol, "/panel/mensajes")).toBeUndefined();
 
     m.requiereRol.mockResolvedValue({ activo: true, rol: "auxiliar", nombre: "Mar" });
     arbol = await abrir();
