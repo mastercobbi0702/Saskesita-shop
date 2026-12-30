@@ -5,9 +5,10 @@
  * Todo vive en transacciones que se deshacen (`enTransaccion`), en lectura repetible: la base compartida
  * no cambia y las suites en paralelo no se cuelan en las cuentas. Se siembra como postgres, con las fechas
  * calculadas en la base (P2-5). Se SALTA sin Supabase local.
+ * - P7·T4: invariantesDelDia de la simulación (D38): ese caso comete sus filas y las limpia con limpiarTodo (MARCA) en su finally.
  */
 import { randomUUID } from "node:crypto";
-import type { Client } from "pg";
+import { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { fijarActivo, sembrarPedido } from "../helpers/avisos-sql";
 import {
@@ -22,8 +23,10 @@ import {
 import { crearAdmin, type UsuarioPrueba } from "../helpers/clientes";
 import { credencialesPresentes, MARCA } from "../helpers/entorno";
 import { violacionesChat } from "../helpers/invariantes";
-import { comoPostgres, comoUsuario, enTransaccion, errorSql } from "../helpers/pedido-confiable";
+import { comoPostgres, comoUsuario, consultaPg, enTransaccion, errorSql } from "../helpers/pedido-confiable";
+import { DB_URL } from "../helpers/limpieza";
 import { limpiarTodo } from "../helpers/siembra";
+import { invariantesDelDia } from "../helpers/simulacion-bd";
 
 const HAY_DB = credencialesPresentes();
 
@@ -458,4 +461,59 @@ describe.skipIf(!HAY_DB)("Invariantes del chat C1 a C6 (diseño 15.3)", () => {
       expect(de(c6)).toEqual(["C6"]);
     });
   }, 60_000);
+
+  // P7·T4 (D38): la simulación del día suma C1 a C6, pero solo de las conversaciones de la corrida (de una
+  // clienta o de un pedido con email like patron). Lo sembrado se comete (invariantesDelDia lee con su
+  // propia conexión) y se borra al final con limpiarTodo (MARCA).
+  it("invariantesDelDia reporta C1 a C6 solo de las conversaciones de la corrida (D38)", async () => {
+    const patron = `${MARCA}-simchat-%`;
+    const delChat = (rotas: string[]) => rotas.filter((r) => /^C[1-6] /.test(r));
+    const dia = async () => delChat(await invariantesDelDia({ patron, desde: new Date(), variantes: [], cupones: [] }));
+    const clientaCon = async (email: string) =>
+      (
+        await consultaPg<{ id: string }>(
+          "insert into public.clientes (nombre, email) values ('QA Chat simulación', $1) returning id",
+          [email],
+        )
+      )[0].id;
+    const alDia = async (conv: string) => {
+      const [{ f }] = await consultaPg<{ f: Date }>("select now() - interval '1 hour' as f");
+      await sembrarMensaje({ conversacionId: conv, autor: "clienta", creadoEn: f });
+      await fijarMarcas(conv, { ultimo_mensaje_en: f, ultimo_autor: "clienta", esperando_desde: f, tienda_sin_leer_desde: f });
+    };
+    try {
+      // De la corrida: una conversación de cuenta y una de pedido, al día.
+      const deCuenta = await sembrarConversacion({ clienteId: await clientaCon(`${MARCA}-simchat-1@saskesita.test`) });
+      const c = new Client({ connectionString: DB_URL });
+      await c.connect();
+      let pedidoId = "";
+      try {
+        const p = await sembrarPedido(c);
+        await c.query("update public.pedidos set email = $1 where id = $2", [`${MARCA}-simchat-p@saskesita.test`, p.id]);
+        pedidoId = p.id;
+      } finally {
+        await c.end();
+      }
+      const dePedido = await sembrarConversacion({ pedidoId });
+      await alDia(deCuenta);
+      await alDia(dePedido);
+      // De fuera de la corrida (otro correo, también con MARCA para que se limpie): rompe C1.
+      const ajena = await sembrarConversacion({ clienteId: await clientaCon(`${MARCA}-otra-1@saskesita.test`) });
+      const mAjeno = await sembrarMensaje({ conversacionId: ajena, autor: "clienta", texto: "" });
+
+      expect(await dia(), "sin violaciones en la corrida, nada del chat").toEqual([]);
+
+      // C1 en las dos de la corrida: un mensaje sin texto y sin fotos.
+      const m1 = await sembrarMensaje({ conversacionId: deCuenta, autor: "clienta", texto: "" });
+      const m2 = await sembrarMensaje({ conversacionId: dePedido, autor: "clienta", texto: "" });
+      const rotas = await dia();
+      expect(rotas).toContain(`C1 ${deCuenta}: mensaje ${m1} sin texto y sin fotos`);
+      expect(rotas).toContain(`C1 ${dePedido}: mensaje ${m2} sin texto y sin fotos`);
+      for (const r of rotas) expect(r).toMatch(new RegExp(`^C[1-6] (${deCuenta}|${dePedido}): `));
+      expect(rotas.join("\n")).not.toContain(ajena);
+      expect(rotas.join("\n")).not.toContain(`mensaje ${mAjeno} `);
+    } finally {
+      await limpiarTodo();
+    }
+  }, 120_000);
 });
