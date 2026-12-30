@@ -1,4 +1,5 @@
 import { test, expect } from "./fixtures";
+import { TIENDA_ENCENDIDA } from "./helpers/entorno";
 
 /**
  * Pruebas E2E del área "Mi cuenta" con sesión de cliente.
@@ -53,6 +54,25 @@ test.describe("Mi cuenta · Layout y navegación lateral", () => {
     await expect(
       sidebar.getByRole("button", { name: "Cerrar sesión" }),
     ).toBeVisible();
+  });
+
+  // Revisión de la rama, A4 (D4-1): corre en las dos pasadas del nocturno. Con la tienda apagada (como queda
+  // producción después del merge) no hay «Mensajes» y la página dice que pronto; encendida, sí está.
+  test("«Mensajes» en el menú solo con la tienda encendida; apagada, la página remite a WhatsApp", async ({
+    page,
+  }) => {
+    const sidebar = page.getByRole("complementary");
+    // El menú ya está pintado: un 0 no es una página a medio cargar.
+    await expect(sidebar.getByRole("link", { name: "Mis pedidos" })).toBeVisible();
+    await expect(
+      sidebar.getByRole("link", { name: "Mensajes", exact: true }),
+    ).toHaveCount(TIENDA_ENCENDIDA ? 1 : 0);
+    if (!TIENDA_ENCENDIDA) {
+      await page.goto("/cuenta/mensajes");
+      await expect(page.locator("main#contenido")).toContainText(
+        "Muy pronto podrás escribirnos aquí. Mientras, escríbenos por WhatsApp.",
+      );
+    }
   });
 
   test("el ítem activo se marca con aria-current en la ruta actual", async ({
