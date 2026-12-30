@@ -462,4 +462,84 @@ test.describe("E2E · el chat en el panel con la tienda encendida", () => {
       expect(texto).not.toContain(abierta.numero);
     });
   });
+
+  // Revisión de la rama, A10 (hueco 3): al volver a la pestaña, RefrescarAlVolver hace router.refresh() y
+  // Conversacion lee con una Server Action en el mismo evento. Es el terreno del bug de Next 16 #86055/#98303,
+  // que ya dejó el panel en «Guardando…» cuando un refresh y una acción se cruzaron.
+  test("10. Ocultar y volver a mostrar la conversación con un mensaje nuevo: aparece y la dueña contesta sin quedarse en «Enviando…»", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    const PRIMERO = "Hola, ¿tienen envío a Puebla? (e2e A10)";
+    const NUEVO = "Es para el sábado. (e2e A10)";
+    const p = await pedidoConToken();
+    const conv = await sembrarConversacion({ pedidoId: p.id });
+    conversaciones.push(conv);
+    await escribeLaClienta({ conversacionId: conv, texto: PRIMERO });
+    /** Como si la dueña cambiara de pestaña: el estado que leen los componentes y su evento. */
+    const pestana = (estado: "visible" | "hidden") =>
+      page.evaluate((e) => {
+        Object.defineProperty(document, "visibilityState", { configurable: true, get: () => e });
+        Object.defineProperty(document, "hidden", { configurable: true, get: () => e === "hidden" });
+        document.dispatchEvent(new Event("visibilitychange"));
+      }, estado);
+    /** Las dos peticiones que se cruzan al volver: el refresh del layout (RSC) y una Server Action. */
+    const seCruzan = () =>
+      Promise.all([
+        page.waitForRequest((r) => r.headers()["rsc"] === "1" && !("next-action" in r.headers()), { timeout: 5_000 }),
+        page.waitForRequest((r) => r.method() === "POST" && "next-action" in r.headers(), { timeout: 5_000 }),
+      ]);
+    const caja = contenido(page).getByRole("textbox", { name: "Tu mensaje" });
+    const enviar = contenido(page).getByRole("button", { name: "Enviar", exact: true });
+    const enviando = contenido(page).getByRole("button", { name: "Enviando…", exact: true });
+
+    await ir(page, `/panel/mensajes/${conv}`);
+    await expect(mensajesPanel(page).getByText(PRIMERO)).toBeVisible();
+    await expect.poll(async () => (await marcas(conv)).sin_leer, { timeout: 15_000 }).toBe(false);
+
+    await test.step("oculta, la clienta escribe y vuelve a mostrar: el mensaje nuevo aparece al volver", async () => {
+      await pestana("hidden");
+      await escribeLaClienta({ conversacionId: conv, texto: NUEVO });
+      const cruce = seCruzan();
+      await pestana("visible");
+      await cruce;
+      // Lo trae la lectura de «al volver» (la vuelta de cada 10 s tardaría más) y queda leído.
+      await expect(mensajesPanel(page).getByText(NUEVO)).toBeVisible({ timeout: 5_000 });
+      await expect.poll(async () => (await marcas(conv)).sin_leer, { timeout: 15_000 }).toBe(false);
+    });
+
+    await test.step("después, la dueña contesta: su respuesta aparece y nada se queda en «Enviando…»", async () => {
+      await contestarEnPanel(page, "Sí, llega el viernes. (e2e A10)");
+      await expect(enviando).toHaveCount(0);
+      await expect(enviar).toBeVisible();
+    });
+
+    await test.step("si contesta en el mismo instante en que vuelve a la pestaña, el envío también termina", async () => {
+      const RESPUESTA = "¿Te ayudo con algo más? (e2e A10)";
+      await pestana("hidden");
+      await caja.fill(RESPUESTA);
+      // El refresh, la lectura y el envío salen en el mismo evento.
+      const cruce = seCruzan();
+      await page.evaluate(() => {
+        Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
+        Object.defineProperty(document, "hidden", { configurable: true, get: () => false });
+        document.dispatchEvent(new Event("visibilitychange"));
+        const boton = [...document.querySelectorAll<HTMLButtonElement>("#contenido button")].find(
+          (b) => b.textContent?.trim() === "Enviar",
+        );
+        if (!boton) throw new Error("No encontré «Enviar»");
+        boton.click();
+      });
+      await cruce;
+      await expect(caja).toHaveValue("", { timeout: 15_000 });
+      await expect(mensajesPanel(page).getByText(RESPUESTA)).toBeVisible();
+      await expect(enviando).toHaveCount(0);
+      await expect(enviar).toBeVisible();
+      const [n] = await consultaPg<{ n: number }>(
+        "select count(*)::int as n from public.mensajes where conversacion_id = $1 and texto = $2",
+        [conv, RESPUESTA],
+      );
+      expect(n.n, "se guardó una sola vez").toBe(1);
+    });
+  });
 });
