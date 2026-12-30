@@ -47,9 +47,12 @@ export default async function PaginaConversacion({
 
   return (
     <div>
-      <Link href="/panel/mensajes" className="mb-4 inline-block text-sm text-dorado-osc hover:underline">
+      {/* Navegación dura a propósito: el layout vuelve a contar «Mensajes, N sin leer» (diseño 7; con <Link> se
+          quedaba la N de antes, porque una navegación suave no vuelve a pintar el layout compartido). */}
+      {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- la navegación dura es el arreglo (A2) */}
+      <a href="/panel/mensajes" className="mb-4 inline-block text-sm text-dorado-osc hover:underline">
         ← Volver a Mensajes
-      </Link>
+      </a>
       <EncabezadoPanel titulo={nombre} subtitulo={tipo} />
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_280px]">

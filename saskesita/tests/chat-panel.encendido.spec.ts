@@ -381,7 +381,7 @@ test.describe("E2E · el chat en el panel con la tienda encendida", () => {
     }
   });
 
-  test("8. El contador «Mensajes, N sin leer» es el de la base y baja al abrir una conversación", async ({ page }) => {
+  test("8. El contador «Mensajes, N sin leer» es el de la base y baja al abrir una conversación y volver", async ({ page }) => {
     test.setTimeout(90_000);
     const sinLeer = async () =>
       (
@@ -401,12 +401,13 @@ test.describe("E2E · el chat en el panel con la tienda encendida", () => {
 
     await ir(page, `/panel/mensajes/${conversacionCami}`);
     await expect.poll(async () => (await marcas(conversacionCami)).sin_leer, { timeout: 15_000 }).toBe(false);
-    await expect(async () => {
-      const ahora = await sinLeer();
-      expect(ahora).toBeLessThan(antes);
-      await ir(page, "/panel");
-      await expect(menu(page).getByRole("link", { name: nombre(ahora), exact: true })).toBeVisible({ timeout: 3_000 });
-    }).toPass({ timeout: 45_000 });
+    // Revisión de la rama, A2 (D3-1): se vuelve con el enlace de la página, sin otra navegación; el menú ya
+    // trae la N nueva (con un enlace suave el layout no se volvía a pintar y se quedaba en la de antes).
+    await contenido(page).getByRole("link", { name: "← Volver a Mensajes" }).click();
+    await page.waitForURL((u) => u.pathname === "/panel/mensajes");
+    const ahora = await sinLeer();
+    expect(ahora).toBeLessThan(antes);
+    await expect(menu(page).getByRole("link", { name: nombre(ahora), exact: true })).toBeVisible({ timeout: 10_000 });
   });
 
   // P5·T7 · 15.2-3: si la tienda abre la conversación antes de 15 minutos, el aviso se descarta al tomarlo
