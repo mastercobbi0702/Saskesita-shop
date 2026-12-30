@@ -2853,7 +2853,7 @@ Archivos: `saskesita/supabase/migrations/0053_chat.sql` y su reversa, `saskesita
 
 **Los dos órdenes.**
 
-- Con el código nuevo y el SQL viejo, el layout del panel consultaría `conversaciones`, que no existe, y el respaldo diario se caería entero. Por eso el SQL va primero.
+- Con el código nuevo y el SQL viejo, lo que de verdad se cae es el respaldo diario, entero (copia el depósito `mensajes`, que no existe). Lo demás no se cae, pero se llena Sentry y el chat queda apagado: el contador «Mensajes» del panel da 0 sin error (`layout.tsx`); «Mi pedido» vuelve a WhatsApp, con un aviso a Sentry por visita (`leer.ts`); el detalle de un pedido manda avisos a Sentry; `/panel/mensajes` y «Mi cuenta → Mensajes» muestran su error; y el cron manda un aviso a Sentry al día (`cron.fotos_mensajes.fallo`). Por eso el SQL va primero.
 - Con el SQL nuevo y el código viejo no cambia nada: con la tienda apagada el chat responde `CHAT_NO_DISPONIBLE`; `tareas_hoy` trae una cola de más, que el panel de hoy ignora, y `mantenimiento_diario` regresa ceros de más.
 
 **Datos.** No hay datos que migrar.
@@ -3142,14 +3142,22 @@ select public.version_esquema() as version_esquema,
 
 **5. La tienda web responde.** Después de fusionar y del despliegue de Vercel, `/api/health` está en `ok` (lo revisa `chat.sh`). Las clientas no ven el chat hasta la Etapa B: la tienda sigue apagada.
 
+A mano, con la sesión de la administradora (hoy `/api/health` no toca nada del chat y el contador del menú se traga el error):
+
+- «Mensajes» abre la bandeja vacía y sin error;
+- el detalle de un pedido muestra «Mensajes de este pedido» sin error;
+- Reembolsos → «Devoluciones» carga.
+
 ### Reversa
 
-**Orden:** primero se revierte el código, si ya se fusionó (Revert del PR y esperar a Vercel), después la 0054 y al final la 0053. Si solo se revierte la base con el código nuevo publicado, pasa lo de «Los dos órdenes» de arriba (el panel y el respaldo diario se caen).
+**Orden:** primero se revierte el código, si ya se fusionó (Revert del PR y esperar a Vercel), después la 0054 y al final la 0053. Si solo se revierte la base con el código nuevo publicado, pasa lo de «Los dos órdenes» de arriba (se cae el respaldo diario y Sentry se llena; el panel no se cae).
 
 - La corre `chat.sh reversa` (o `aplicar-0053.sh reversa`), después de la de la 0054.
 - **Se niega con la 0054 puesta:** «Primero la reversa de la 0054».
 - Descarta los avisos del chat que no han salido (`ultimo_error = 'reversa_0053'`), devuelve las cuatro funciones a su versión de antes (copia literal, con sus permisos) y quita las 22 funciones nuevas.
 - **Las tablas, sus políticas y el depósito se quedan si tienen algo, sin error** (como el depósito `devoluciones` en la reversa de la 0048); si están vacíos, se quitan. Si se quedan las tablas, se queda también `_mensajes_inmutables`: su disparador depende de ella. Si se quedan fotos en `mensajes`, la reversa no las borra, pero el respaldo diario del código revertido ya no las copia.
+- Si se quedan datos, los mensajes y las fotos ya no se borran solos (la reversa devuelve el `mantenimiento_diario` de la 0046 y el código revertido quita el borrado de fotos del cron): antes de 12 meses hay que volver a aplicar la 0053 o borrarlos; avísale a Claude.
+- Para volver a aplicarla, la previa d sale con filas: avísale a Claude.
 - La reversa de un depósito nunca se ha corrido en producción. Si `storage` la rechaza, la transacción no cambia nada; si el depósito vacío se queda, la iii lo dice.
 - Es re-ejecutable.
 
@@ -3553,6 +3561,12 @@ select public.version_esquema() as version_esquema,
 
 **5. La tienda web responde.** Después de fusionar y del despliegue de Vercel, `/api/health` está en `ok` (lo revisa `chat.sh`). Con la tienda apagada y sin mensajes, el panel no ofrece «Por mensaje en la tienda web»: todo se ve como antes.
 
+A mano, con la sesión de la administradora (hoy `/api/health` no toca nada del chat y el contador del menú se traga el error):
+
+- «Mensajes» abre la bandeja vacía y sin error;
+- el detalle de un pedido muestra «Mensajes de este pedido» sin error;
+- Reembolsos → «Devoluciones» carga.
+
 ### Reversa
 
 **Orden:** primero se revierte el código, si ya se fusionó; después esta reversa y después la de la 0053. Si solo se revierte la base con el código nuevo publicado, la pestaña «Devoluciones» de Reembolsos se cae (pide `devoluciones.mensaje_id`).
@@ -3686,8 +3700,10 @@ La cadena deja la tienda apagada. Esto va después, en este orden. Claude pasa e
    - Además de las de la 0036, tiene estas compuertas: `productos_sin_pais`, `aviso_privacidad`, `contacto_proveedor` y `festivos`.
    - Sus copias de `0036_activar.sql` y de `invariantes_pedido_confiable.sql` (la versión de la 0048) se volvieron a fijar en B7 T10, con su sha256 en `HUELLAS` y en `ORIGEN.txt`.
 13. **Humo del chat en producción (con la tienda ya encendida):** con una cuenta de prueba de la dueña y un iPhone real:
+   - el pedido de prueba: con la tienda encendida es un pedido real (aparta existencias, manda correos y sale en «Hoy»). Usa un pedido por transferencia de una pieza con existencia de sobra, a nombre de la cuenta de prueba; al terminar, cancélalo en el panel (La clienta canceló · WhatsApp) o déjalo vencer; su conversación se borra sola a los 12 meses;
    - escribir como invitada, desde el enlace de un pedido de prueba, y con la cuenta;
    - mandar solo una foto del carrete (el iPhone la guarda en HEIC: la tienda web la manda como JPEG; si dice que no puede, avísale a Claude);
+   - después, elegir tres fotos del carrete a la vez: la pestaña no debe cerrarse ni volver a cargarse sola (el iPhone las reduce las tres al mismo tiempo); si se cae, avísale a Claude;
    - responder desde el panel y ver la respuesta en el iPhone sin recargar;
    - en un pedido de prueba con un mensaje, ver que «Cancelar» ofrece «Por mensaje en la tienda web» con ese mensaje, **sin registrar nada**.
 14. **Cuando el repositorio vuelva a ser privado y funcione el respaldo con datos (#83):** publicar el aviso con la línea de las copias de seguridad (§0050, D10).

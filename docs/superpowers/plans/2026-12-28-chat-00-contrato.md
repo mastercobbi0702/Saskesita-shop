@@ -1042,6 +1042,10 @@ Convenciones de esta sección:
 - Avisos (sección 9). Solo si el `*_sin_leer_desde` del otro lado **era nulo** antes de este mensaje:
   - de la clienta: `perform public._encolar_aviso(coalesce(c.pedido_id, p_pedido_id), 'tienda_mensaje_nuevo', 'tienda', jsonb_build_object('conversacion_id', c.id, 'mensaje_id', v_id), 'chat:tienda:' || v_id, now() + interval '7 days', now() + interval '15 minutes');`
   - de la tienda: `perform public._encolar_aviso(c.pedido_id, 'te_contestamos', 'clienta', jsonb_build_object('conversacion_id', c.id, 'mensaje_id', v_id), 'chat:clienta:' || v_id, now() + interval '7 days', now() + interval '15 minutes');`
+- Aviso de lo que quedó sin leer al que manda (revisión de la rama, A1; diseño 9, «Un correo por ronda»). Si su marca de lo leído subió con `p_visto_hasta` y le queda un mensaje del otro lado sin leer, el primero (`order by id limit 1`, `id >` su marca nueva) lleva su aviso, igual que el de la ronda pero con `enviar_desde = greatest(now(), <creado_en de ese mensaje> + interval '15 minutes')`:
+  - la clienta manda: `te_contestamos`, `'clienta'`, `c.pedido_id`, clave `'chat:clienta:' || <id>`;
+  - la tienda manda: `tienda_mensaje_nuevo`, `'tienda'`, `coalesce(c.pedido_id, <pedido_id de ese mensaje>)`, clave `'chat:tienda:' || <id>`.
+  - La clave es la del aviso de ese mensaje: si ya existe, `_encolar_aviso` no lo repite.
 
 **8 · `mensajes_clienta`** → `{"ok": true, "conversacion": null | {"id", "estado", "sin_leer": integer, "fotos_usadas": integer, "clienta_escribio": boolean}, "mensajes": [{"id", "autor", "firma": "Saskesita"|null, "texto", "creado_en", "pedido_numero": text|null, "fotos": [uuid]}], "hay_anteriores": boolean}`.
 - `p_crear` falso: sin conversación, `{"ok": true, "conversacion": null, "mensajes": [], "hay_anteriores": false}`.
@@ -1080,7 +1084,7 @@ Convenciones de esta sección:
 4. El objeto: `select o.metadata->>'mimetype', (o.metadata->>'size')::bigint from storage.objects o where o.bucket_id = 'mensajes' and o.name = p_ruta`, como `registrar_comprobante` (`0036:4151-4158`). Si no está, si el tipo no es el de la foto o si el tamaño no está entre 1 y 5242880, `CHAT_FOTO_INVALIDA`.
 5. `update … set sha256 = p_sha256, tamano_bytes = <tamaño real>`. Regresa su `id`.
 
-**12 · `marcar_leida_clienta`** → `{"ok": true}`. Acceso con `p_crear` falso; sin conversación, `{"ok": true}` sin hacer nada. Si no, bloquea y aplica la marca de la clienta con `p_hasta_id`.
+**12 · `marcar_leida_clienta`** → `{"ok": true}`. Acceso con `p_crear` falso; sin conversación, `{"ok": true}` sin hacer nada. Si no, bloquea y aplica la marca de la clienta con `p_hasta_id`. Si la marca subió y queda un mensaje de la tienda sin leer, encola el aviso del primero como `_chat_registrar_mensaje` (`te_contestamos`, `c.pedido_id`, `'chat:clienta:' || <id>`, `now() + interval '7 days'`, `greatest(now(), <creado_en> + interval '15 minutes')`; revisión de la rama, A1).
 
 **13 · `foto_clienta`** → `{"ok": true, "ruta": text}`. Acceso con `p_crear` falso. La foto debe ser de su conversación y estar mandada (`mensaje_id` no nulo) o ser suya, pendiente y confirmada (`subida_por = 'clienta'` y `sha256` no nulo). Si no, `SIN_ACCESO`.
 
@@ -1122,7 +1126,7 @@ Convenciones de esta sección:
 - Sin los dos, `CHAT_NO_EXISTE`.
 - Si no existe, la crea con `_chat_crear_conversacion`.
 
-**18 · `marcar_leida_panel`**: si la conversación no existe, no hace nada. Si existe, bloquea y aplica la marca de la tienda con `p_hasta_id`.
+**18 · `marcar_leida_panel`**: si la conversación no existe, no hace nada. Si existe, bloquea y aplica la marca de la tienda con `p_hasta_id`. Si la marca subió y queda un mensaje de la clienta sin leer, encola el aviso del primero (`tienda_mensaje_nuevo`, `coalesce(c.pedido_id, <pedido_id del mensaje>)`, `'chat:tienda:' || <id>`, `now() + interval '7 days'`, `greatest(now(), <creado_en> + interval '15 minutes')`; revisión de la rama, A1).
 
 **19 · `resolver_conversacion_panel`**: si no existe, `CHAT_NO_EXISTE`; ya resuelta, no cambia nada. Si no, `estado = 'resuelta'`, `resuelta_en = now()`, `resuelta_por = <persona>` y `esperando_desde = null`.
 
