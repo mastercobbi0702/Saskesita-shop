@@ -434,13 +434,21 @@ describe.skipIf(!HAY_DB)("0054 · las cinco funciones con un mensaje", () => {
     const r = datos<{ devolucion_id: string; ya_existia: boolean }>(await registrar(`chat:${msg}`, null));
     expect(r.ya_existia).toBe(false);
 
-    const [d] = await sql<{ origen_aviso: string; mensaje_id: string | null; avisado_en: Date; solicitada_en: Date }>(
-      "select origen_aviso, mensaje_id, avisado_en, solicitada_en from public.devoluciones where id = $1",
+    const [d] = await sql<{
+      origen_aviso: string;
+      mensaje_id: string | null;
+      avisado_en: Date;
+      solicitada_en: Date;
+      responder_antes_de: Date | null;
+    }>(
+      "select origen_aviso, mensaje_id, avisado_en, solicitada_en, responder_antes_de from public.devoluciones where id = $1",
       [r.devolucion_id],
     );
     expect(d).toMatchObject({ origen_aviso: "chat", mensaje_id: String(msg) });
     expect(d.avisado_en.toISOString()).toBe(en.toISOString());
     expect(d.solicitada_en.toISOString()).toBe(en.toISOString());
+    // Revisión de la rama, A6 (D4-4; diseño 17.8): el plazo legal sale de la hora del mensaje, no de now().
+    expect(d.responder_antes_de?.toISOString()).toBe(new Date(en.getTime() + 15 * 86_400_000).toISOString());
     expect(datos(await registrar(`chat:${msg}`, null))).toEqual({ devolucion_id: r.devolucion_id, ya_existia: true });
   });
 
@@ -536,7 +544,14 @@ describe.skipIf(!HAY_DB)("0054 · las cinco funciones con un mensaje", () => {
       });
 
     expect(codigoDe(await revocar(despues))).toBe("FUERA_DE_PLAZO");
-    expect(datos<{ ya_existia: boolean }>(await revocar(antes)).ya_existia).toBe(false);
+    const r = datos<{ devolucion_id: string; ya_existia: boolean }>(await revocar(antes));
+    expect(r.ya_existia).toBe(false);
+    // A6: en la revocación no hay plazo para responder.
+    const [d] = await sql<{ responder_antes_de: Date | null }>(
+      "select responder_antes_de from public.devoluciones where id = $1",
+      [r.devolucion_id],
+    );
+    expect(d.responder_antes_de).toBeNull();
   });
 
   it("la gracia de la preventa: un mensaje un minuto antes de su fin pasa; uno un minuto después da FUERA_DE_PLAZO", async () => {
