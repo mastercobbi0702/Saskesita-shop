@@ -405,15 +405,15 @@ describe.skipIf(!HAY_DB)("B5 T7 · plazo nuevo para liquidar una preventa (B/PV-
       [`plazo_nuevo:${pago}:${e}`],
     );
     expect(a).toEqual({ premisa: true, plazo_nuevo: true, sin_subida: true });
-    // B5-bis T15 (2): el correo le dice que lo mande por WhatsApp antes de la fecha nueva.
+    // B5-bis T15 (2) y 13.3 del chat (0053): el correo le dice que nos lo mande en un mensaje antes de la fecha nueva.
     const { c } = await correo(`plazo_nuevo:${pago}:${e}`);
     expect(c.parrafos.at(-1)).toMatch(
-      /^Ya no puedes subir comprobantes desde el sitio: mándanos tu comprobante por WhatsApp antes del .+\.$/,
+      /^Ya no puedes subir comprobantes desde el sitio: escríbenos un mensaje con una captura de tu comprobante antes del .+\.$/,
     );
     // No había gracia:<pago> (la tienda está apagada): la nueva toma esa clave.
     expect((await avisosDelPago(pago)).find((x) => x.clave_idem === `gracia:${pago}`)?.tipo).toBe("gracia_liquidar");
 
-    // La clienta ya no puede subir (3 rechazos): manda su comprobante por WhatsApp y el panel lo
+    // La clienta ya no puede subir (3 rechazos): manda su comprobante en un mensaje y el panel lo
     // adjunta sin tope (B3 D4), en el plazo nuevo; se aprueba y la preventa queda pagada.
     const adj = await adjuntar(pago, fechaCentro(0));
     expect(adj.ronda, "una cuarta ronda, del panel").toBe(4);

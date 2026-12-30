@@ -20,6 +20,9 @@ vi.mock("next/server", () => ({ after: m.after }));
 vi.mock("@/lib/avisos/procesar", () => ({ procesarAvisos: vi.fn() }));
 vi.mock("@/lib/observabilidad", () => ({ capturarError: vi.fn() }));
 vi.mock("@/lib/supabase/admin", () => ({ crearClienteAdmin: m.crearClienteAdmin }));
+// P6·T7: la búsqueda suma los mensajes que sirven de constancia (diseño 17.6).
+const leer = vi.hoisted(() => ({ mensajesParaConstancia: vi.fn(async (_p: string) => [] as unknown[]) }));
+vi.mock("@/lib/chat/leer", () => leer);
 
 import {
   buscarPedidoDevolucionAction,
@@ -69,6 +72,7 @@ describe("buscarPedidoDevolucionAction", () => {
         estado: "entregado",
         soloExistencia: false,
         renglones: [{ id: ITEM, descripcion: "Figura Kuromi · Única", cantidad: 1, esPreventa: false }],
+        mensajes: [],
       },
     });
   });
@@ -160,7 +164,7 @@ describe("registrar, enviada, recibida y rechazar", () => {
       ok: false,
       codigo: "SOLICITUD_YA_ABIERTA",
       error:
-        "Esta solicitud ya estaba registrada (con la misma hora del mensaje) o hay una devolución de este pedido que sigue abierta; no se creó otra. Si es otro mensaje, regístralo con su propia hora; otra devolución se registra cuando se resuelva la abierta.",
+        "Esta solicitud ya estaba registrada (con el mismo mensaje o la misma hora) o hay una devolución de este pedido que sigue abierta; no se creó otra. Si es otro mensaje, regístralo con su propia hora; otra devolución se registra cuando se resuelva la abierta.",
     });
     expect(m.after).not.toHaveBeenCalled();
   });
@@ -438,5 +442,49 @@ describe("recibirConDescuentoAction (B4 T5, C/H3)", () => {
     m.crearClienteAdmin.mockReturnValue(s.cliente);
     expect(await recibirConDescuentoAction(base)).toMatchObject({ ok: false });
     expect(s.bucket.remove).not.toHaveBeenCalled();
+  });
+});
+
+describe("constancia por mensaje en la tienda web (P6·T7; diseño 17.6)", () => {
+  const MENSAJE = {
+    id: 42,
+    conversacion_id: "11111111-1111-4111-8111-111111111111",
+    creado_en: "2026-12-28T18:30:00Z",
+    texto: "Llegó rota",
+    sobre_este_pedido: true,
+    fotos: 1,
+  };
+
+  it("la búsqueda trae los mensajes del pedido para «¿Cuál mensaje?»", async () => {
+    m.createClient.mockResolvedValue(
+      clienteFalso({}, {
+        pedidos: { id: PEDIDO, numero: "SK-01023", estado: "entregado", existencia_enviada_en: null, pedido_items: [] },
+      }),
+    );
+    leer.mensajesParaConstancia.mockResolvedValueOnce([MENSAJE]);
+    expect(await buscarPedidoDevolucionAction("SK-01023")).toMatchObject({ ok: true, datos: { mensajes: [MENSAJE] } });
+    expect(leer.mensajesParaConstancia).toHaveBeenCalledWith(PEDIDO);
+  });
+
+  it("con mensaje manda «chat:<id>» y la hora nula (la pone la base)", async () => {
+    const sb = clienteFalso({ registrar_devolucion_panel: { data: { devolucion_id: DEV, ya_existia: false }, error: null } });
+    m.createClient.mockResolvedValue(sb);
+    const r = await registrarDevolucionAction({
+      pedidoId: PEDIDO,
+      tipo: "defecto",
+      origen: "chat:42",
+      avisadoEn: null,
+      itemIds: [ITEM],
+      nota: "Mensaje en la tienda web n.º 42: «Llegó rota»",
+    });
+    expect(r).toEqual({ ok: true, datos: DEV });
+    expect(sb.rpc).toHaveBeenCalledWith("registrar_devolucion_panel", {
+      p_pedido_id: PEDIDO,
+      p_tipo: "defecto",
+      p_origen: "chat:42",
+      p_avisado_en: null,
+      p_item_ids: [ITEM],
+      p_nota: "Mensaje en la tienda web n.º 42: «Llegó rota»",
+    });
   });
 });

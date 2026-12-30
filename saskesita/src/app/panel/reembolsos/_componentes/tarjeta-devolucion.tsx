@@ -16,7 +16,17 @@ const ORIGEN: Record<FilaDevolucion["origen_aviso"], string> = {
   mi_pedido: "«Mi pedido»",
   correo: "correo",
   whatsapp: "WhatsApp",
+  chat: "mensaje en la tienda web",
 };
+
+/**
+ * Por dónde avisó la clienta (P6, diseño 17.6). Con un mensaje lleva su número; si el mensaje ya se borró (12
+ * meses), la copia de su texto sigue en la nota de la devolución y aquí no se enlaza a la conversación.
+ */
+export function origenDeAviso(fila: Pick<FilaDevolucion, "origen_aviso" | "mensaje_id">): string {
+  const origen = ORIGEN[fila.origen_aviso] ?? fila.origen_aviso;
+  return fila.origen_aviso === "chat" && fila.mensaje_id ? `${origen} (n.º ${fila.mensaje_id})` : origen;
+}
 
 const ETIQUETA = "text-xs uppercase tracking-wider text-gris";
 
@@ -87,7 +97,7 @@ export function TarjetaDevolucion({
         </dd>
         <dt className={ETIQUETA}>Avisó</dt>
         <dd>
-          {fechaHoraPanel(fila.avisado_en)} por {ORIGEN[fila.origen_aviso]}
+          {fechaHoraPanel(fila.avisado_en)} por {origenDeAviso(fila)}
         </dd>
         <dt className={ETIQUETA}>Piezas</dt>
         <dd>

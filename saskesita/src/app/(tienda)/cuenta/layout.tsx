@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { BotonCerrarSesion } from "@/app/panel/_componentes/boton-cerrar-sesion";
 import { obtenerUsuario } from "@/lib/auth/session";
 import { obtenerMiCliente } from "@/lib/datos/cuenta";
+import { obtenerConfigCheckout } from "@/lib/datos/config-publica";
 import { stickerPorClave } from "@/lib/stickers";
 import { NavLateral } from "./_componentes/nav-lateral";
 
@@ -19,7 +20,7 @@ export default async function CuentaLayout({
   const usuario = await obtenerUsuario();
   if (!usuario) redirect("/login");
 
-  const cliente = await obtenerMiCliente();
+  const [cliente, config] = await Promise.all([obtenerMiCliente(), obtenerConfigCheckout()]);
   const nombre = cliente?.nombre?.trim() || "coleccionista";
   const correo = cliente?.email ?? usuario.email ?? "";
 
@@ -60,7 +61,7 @@ export default async function CuentaLayout({
                 ) : null}
               </div>
 
-              <NavLateral />
+              <NavLateral conMensajes={config.pedidoConfiableActivo} />
 
               <div className="border-t border-linea px-6 py-4">
                 <BotonCerrarSesion />

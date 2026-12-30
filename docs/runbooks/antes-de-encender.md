@@ -2566,7 +2566,7 @@ select e.firma, x.problema
  order by 1, 2;
 ```
 
-**3. Huella por función.** El md5 del cuerpo de cada función, el mismo que da el archivo de la 0051, y sus atributos (como en la §0045): las cinco nuevas y `tareas_hoy`. Esperado: **ninguna fila**.
+**3. Huella por función.** El md5 del cuerpo de cada función, el mismo que da el archivo de la 0051, y sus atributos (como en la §0045): las cinco nuevas y `tareas_hoy`. Vale justo después de la 0051: una migración posterior que redefina alguna de estas funciones lo dice en su sección. Esperado: **ninguna fila**.
 
 ```sql
 with esperadas(firma, md5, atributos) as (values
@@ -2837,6 +2837,826 @@ Pregunta para el abogado: ¿basta con avisar por correo a la clienta cuando la t
 
 ---
 
+## §0053 · Chat entre clientas y la tienda
+
+Archivos: `saskesita/supabase/migrations/0053_chat.sql` y su reversa, `saskesita/supabase/reversa/reversa-0053.sql`. Diseño: `docs/superpowers/specs/2026-12-24-chat-tienda-design.md`, secciones 6 a 12 y 16.
+
+### Qué hace
+
+- **Tres tablas nuevas:** `conversaciones` (una por clienta con cuenta o por pedido de invitada), `mensajes` y `mensajes_fotos`. Con RLS: el panel (`authenticated`, administradora y auxiliar) solo las lee; nadie las escribe directo. Un disparador (`mensajes_inmutables`) impide cambiar un mensaje ya mandado.
+- **Un depósito privado, `mensajes`,** de 5 MB por foto, solo JPEG, PNG y WebP, con una política de lectura para el personal (`mensajes_select_personal`).
+- **Funciones.** Crea 23: 16 que se llaman desde fuera (6 de la clienta y `fotos_mensajes_por_borrar`, que ejecuta solo el servidor; 9 del panel, que ejecuta `authenticated` y revisan el rol adentro) y 7 internas, contando la del disparador, que no ejecuta nadie de fuera. Redefine 4, con sus mismos permisos: `_premisa_aviso` y `_render_aviso` (avisos del chat, sección 9 del diseño), `mantenimiento_diario` (el borrado a los 12 meses y de las fotos que no se mandaron, sección 12) y `tareas_hoy` (la cola «Mensajes sin contestar», sección 11). Usa sin redefinir `es_personal`, `_encolar_aviso`, `_acceso_pedido`, `consumir_rate_limit` y `_solo_servidor` (0036) y `extensions.unaccent`. `version_esquema()` sigue en 36.
+- **Para borrar una cuenta a mano,** no lo hagas a las 04:30 del Centro: es cuando corre el mantenimiento (`mantenimiento_diario`).
+- **Con la tienda apagada** las funciones de la clienta y las del panel que escriben responden `CHAT_NO_DISPONIBLE`; las lecturas del panel, marcar leída y resolver funcionan siempre.
+- **El día de la cuota no es uno solo.** Las 200 fotos al día de toda la tienda web se cuentan con el día UTC de `consumir_rate_limit` (ventana fija alineada al epoch, `0029:22-26`: cambia a las 00:00 UTC, que son las 18:00 del Centro); los 150 MB, desde las 00:00 del Centro. Es la misma mezcla de ventanas de la cuota de los comprobantes (diseño 10).
+- **Las huellas de antes.** La de §0046 («5. Huella por función») deja de valer para `mantenimiento_diario`, y la de §0051 («3. Huella por función») para `tareas_hoy`: la 0053 las redefine. `_premisa_aviso` y `_render_aviso` no tienen huella fijada; la previa c revisa las cuatro.
+
+**Los dos órdenes.**
+
+- Con el código nuevo y el SQL viejo, lo que de verdad se cae es el respaldo diario, entero (copia el depósito `mensajes`, que no existe). Lo demás no se cae, pero se llena Sentry y el chat queda apagado: el contador «Mensajes» del panel da 0 sin error (`layout.tsx`); «Mi pedido» vuelve a WhatsApp, con un aviso a Sentry por visita (`leer.ts`); el detalle de un pedido manda avisos a Sentry; `/panel/mensajes` y «Mi cuenta → Mensajes» muestran su error; y el cron manda un aviso a Sentry al día (`cron.fotos_mensajes.fallo`). Por eso el SQL va primero.
+- Con el SQL nuevo y el código viejo no cambia nada: con la tienda apagada el chat responde `CHAT_NO_DISPONIBLE`; `tareas_hoy` trae una cola de más, que el panel de hoy ignora, y `mantenimiento_diario` regresa ceros de más.
+
+**Datos.** No hay datos que migrar.
+
+### Previas (solo lectura)
+
+**a) Lo que la 0053 necesita.** Esperado: **ninguna fila**. Cada fila dice qué falta; si sale alguna, **detente**: falta una migración anterior (la 0036, la 0039, la 0046, la 0051 o la 0052) o la extensión `unaccent`.
+
+```sql
+select falta from (
+  select f as falta from unnest(array[
+    'public.corregir_envio_pedido(uuid,jsonb,text)',
+    'public.es_personal(public.rol_admin[])',
+    'public._encolar_aviso(uuid,text,text,jsonb,text,timestamptz,timestamptz)',
+    'public._acceso_pedido(text,text,uuid)',
+    'public.consumir_rate_limit(text,integer,integer)',
+    'public._solo_servidor()',
+    'extensions.unaccent(regdictionary,text)',
+    'public.tareas_hoy()',
+    'public.mantenimiento_diario()',
+    'public._premisa_aviso(public.avisos)',
+    'public._render_aviso(public.avisos)'
+  ]) as f where to_regprocedure(f) is null
+  union all
+  select 'diccionario extensions.unaccent'
+   where not exists (select 1 from pg_ts_dict d
+                      where d.dictname = 'unaccent' and d.dictnamespace = 'extensions'::regnamespace)
+  union all
+  select t from unnest(array['public.clientes', 'public.pedidos', 'public.pedido_accesos',
+                             'public.usuarios_admin', 'public.avisos']) as t
+   where to_regclass(t) is null
+  union all
+  select 'version_esquema() >= 36' where public.version_esquema() < 36
+) x order by 1;
+```
+
+**b) Todavía no se aplicó.** Esperado: `t|f|0052|20261003004736`.
+
+```sql
+select to_regclass('public.conversaciones') is null as sin_chat,
+       coalesce((public._config('pedido_confiable')->>'activo')::boolean, false) as tienda_encendida,
+       (select max(version) from supabase_migrations.schema_migrations where version ~ '^\d{4}$') as ultima,
+       (select max(version) from supabase_migrations.schema_migrations where version !~ '^\d{4}$') as ultima_larga;
+```
+
+Regla «max de 4 dígitos | max de las largas», como en la previa b de la §0045: si `ultima_larga` no es `20261003004736`, **detente** y avisa.
+
+- Si sale `f|f|0053|20261003004736`, la 0053 ya está aplicada: pasa a la verificación.
+- Si `tienda_encendida` sale en `t`, **detente**: esta cadena se aplica con la tienda apagada.
+
+**c) Las cuatro funciones que la 0053 redefine, como las dejó la cadena.** Esperado: **ninguna fila**. Compara el md5 del cuerpo sin espacios (como la previa c de la §0049): `mantenimiento_diario` de la 0046, `tareas_hoy` de la 0051, y `_premisa_aviso` y `_render_aviso` de la 0039. Si sale alguna, **detente**: producción tiene otra versión. Con la 0053 ya aplicada salen las cuatro como «otra definición».
+
+```sql
+with esperadas(firma, md5) as (values
+  ('public._premisa_aviso(public.avisos)', '71de5b6d6e43ef6949cae24dd72c83eb'),
+  ('public._render_aviso(public.avisos)', '9287fed1c912a7884601615492487cd3'),
+  ('public.mantenimiento_diario()', 'e2e83a3b5ef061e34780c5274ede49d3'),
+  ('public.tareas_hoy()', '6102b5d2ad183b1e9c734ddd07b33df4')
+)
+select e.firma, case when p.oid is null then 'falta' else 'otra definición' end as problema
+  from esperadas e
+  left join pg_proc p on p.oid = to_regprocedure(e.firma)
+ where p.oid is null or md5(regexp_replace(p.prosrc, '[ \t\n\r]+', '', 'g')) <> e.md5
+ order by 1;
+```
+
+**d) Nada del chat existe todavía.** Esperado: **ninguna fila**. Cada fila dice qué ya existe; si sale alguna y la b no dijo que la 0053 ya está aplicada, **detente** y avisa.
+
+```sql
+select existe from (
+  select t as existe from unnest(array['public.conversaciones', 'public.mensajes', 'public.mensajes_fotos']) as t
+   where to_regclass(t) is not null
+  union all
+  select 'depósito mensajes' where exists (select 1 from storage.buckets where id = 'mensajes')
+  union all
+  select 'política storage.objects.mensajes_select_personal'
+   where exists (select 1 from pg_policies
+                  where schemaname = 'storage' and tablename = 'objects' and policyname = 'mensajes_select_personal')
+  union all
+  select 'función public.' || p.oid::regprocedure::text
+    from pg_proc p
+   where p.pronamespace = 'public'::regnamespace
+     and p.proname = any (array['_mensajes_inmutables', '_chat_texto', '_chat_crear_conversacion',
+       '_chat_conversacion_clienta', '_chat_fotos_vivas', '_chat_sin_leer_desde', '_chat_registrar_mensaje',
+       'mensajes_clienta', 'enviar_mensaje_clienta', 'autorizar_foto_clienta', 'registrar_foto_clienta',
+       'marcar_leida_clienta', 'foto_clienta', 'bandeja_mensajes_panel', 'conversacion_panel',
+       'enviar_mensaje_panel', 'abrir_conversacion_panel', 'marcar_leida_panel', 'resolver_conversacion_panel',
+       'autorizar_foto_panel', 'registrar_foto_panel', 'mensajes_de_pedido_panel', 'fotos_mensajes_por_borrar'])
+) x order by 1;
+```
+
+**e) La tarea de avisos.** Informativa. En producción debe salir `avisos-saskesita|*/5 * * * *|t`: se programó en la Etapa A (marca `0036-avisos-verificada`). En la base local no existe. Si falta, la 0053 se aplica igual, pero hay que programarla (`saskesita/supabase/snippets/0036_programar_avisos.sql`) antes de la Etapa B; sin ella, los correos de los 15 minutos esperan al cron diario de Vercel.
+
+```sql
+select jobname, schedule, active from cron.job where jobname = 'avisos-saskesita';
+```
+
+### Aplicar
+
+Lo hace `chat.sh` (o `aplicar-0053.sh` suelto): respaldo del día, previas y `psql --single-transaction -v ON_ERROR_STOP=1` sobre la copia fijada de la 0053. Registra la versión `0053` en `supabase_migrations.schema_migrations` y termina con la verificación. La migración es re-ejecutable. Espera hasta 5 segundos por los candados; si no los consigue, se cae sin dejar nada a medias y se vuelve a correr. «Falta la 0052» o `GUARDA_0053`: falta una migración anterior o una de las cuatro funciones no es la de la cadena; **detente**.
+
+### Verificación (solo lectura)
+
+**1. Tablas, depósito, políticas y funciones.** Esperado: **ninguna fila**; cada fila dice qué falta.
+
+```sql
+select falta from (
+  select 'tabla ' || t as falta from unnest(array['public.conversaciones', 'public.mensajes', 'public.mensajes_fotos']) as t
+   where to_regclass(t) is null
+  union all
+  select 'RLS en ' || c.oid::regclass::text
+    from pg_class c
+   where c.oid in (select to_regclass(t) from unnest(array['public.conversaciones', 'public.mensajes', 'public.mensajes_fotos']) as t)
+     and not c.relrowsecurity
+  union all
+  select 'depósito mensajes'
+   where not exists (select 1 from storage.buckets b
+                      where b.id = 'mensajes' and not b.public and b.file_size_limit = 5242880
+                        and b.allowed_mime_types is not null
+                        and (select array_agg(m order by m) from unnest(b.allowed_mime_types) as m)
+                            = array['image/jpeg', 'image/png', 'image/webp'])
+  union all
+  select 'política ' || x from unnest(array[
+    'public.conversaciones.conversaciones_lee_personal',
+    'public.mensajes.mensajes_lee_personal',
+    'public.mensajes_fotos.mensajes_fotos_lee_personal',
+    'storage.objects.mensajes_select_personal'
+  ]) as x
+   where not exists (select 1 from pg_policies p where p.schemaname || '.' || p.tablename || '.' || p.policyname = x)
+  union all
+  select 'índice ' || i from unnest(array['public.idx_mensajes_creado_en', 'public.idx_mensajes_acceso']) as i
+   where to_regclass(i) is null
+  union all
+  select 'disparador mensajes_inmutables'
+   where not exists (select 1 from pg_trigger g
+                      where g.tgname = 'mensajes_inmutables' and g.tgrelid = to_regclass('public.mensajes')
+                        and g.tgfoid = to_regprocedure('public._mensajes_inmutables()'))
+  union all
+  select 'función ' || f from unnest(array[
+    'public._mensajes_inmutables()',
+    'public._chat_texto(text)',
+    'public._chat_crear_conversacion(uuid,uuid)',
+    'public._chat_conversacion_clienta(text,text,uuid,boolean)',
+    'public._chat_fotos_vivas(uuid)',
+    'public._chat_sin_leer_desde(uuid,text,bigint)',
+    'public._chat_registrar_mensaje(uuid,text,uuid,uuid,uuid,text,uuid[],bigint)',
+    'public.mensajes_clienta(text,text,uuid,bigint,bigint)',
+    'public.enviar_mensaje_clienta(text,text,uuid,text,text,uuid[],bigint)',
+    'public.autorizar_foto_clienta(text,text,uuid,text,integer)',
+    'public.registrar_foto_clienta(text,text,uuid,text,text)',
+    'public.marcar_leida_clienta(text,text,uuid,bigint)',
+    'public.foto_clienta(text,text,uuid,uuid)',
+    'public.bandeja_mensajes_panel(text,text,integer)',
+    'public.conversacion_panel(uuid,bigint,bigint)',
+    'public.enviar_mensaje_panel(uuid,uuid,text,uuid[],bigint)',
+    'public.abrir_conversacion_panel(uuid,uuid)',
+    'public.marcar_leida_panel(uuid,bigint)',
+    'public.resolver_conversacion_panel(uuid)',
+    'public.autorizar_foto_panel(uuid,text,integer)',
+    'public.registrar_foto_panel(uuid,text,text)',
+    'public.mensajes_de_pedido_panel(uuid,integer)',
+    'public.fotos_mensajes_por_borrar(integer)'
+  ]) as f where to_regprocedure(f) is null
+) x order by 1;
+```
+
+**2. Permisos de las funciones y de las tablas.** Nadie de fuera (`anon`) ejecuta ninguna. Las seis de la clienta y `fotos_mensajes_por_borrar`, solo el servidor (`service_role`); las nueve del panel, solo `authenticated` (con la sesión de la dueña o de la auxiliar: el rol se revisa adentro); las siete internas, nadie; `tareas_hoy`, `authenticated` y `service_role`, como antes; `mantenimiento_diario`, `_premisa_aviso` y `_render_aviso`, nadie, como antes. Las tres tablas: solo `select` para `authenticated`. Esperado: **ninguna fila**. Cada fila dice qué permiso sobra o falta.
+
+```sql
+with esperadas(firma, panel, servidor) as (values
+  ('public._mensajes_inmutables()', false, false),
+  ('public._chat_texto(text)', false, false),
+  ('public._chat_crear_conversacion(uuid,uuid)', false, false),
+  ('public._chat_conversacion_clienta(text,text,uuid,boolean)', false, false),
+  ('public._chat_fotos_vivas(uuid)', false, false),
+  ('public._chat_sin_leer_desde(uuid,text,bigint)', false, false),
+  ('public._chat_registrar_mensaje(uuid,text,uuid,uuid,uuid,text,uuid[],bigint)', false, false),
+  ('public.mensajes_clienta(text,text,uuid,bigint,bigint)', false, true),
+  ('public.enviar_mensaje_clienta(text,text,uuid,text,text,uuid[],bigint)', false, true),
+  ('public.autorizar_foto_clienta(text,text,uuid,text,integer)', false, true),
+  ('public.registrar_foto_clienta(text,text,uuid,text,text)', false, true),
+  ('public.marcar_leida_clienta(text,text,uuid,bigint)', false, true),
+  ('public.foto_clienta(text,text,uuid,uuid)', false, true),
+  ('public.bandeja_mensajes_panel(text,text,integer)', true, false),
+  ('public.conversacion_panel(uuid,bigint,bigint)', true, false),
+  ('public.enviar_mensaje_panel(uuid,uuid,text,uuid[],bigint)', true, false),
+  ('public.abrir_conversacion_panel(uuid,uuid)', true, false),
+  ('public.marcar_leida_panel(uuid,bigint)', true, false),
+  ('public.resolver_conversacion_panel(uuid)', true, false),
+  ('public.autorizar_foto_panel(uuid,text,integer)', true, false),
+  ('public.registrar_foto_panel(uuid,text,text)', true, false),
+  ('public.mensajes_de_pedido_panel(uuid,integer)', true, false),
+  ('public.fotos_mensajes_por_borrar(integer)', false, true),
+  ('public._premisa_aviso(public.avisos)', false, false),
+  ('public._render_aviso(public.avisos)', false, false),
+  ('public.mantenimiento_diario()', false, false),
+  ('public.tareas_hoy()', true, true)
+), tablas(firma) as (values ('public.conversaciones'), ('public.mensajes'), ('public.mensajes_fotos'))
+select e.firma, x.problema
+  from esperadas e
+  cross join lateral (select to_regprocedure(e.firma) as oid) p
+  cross join lateral (values
+    (case when p.oid is null then 'falta' end),
+    (case when has_function_privilege('anon', p.oid, 'execute') then 'anon la ejecuta' end),
+    (case when has_function_privilege('authenticated', p.oid, 'execute') <> e.panel
+          then case when e.panel then 'authenticated ya no la ejecuta' else 'authenticated la ejecuta' end end),
+    (case when has_function_privilege('service_role', p.oid, 'execute') <> e.servidor
+          then case when e.servidor then 'service_role ya no la ejecuta' else 'service_role la ejecuta' end end)
+  ) as x(problema)
+ where x.problema is not null
+union all
+select t.firma, x.problema
+  from tablas t
+  cross join lateral (select to_regclass(t.firma) as oid) r
+  cross join lateral (values
+    (case when r.oid is null then 'falta' end),
+    (case when has_table_privilege('anon', r.oid, 'select,insert,update,delete,truncate,references,trigger')
+          then 'anon tiene permisos' end),
+    (case when not has_table_privilege('authenticated', r.oid, 'select') then 'authenticated ya no la lee' end),
+    (case when has_table_privilege('authenticated', r.oid, 'insert,update,delete,truncate,references,trigger')
+          then 'authenticated escribe' end),
+    (case when has_table_privilege('service_role', r.oid, 'select,insert,update,delete,truncate,references,trigger')
+          then 'service_role tiene permisos' end)
+  ) as x(problema)
+ where x.problema is not null
+ order by 1, 2;
+```
+
+**3. Huella por función.** El md5 del cuerpo de cada función, el mismo que da el archivo de la 0053, y sus atributos (como en la §0045): las 23 nuevas y las cuatro redefinidas, 27 renglones. Vale justo después de la 0053: una migración posterior que redefina alguna de estas funciones lo dice en su sección (la 0054 redefine cinco de antes, ninguna de estas). Esperado: **ninguna fila**.
+
+```sql
+with esperadas(firma, md5, atributos) as (values
+  ('public._chat_conversacion_clienta(text,text,uuid,boolean)', '45b4611b210625f1cfc1cf6e3fcf906c', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_numero text, p_token text, p_auth_uid uuid, p_crear boolean'),
+  ('public._chat_crear_conversacion(uuid,uuid)', 'aaef680ade5adc147e105afab05b93fa', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=uuid argumentos=p_cliente_id uuid, p_pedido_id uuid'),
+  ('public._chat_fotos_vivas(uuid)', 'e41cd52fcec3b44c2c2f4ac8b4b99768', 'definer stable search_path="" lenguaje=sql strict=false devuelve=integer argumentos=p_conversacion_id uuid'),
+  ('public._chat_registrar_mensaje(uuid,text,uuid,uuid,uuid,text,uuid[],bigint)', '58cf28446fb9698adb8c68d84ab08fa3', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_conversacion_id uuid, p_autor text, p_personal_id uuid, p_acceso_id uuid, p_pedido_id uuid, p_texto text, p_fotos uuid[], p_visto_hasta bigint'),
+  ('public._chat_sin_leer_desde(uuid,text,bigint)', 'b4abba928e93c432ed08e8fb1a818bad', 'definer stable search_path="" lenguaje=sql strict=false devuelve=timestamp with time zone argumentos=p_conversacion_id uuid, p_autor text, p_leido_hasta bigint'),
+  ('public._chat_texto(text)', 'ce4cae5fffec63cf19cf03b72a0a8154', 'invoker immutable search_path="" lenguaje=sql strict=false devuelve=text argumentos=p_texto text'),
+  ('public._mensajes_inmutables()', 'e67b320335f930f3ab68eff75a824665', 'invoker volatile search_path="" lenguaje=plpgsql strict=false devuelve=trigger argumentos='),
+  ('public._premisa_aviso(public.avisos)', '2ade13d7238f24f329e7307dea9c9590', 'definer stable search_path="" lenguaje=plpgsql strict=false devuelve=boolean argumentos=p_aviso avisos'),
+  ('public._render_aviso(public.avisos)', '3f63738effe8bbef619887203c81060f', 'definer stable search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_aviso avisos'),
+  ('public.abrir_conversacion_panel(uuid,uuid)', '0c074b4d1ceecf499077b609918396ad', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=uuid argumentos=p_cliente_id uuid, p_pedido_id uuid'),
+  ('public.autorizar_foto_clienta(text,text,uuid,text,integer)', 'a651b6b3f758ed80908a207f24b0ef8d', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_numero text, p_token text, p_auth_uid uuid, p_mime text, p_tamano integer'),
+  ('public.autorizar_foto_panel(uuid,text,integer)', 'ec8213ace95de26b3df56c9ac8997bb5', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=text argumentos=p_conversacion_id uuid, p_mime text, p_tamano integer'),
+  ('public.bandeja_mensajes_panel(text,text,integer)', '31a593901d1554db5e8d5d5035883fe4', 'definer stable search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_filtro text DEFAULT ''todas''::text, p_q text DEFAULT NULL::text, p_pagina integer DEFAULT 1'),
+  ('public.conversacion_panel(uuid,bigint,bigint)', '310842149b09ba93eaa0698d86b8ab4f', 'definer stable search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_id uuid, p_desde_id bigint DEFAULT NULL::bigint, p_antes_id bigint DEFAULT NULL::bigint'),
+  ('public.enviar_mensaje_clienta(text,text,uuid,text,text,uuid[],bigint)', '6e1e3918bd67c53adf8a4ca2ed3c7b3b', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_numero text, p_token text, p_auth_uid uuid, p_pedido_numero text, p_texto text, p_fotos uuid[], p_visto_hasta bigint'),
+  ('public.enviar_mensaje_panel(uuid,uuid,text,uuid[],bigint)', '094da830204f07d35c70d6901e7e366f', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=bigint argumentos=p_conversacion_id uuid, p_pedido_id uuid, p_texto text, p_fotos uuid[], p_visto_hasta bigint'),
+  ('public.foto_clienta(text,text,uuid,uuid)', '5907307ac6e4112eca58d2259237e137', 'definer stable search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_numero text, p_token text, p_auth_uid uuid, p_foto_id uuid'),
+  ('public.fotos_mensajes_por_borrar(integer)', '21733f64bc7e928c404429075f52c3a6', 'definer stable search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_tope integer DEFAULT 1000'),
+  ('public.mantenimiento_diario()', '0217667a118a3bd3ba1387d090937340', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos='),
+  ('public.marcar_leida_clienta(text,text,uuid,bigint)', '306f97c8b75d8a2869e3e89d0e4dc08b', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_numero text, p_token text, p_auth_uid uuid, p_hasta_id bigint'),
+  ('public.marcar_leida_panel(uuid,bigint)', 'edde2e0d49710f88d45e50a12e3be172', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=void argumentos=p_conversacion_id uuid, p_hasta_id bigint'),
+  ('public.mensajes_clienta(text,text,uuid,bigint,bigint)', '560cdddd9937e304552cfe2af9b943c5', 'definer stable search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_numero text, p_token text, p_auth_uid uuid, p_desde_id bigint DEFAULT NULL::bigint, p_antes_id bigint DEFAULT NULL::bigint'),
+  ('public.mensajes_de_pedido_panel(uuid,integer)', 'c965b21aa5d6af318854c0793855e7fe', 'definer stable search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_pedido_id uuid, p_limite integer DEFAULT 5'),
+  ('public.registrar_foto_clienta(text,text,uuid,text,text)', '43ef2bd7ef0e10fc85eb4d3f675b5b83', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_numero text, p_token text, p_auth_uid uuid, p_ruta text, p_sha256 text'),
+  ('public.registrar_foto_panel(uuid,text,text)', '242dbabfb039fa8ee6d7fa080fddb1e0', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=uuid argumentos=p_conversacion_id uuid, p_ruta text, p_sha256 text'),
+  ('public.resolver_conversacion_panel(uuid)', 'c1fa1c177cec1397e65222f78db4eb12', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=void argumentos=p_conversacion_id uuid'),
+  ('public.tareas_hoy()', 'f1d630794bb76ca066f8b33dcc664f86', 'definer stable search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=')
+), reales as (
+  select e.*, p.oid, md5(p.prosrc) as md5_real,
+         concat_ws(' ', case when p.prosecdef then 'definer' else 'invoker' end,
+                   case p.provolatile when 'i' then 'immutable' when 's' then 'stable' else 'volatile' end,
+                   array_to_string(p.proconfig, ' '),
+                   'lenguaje=' || (select l.lanname from pg_language l where l.oid = p.prolang),
+                   'strict=' || p.proisstrict::text,
+                   'devuelve=' || pg_get_function_result(p.oid),
+                   'argumentos=' || pg_get_function_arguments(p.oid)) as atributos_reales
+    from esperadas e
+    left join pg_proc p on p.oid = to_regprocedure(e.firma)
+)
+select firma, case when oid is null then 'falta'
+                   when md5_real <> md5 then 'otra definición'
+                   else 'otros atributos: ' || atributos_reales end as problema
+  from reales
+ where oid is null or md5_real <> md5 or atributos_reales <> atributos
+ order by 1;
+```
+
+**4. Nada se encendió.** Esperado: `36|f`.
+
+```sql
+select public.version_esquema() as version_esquema,
+       coalesce((public._config('pedido_confiable')->>'activo')::boolean, false) as tienda_encendida;
+```
+
+**5. La tienda web responde.** Después de fusionar y del despliegue de Vercel, `/api/health` está en `ok` (lo revisa `chat.sh`). Las clientas no ven el chat hasta la Etapa B: la tienda sigue apagada.
+
+A mano, con la sesión de la administradora (hoy `/api/health` no toca nada del chat y el contador del menú se traga el error):
+
+- «Mensajes» abre la bandeja vacía y sin error;
+- el detalle de un pedido muestra «Mensajes de este pedido» sin error;
+- Reembolsos → «Devoluciones» carga.
+
+### Reversa
+
+**Orden:** primero se revierte el código, si ya se fusionó (Revert del PR y esperar a Vercel), después la 0054 y al final la 0053. Si solo se revierte la base con el código nuevo publicado, pasa lo de «Los dos órdenes» de arriba (se cae el respaldo diario y Sentry se llena; el panel no se cae).
+
+- La corre `chat.sh reversa` (o `aplicar-0053.sh reversa`), después de la de la 0054.
+- **Se niega con la 0054 puesta:** «Primero la reversa de la 0054».
+- Descarta los avisos del chat que no han salido (`ultimo_error = 'reversa_0053'`), devuelve las cuatro funciones a su versión de antes (copia literal, con sus permisos) y quita las 22 funciones nuevas.
+- **Las tablas, sus políticas y el depósito se quedan si tienen algo, sin error** (como el depósito `devoluciones` en la reversa de la 0048); si están vacíos, se quitan. Si se quedan las tablas, se queda también `_mensajes_inmutables`: su disparador depende de ella. Si se quedan fotos en `mensajes`, la reversa no las borra, pero el respaldo diario del código revertido ya no las copia.
+- Si se quedan datos, los mensajes y las fotos ya no se borran solos (la reversa devuelve el `mantenimiento_diario` de la 0046 y el código revertido quita el borrado de fotos del cron): antes de 12 meses hay que volver a aplicar la 0053 o borrarlos; avísale a Claude.
+- Para volver a aplicarla, la previa d sale con filas: avísale a Claude.
+- La reversa de un depósito nunca se ha corrido en producción. Si `storage` la rechaza, la transacción no cambia nada; si el depósito vacío se queda, la iii lo dice.
+- Es re-ejecutable.
+
+**Previas de la reversa (solo lectura).**
+
+**i) Lo que hay en el chat.** Informativa: con la tienda apagada desde siempre, todo en `0`. Si hay algo, la reversa deja las tablas y el depósito (la iii lo confirma).
+
+```sql
+select (select count(*) from public.conversaciones) as conversaciones,
+       (select count(*) from public.mensajes) as mensajes,
+       (select count(*) from public.mensajes_fotos) as fotos,
+       (select count(*) from storage.objects where bucket_id = 'mensajes') as fotos_en_el_deposito,
+       (select count(*) from public.avisos
+         where tipo in ('tienda_mensaje_nuevo', 'te_contestamos')
+           and enviado_en is null and descartado_en is null) as avisos_pendientes;
+```
+
+**Verificación tras la reversa.**
+
+**i) Las funciones nuevas ya no están.** Esperado: **ninguna fila**; cada fila es una que sigue.
+
+```sql
+select 'función ' || f as sigue from unnest(array[
+  'public._chat_texto(text)',
+  'public._chat_crear_conversacion(uuid,uuid)',
+  'public._chat_conversacion_clienta(text,text,uuid,boolean)',
+  'public._chat_fotos_vivas(uuid)',
+  'public._chat_sin_leer_desde(uuid,text,bigint)',
+  'public._chat_registrar_mensaje(uuid,text,uuid,uuid,uuid,text,uuid[],bigint)',
+  'public.mensajes_clienta(text,text,uuid,bigint,bigint)',
+  'public.enviar_mensaje_clienta(text,text,uuid,text,text,uuid[],bigint)',
+  'public.autorizar_foto_clienta(text,text,uuid,text,integer)',
+  'public.registrar_foto_clienta(text,text,uuid,text,text)',
+  'public.marcar_leida_clienta(text,text,uuid,bigint)',
+  'public.foto_clienta(text,text,uuid,uuid)',
+  'public.bandeja_mensajes_panel(text,text,integer)',
+  'public.conversacion_panel(uuid,bigint,bigint)',
+  'public.enviar_mensaje_panel(uuid,uuid,text,uuid[],bigint)',
+  'public.abrir_conversacion_panel(uuid,uuid)',
+  'public.marcar_leida_panel(uuid,bigint)',
+  'public.resolver_conversacion_panel(uuid)',
+  'public.autorizar_foto_panel(uuid,text,integer)',
+  'public.registrar_foto_panel(uuid,text,text)',
+  'public.mensajes_de_pedido_panel(uuid,integer)',
+  'public.fotos_mensajes_por_borrar(integer)'
+]) as f where to_regprocedure(f) is not null
+ order by 1;
+```
+
+**ii) Las cuatro funciones, como antes de la 0053.** Esperado: **ninguna fila** (el md5 sin espacios de la previa c).
+
+```sql
+with esperadas(firma, md5) as (values
+  ('public._premisa_aviso(public.avisos)', '71de5b6d6e43ef6949cae24dd72c83eb'),
+  ('public._render_aviso(public.avisos)', '9287fed1c912a7884601615492487cd3'),
+  ('public.mantenimiento_diario()', 'e2e83a3b5ef061e34780c5274ede49d3'),
+  ('public.tareas_hoy()', '6102b5d2ad183b1e9c734ddd07b33df4')
+)
+select e.firma, case when p.oid is null then 'falta' else 'otra definición' end as problema
+  from esperadas e
+  left join pg_proc p on p.oid = to_regprocedure(e.firma)
+ where p.oid is null or md5(regexp_replace(p.prosrc, '[ \t\n\r]+', '', 'g')) <> e.md5
+ order by 1;
+```
+
+**iii) Lo que se quedó porque tenía datos.** Informativa. Sin datos sale `f|f|0|f|f`. Con datos, las tablas y `_mensajes_inmutables` en `t`; el depósito y su política, en `t` si tenía fotos.
+
+```sql
+select to_regclass('public.conversaciones') is not null as quedan_las_tablas,
+       exists (select 1 from storage.buckets where id = 'mensajes') as queda_el_deposito,
+       (select count(*) from storage.objects where bucket_id = 'mensajes') as fotos_en_el_deposito,
+       exists (select 1 from pg_policies
+                where schemaname = 'storage' and tablename = 'objects'
+                  and policyname = 'mensajes_select_personal') as queda_su_politica,
+       to_regprocedure('public._mensajes_inmutables()') is not null as queda_mensajes_inmutables;
+```
+
+### Ensayo en local
+
+Pila local saskesita (BD 54332), con la 0053 en `saskesita/supabase/migrations/`:
+
+- La 0053 dos veces con `psql -v ON_ERROR_STOP=1`, `reversa-0053.sql` dos veces y la 0053 dos veces más, sin errores.
+- `tests/integracion/guarda-0053.test.ts`: la guarda deja pasar la pila y se detiene sin la 0052, sin lo que usa y con otra versión de cualquiera de las cuatro que redefine; con `PRUEBA_ENCENDIDO=1`, la 0053 completa dos veces seguidas.
+- `tests/integracion/reversa-0053.test.ts`, en una transacción que se deshace: reversa → H0 dos veces, 0053 → H1 dos veces, reversa → H0, con el chat vaciado; con datos se quedan las tablas, sus políticas y `_mensajes_inmutables`; los avisos pendientes del chat se descartan; con la 0054 puesta se niega.
+- `tests/integracion/runbook-0053.test.ts` corre aquí las previas a a e, la verificación 1 a 4 y las lecturas de la reversa tal como están escritas; la 1 ve lo que falta, la 2 un permiso de más y la 3 otra definición u otros atributos; la b da `0052` con el historial como el de producción; la huella de la 3 es la del archivo de la 0053 y la c, la de las cuatro funciones de antes.
+- `tests/integracion/chat.test.ts`, `chat-avisos.test.ts`, `chat-conservacion.test.ts`, `mantenimiento-purgas.test.ts`, `tareas-hoy*.test.ts` y `tests/rls/chat.test.ts`: lo que hace cada función, sus avisos, el borrado y «Hoy».
+- `aplicar-0053.sh` y `chat.sh` se ensayan con `DESTINO=local` y gh y curl falsos (`.superpowers/scripts/pruebas/probar-aplicar-0053.sh` y `probar-chat.sh`, diseño 16.9).
+
+### Textos nuevos para el abogado
+
+Las referencias son del documento legal `docs/legal/2026-12-16-textos-legales-para-abogado.md` (rama `docs/plano-reorganizacion`, aa5d8a0). Todo esto se publica antes de encender.
+
+**Aviso de privacidad, texto propuesto:**
+- **«2. Qué datos usamos»** (`:675`), después de «Para el boletín» (`:686`), un renglón nuevo:
+  > - **Para los mensajes con la tienda:** lo que nos escribes y las fotos que nos mandas en «Mi cuenta → Mensajes» o en «Mi pedido», la fecha y hora de cada mensaje, el pedido del que hablas y si ya leímos tus mensajes o tú los nuestros. Los lee el personal de la tienda que atiende pedidos. No nos mandes por ahí contraseñas, datos de tarjetas ni tu CLABE.
+- **«3. Para qué usamos tus datos»** (`:693`), el renglón de `:705` pasa a decir:
+  > - Atender tus dudas, aclaraciones y reclamaciones por los mensajes de «Mi cuenta» o «Mi pedido», por correo o por WhatsApp, y avisarte por correo cuando tengas un mensaje nuestro (ese correo no trae el mensaje).
+- **«4. Con quién compartimos tus datos»** (`:716`), Supabase (`:729`):
+  > base de datos, cuentas y archivos privados (comprobantes y fotos de los mensajes).
+- **«5. Cuánto tiempo guardamos tus datos»** (`:742`), después de «Registro de los correos que te mandamos» (`:748`):
+  > - **Mensajes con la tienda y sus fotos:** cada mensaje se borra solo, con sus fotos, 12 meses después de enviarse, aunque la conversación siga. Si eliges una foto y no la mandas, se borra en menos de 3 días. Si pides cancelar tu cuenta, se borran los mensajes de tu cuenta; los de pedidos que hiciste sin cuenta se borran 12 meses después de enviarse. Si un mensaje tuyo sirvió para registrar algo de tu pedido (una cancelación, una devolución o reclamación, el envío de tus piezas en existencia o que nos escribiste a tiempo para pagar), copiamos su texto, su fecha y hora y su número al historial de ese pedido, que guardamos el mismo tiempo que tus pedidos. [SOLO SI SE ACTIVAN LAS COPIAS DE SEGURIDAD CON DATOS: Las copias de seguridad los guardan hasta 90 días más.]
+
+  «Menos de 3 días»: la fila se borra entre 24 y 48 h después de autorizar la foto (6.1), y el archivo con el cron siguiente de las 07:00 UTC; el peor caso es de unas 68 h. «Si pides cancelar tu cuenta» sigue al renglón de la cuenta (`:749`): la tienda web no tiene un botón para borrarla (sección 12). Con la cuenta se va solo su conversación (`conversaciones.cliente_id`, `on delete cascade`). Los pedidos hechos sin cuenta no son de la cuenta (`pedidos.cliente_id` vacío, 4.2), así que su conversación sigue con su enlace y se borra mensaje por mensaje, a los 12 meses.
+
+  «Copiamos su texto»: es la nota que llena `notaDeMensaje` (7.4). La guardan las constancias de cancelación y de devolución (17.3), la bitácora `PEDIR_ENVIO_EXISTENCIA` de «que le manden lo de existencia» (17.1) y la bitácora `CLIENTA_ESCRIBIO` de «Me escribió a tiempo» (`0047_pagos_comprobantes.sql:284-286`; 17.4). El número es el `mensaje_id`: va en la constancia o, en «Me escribió a tiempo», dentro de la nota («n.º 123»).
+- **Aviso simplificado junto a la caja:** `src/components/legal/AvisoSimplificado.tsx:16-17` (`TEXTOS.mensajes`, ya en el código desde la parte 3 del chat) suma `mensajes`:
+  > Tus mensajes y fotos solo los ve la tienda; los usamos para atenderte y cada uno se borra 12 meses después de enviarse, como explica nuestro
+
+**Términos y políticas que nombran WhatsApp como canal después de comprar.**
+- **T&C que lo nombran:** 4.1 (`:108`), 4.5 (`:116`), 5.3 (`:139`, se queda: la entrega se coordina por WhatsApp), 5.4 (`:141`), 6.14 (`:195`), 6.15 (`:197`), 8.2 (`:215`), 8.4 (`:222`, `:224`), 9.4 (`:245`), 10.1 (`:249`), 10.3 (`:253`), 12.4 (`:287`), 13.2 (`:295`), 14.2 (`:305`) y 14.4 (`:309`). La 12.2 (`:283`), la 12.3 (`:285`) y la 15.1 (`:317`) no lo nombran.
+- **Textos propuestos** (decisiones 15 y 18):
+  - **T&C 4.5** (`:116`): «…escríbenos un mensaje, por WhatsApp o por correo antes de que venza tu plazo. Si nos escribiste a tiempo, …». Un mensaje del chat a tiempo cuenta como «nos escribiste a tiempo»; la marca sigue manual (17.4).
+  - **T&C 6.14** (`:195`): «También puedes pedirlo con un mensaje, por correo o por WhatsApp.».
+  - **T&C 8.2** (`:215`): «…o escríbenos con un mensaje en «Mi cuenta → Mensajes» o en «Mi pedido», por correo a […] o por WhatsApp al […]…». Suma: «Si nos escribes un mensaje en la tienda web, tu aviso cuenta desde la fecha y hora en que lo mandaste.». Las dos «escríbenos por WhatsApp o correo» pasan a «escríbenos un mensaje, por WhatsApp o por correo». También el texto de «Mi pedido» en `por_validar` (17.7).
+  - **T&C 8.4** (`:224`): «…desde que nos avisas en «Mi pedido», con un mensaje, por correo o por WhatsApp.». El renglón de `:222` (entrega en persona acordada por WhatsApp) se queda.
+  - **T&C 10.1** (`:249`) y **política 6.1** (`:406`): suman «No nos mandes tu CLABE en los mensajes de la tienda web.» (17.3).
+  - **T&C 13.2** (`:295`) y **política 4.2** (`:390`): «avísanos con un mensaje en la tienda web, por correo o por WhatsApp…». El chat acepta fotos, no video.
+  - **T&C 14.4** (`:309`), en lugar de su texto de hoy:
+    > Un mensaje nuestro por WhatsApp o por los mensajes de la tienda web no arranca ningún plazo para ti: tus plazos siempre cuentan desde nuestro correo (cláusula 14.2). Tus mensajes sí cuentan como aviso: la fecha y hora de tu mensaje es la de tu aviso o tu solicitud.
+  - **Política 1.2** (`:350`): el mismo cambio que la T&C 8.2. La **1.4** (`:354`) acuerda por WhatsApp la entrega en persona: se queda, salvo que el abogado diga otra cosa.
+  - **Política 3.3** (`:384`) y **T&C 9.4** (`:245`), la bonificación: «Pídela con un mensaje desde «Mi pedido», por correo o por WhatsApp: …». Los correos la copian sin parafrasear (13.3, filas 10 y 11; `componer.ts:334`, `dinero.ts:102`, `src/lib/legales/politica-fase3.ts:76`): no cambian hasta su versión (R12).
+  - **T&C 4.1** (`:108`): «…Paga solo a esa cuenta: nunca te pediremos por teléfono, por WhatsApp ni por los mensajes de la tienda web que pagues a otra.». Ahora la tienda puede escribirle primero por el chat (5.5), y el aviso contra fraudes lo nombra.
+  - **T&C 6.15** (`:197`): «Si nos lo pides con un mensaje o por WhatsApp, podemos guardar tu pedido pagado hasta 2 semanas…». Es una petición de la clienta después de comprar, como la 6.14.
+  - **Se quedan con WhatsApp**, cada una por su razón:
+    - **5.4** (`:141`, «Si recoge otra persona, avísanos antes por WhatsApp con su nombre»): es parte de la entrega en persona, que se coordina por WhatsApp (5.3);
+    - **10.3** (`:253`, si no le llega el código del reembolso): la CLABE no entra por mensaje (17.3), y `registrar_eleccion_compensacion` sigue solo por WhatsApp (sección 19);
+    - **12.4** (`:287`): es para quien perdió su enlace o ya le venció, y sin acceso no hay chat;
+    - **14.2** (`:305`): es la tienda buscándola porque su correo rebotó, y el aviso del chat también va a ese correo.
+- **Política de cancelaciones y devoluciones:** además, 6.3 (`:410`) y el contacto (`:434`) se quedan.
+- **Ficha de preventa:**
+  - **3.2** (`:472`), propuesta: «…te escribimos por correo y eliges en «Mi pedido»; también puedes escribirnos con un mensaje en «Mi pedido», a [CORREO DE CONTACTO] o por WhatsApp…». Es una petición de después de comprar (decisión 18).
+  - **3.6** (`:503`), «Todos los avisos llevan número de pedido, botón «Ver mi pedido», horario de atención y WhatsApp». Son dos preguntas, con su propia respuesta:
+    - ¿Se ajusta el texto? Sí. Los correos que invitan a escribir llevan «Escribir un mensaje» (13.3), y el aviso de un mensaje de la tienda («Saskesita te contestó») lleva «Leer la respuesta» y no trae WhatsApp (sección 9). Propuesta: «Los avisos de tu pedido llevan su número, un botón para abrirlo o para escribirnos, el horario de atención y WhatsApp; el aviso de que tienes un mensaje nuestro no trae WhatsApp.».
+    - ¿El pie sigue diciendo «WhatsApp»? Sí: es un dato de contacto, no una invitación a escribir (13.3, «El pie»).
+- **Checkout:** 4.1 (`:528`, `:530`): se queda (antes de comprar).
+- **Correos de después de la compra (decisión 18, 13.3):** los que invitaban a escribir por WhatsApp ahora dicen «escríbenos un mensaje». Van al abogado:
+  - «Tercer rechazo» (§4.6, `:589`) y la T&C 4.5 (`:116`);
+  - los textos nuevos, nacidos en el código: `pago.ts:233, 242, 248, 307, 346, 378`, `dinero.ts:273` y `REGRESO_SIN_COSTO` (`src/lib/legales/textos-checkout.ts:58`);
+  - la bonificación (arriba);
+  - se quedan con WhatsApp: `pago.ts:56, 316` (T&C 5.3; §4.6 «Contra entrega», `:591`), `dinero.ts:360` (efectivo), `dinero.ts:216` (T&C 8.4, literal), `seguridad.ts:33, 57` (alertas) y el pie (`componer.ts:402`; ficha 3.6, `:503`).
+  - **Los correos del chat y las filas de 13.3 (P5)**, del plan de la parte 5 (`docs/superpowers/plans/2026-12-28-chat-parte5-correos-limpieza.md`, «Textos nuevos para el abogado»), tal cual:
+
+    **Los correos del chat** (T2; tabla «Los textos de los correos»):
+    - `te_contestamos` de invitada. Asunto: «Saskesita te contestó». Párrafo: «Tienes una respuesta de Saskesita sobre tu pedido {número}. Por seguridad, el mensaje no viene en este correo: léelo en «Mi pedido».». Botón: «Leer la respuesta».
+    - `te_contestamos` de cuenta (D36). Asunto: «Saskesita te contestó». Párrafo: «Tienes una respuesta de Saskesita. Por seguridad, el mensaje no viene en este correo: léelo en Mi cuenta → Mensajes.». Botón: «Leer la respuesta».
+    - `te_contestamos` cuando la tienda escribió primero (opción 1, aprobada el 2026-12-28), de invitada. Asunto: «Saskesita te escribió». Párrafo: «Tienes un mensaje de Saskesita sobre tu pedido {número}. Por seguridad, el mensaje no viene en este correo: léelo en «Mi pedido».». Botón: «Leer el mensaje».
+    - Lo mismo, de cuenta. Asunto: «Saskesita te escribió». Párrafo: «Tienes un mensaje de Saskesita. Por seguridad, el mensaje no viene en este correo: léelo en Mi cuenta → Mensajes.». Botón: «Leer el mensaje».
+    - `tienda_mensaje_nuevo` (lo lee la tienda, no la clienta; va para que el abogado vea que tampoco lleva el texto ni las fotos). Asunto: «Tienes un mensaje nuevo de {nombre}» (sin nombre, «… de una clienta»; con pedido, «… (pedido {número})»). Párrafo: «{nombre o «Una clienta»} te escribió en la tienda web y nadie lo ha leído desde hace 15 minutos. Por seguridad, el mensaje no viene en este correo.». Botón: «Abrir en el panel».
+    - En los cuatro de la clienta, el pie no lleva la línea de WhatsApp (`tienda.whatsapp` nulo, diseño 9).
+
+    **Las filas de 13.3 que cambia esta parte** (T3):
+    - Fila 2 (`pago.ts`, `comprobante_rechazado` de la preventa cancelada): «Tu preventa ya se canceló porque su saldo no se liquidó a tiempo. Si sí nos transferiste ese saldo, escríbenos un mensaje con una captura de tu comprobante: te devolvemos tu dinero.»
+    - Fila 3 (`pago.ts`, `comprobante_rechazado` con el pedido ya cancelado y sin ventana: pasaron los 7 días): «Si sí nos transferiste, escríbenos un mensaje con una captura de tu comprobante: te devolvemos tu dinero.»
+    - Fila 5 (`pago.ts`, `plazo_extendido` con plazo nuevo de la preventa, cuando ya no puede subir): «Ya no puedes subir comprobantes desde el sitio: escríbenos un mensaje con una captura de tu comprobante antes del {fecha y hora}.» Sin fecha: «… antes de la fecha que ves en «Mi pedido».».
+    - Fila 7 (`pago.ts`, `cancelado_plazo` de transferencia con `tardio` y sin intentos): «¿Ya habías transferido? Escríbenos un mensaje con una captura de tu comprobante antes del {fecha y hora}: {lo que sigue}»
+    - Fila 9 (`dinero.ts`): «Si ya nos mandaste tus piezas, te escribimos para regresártelas sin costo para ti.»
+    - El tercer rechazo sin fecha (`pago.ts`, `tercerRechazo`, en `recordatorio_pago` con `sin_subida` y en `comprobante_rechazado` sin poder subir; el texto con fecha es de P3·T8): «Ya no puedes subir comprobantes desde el sitio. Escríbenos un mensaje antes de la fecha que ves en «Mi pedido»; si nos escribes a tiempo, tu pedido no se cancela hasta que lo resolvamos contigo.».
+    - `comprobante_rechazado` sin fecha, cuando todavía puede subir (`pago.ts`, «Sube otro» y `subeElResto`; con fecha no cambian): «No pudimos aceptar tu comprobante: {motivo} Sube otro antes de la fecha que ves en «Mi pedido». {intentos}» y, con dinero de menos, «Recibimos {monto}; faltan {faltante}. Sube el comprobante del resto antes de la fecha que ves en «Mi pedido». {intentos}».
+    - El botón nuevo de las cinco ramas de 13.3: «Escribir un mensaje». Abre la conversación del pedido (la invitada, en «Mi pedido» por su enlace privado; la de cuenta, en «Mi cuenta → Mensajes»).
+
+    **Lo que se quita** (T4, fila 19): `correoConfirmacionPedido` y su «Escríbenos por WhatsApp…». No se mandaba a nadie (no tiene quien lo llame); se borra para que la lista del abogado no lo cuente.
+
+  Las líneas de `pago.ts`, `dinero.ts`, `componer.ts`, `seguridad.ts` y `textos-checkout.ts` de esta sección son las de la rama `feat/chat` al cerrar la parte 5 del chat; si el código se mueve, búscalas por el texto citado.
+- **Los textos de «Mi pedido», la caja de mensajes y «Mi cuenta → Mensajes» (P3)**, del plan de la parte 3 (`docs/superpowers/plans/2026-12-28-chat-parte3-clienta.md`, «Textos nuevos para el abogado»), tal cual:
+  - **1.** `AvisoSimplificado`, contexto `mensajes` (junto a la caja): «Tus mensajes y fotos solo los ve la tienda; los usamos para atenderte y cada uno se borra 12 meses después de enviarse, como explica nuestro Aviso de privacidad.» Por qué va: Aviso simplificado (diseño 18).
+  - **2.** `CajaMensaje`, lado de la clienta: «¿Es tu comprobante de pago? Súbelo en «Subir comprobante» de tu pedido. Solo si el sitio ya no te deja, mándanos aquí una captura y lo revisamos.» Por qué va: Toca la T&C 4.5 (cómo se manda un comprobante).
+  - **3.** `CajaMensaje`, lado de la clienta: «No mandes aquí tu CLABE: tu cuenta para un reembolso va en «Mi pedido», con un código a tu correo.» Por qué va: T&C 10.1 y política 6.1 (17.3).
+  - **4.** «Mi pedido» (`LoQueSigue.tsx:435`) y correo `tercerRechazo` (`pago.ts:116`): «Ya no puedes subir comprobantes desde el sitio. Escríbenos un mensaje antes del {fecha}; si nos escribes a tiempo, tu pedido no se cancela hasta que lo resolvamos contigo.» Sin fecha, el correo dice «… Escríbenos un mensaje antes de la fecha que ves en «Mi pedido»; …»: la forma sin fecha está arriba, en la lista de P5. Por qué va: §4.6 «Tercer rechazo» (`:589`) y T&C 4.5 (`:116`); 13.3, fila 1.
+  - **5.** «Mi pedido» (`LoQueSigue.tsx:433`): «Ya no puedes subir comprobantes desde el sitio. Escríbenos un mensaje.» Por qué va: T&C 4.5; 13.2.
+  - **6.** «Mi pedido» (`LoQueSigue.tsx:426`) y correo `comprobante_rechazado` (`pago.ts:248`): «Si ya nos habías transferido, escríbenos un mensaje antes del {fecha} con una captura de tu comprobante: {lo que sigue}» Por qué va: T&C 4.5; 13.3, fila 4.
+  - **7.** «Mi pedido» (`LoQueSigue.tsx:226`) y correo `cancelado_plazo` de contra entrega (`pago.ts:346`): «Si se te pasó, escríbenos un mensaje antes del {fecha}: si las piezas siguen disponibles, coordinamos la entrega.» Por qué va: T&C 5.5 (`:143`); 13.3, fila 6.
+  - **8.** «Mi pedido» (`CancelarCompra`, `por_validar`): «Si ya te enviamos lo de existencia, en línea solo puedes cancelar la preventa; mientras revisamos un comprobante, escríbenos un mensaje.» Por qué va: T&C 8.2 (17.7).
+  - **9.** `REGRESO_SIN_COSTO` («Mi pedido» y correo `devolucion_rechazada`): «Te escribimos para regresarte tus piezas sin costo para ti.» Por qué va: 13.3, fila 8.
+  - **10.** «Mi pedido» (`LoQueSigue.tsx:49`): «No pudimos aceptar tu pago. Escríbenos un mensaje y lo resolvemos contigo.» Por qué va: 13.2 (mismo sentido que hoy, otro canal).
+  - **11.** «Mi pedido» (`LoQueSigue.tsx:502`): «Pídenos los datos bancarios con un mensaje para completar tu pago.» Por qué va: 13.2 (T&C 4.1: a qué cuenta se paga).
+  - **12.** `codigos.ts` (5.7): `LIMITE_COMPROBANTES`: «Ya no puedes subir más comprobantes desde el sitio. Escríbenos y lo resolvemos contigo.»; `CUOTA_DIARIA`: «Por ahora no podemos recibir archivos. Escríbenos y lo resolvemos contigo.»; `SOLO_PREVENTA_CANCELABLE`: «En línea puedes cancelar todo el pedido o solo la preventa. Para otras piezas, escríbenos.»; `FUERA_DE_PLAZO`: «El plazo para hacer esto ya terminó. Escríbenos y lo revisamos.» Por qué va: T&C 4.5, 8.2 y 8.3 (sin canal).
+  - **13.** «Mi cuenta → Mensajes» con la tienda apagada: «Muy pronto podrás escribirnos aquí. Mientras, escríbenos por WhatsApp.» Por qué va: No cambia un derecho; se lista porque es texto nuevo a la vista.
+
+  Los renglones 4, 6 y 7 son las frases de sus correos, letra por letra: si el abogado cambia una, cambia en los dos lugares (y en `lo-que-sigue-pago.test.ts`, que compara el correo con «Mi pedido»).
+- **En el código**, los textos que esperan la versión del abogado viven en:
+  - `src/lib/legales/ayuda-fase3.ts:34, 42, 50, 54, 58, 66`;
+  - `src/lib/legales/politica-fase3.ts:61, 63, 76, 79, 87, 89, 102`;
+  - `src/app/(tienda)/ayuda/page.tsx:61, 165`;
+  - `src/app/(tienda)/legal/devoluciones/page.tsx:87-88, 150-159`.
+  Este diseño no los cambia. Sí cambia ya los de 13.2 y 13.3 (incluido `REGRESO_SIN_COSTO`), que el abogado revisa antes de encender.
+
+**Preguntas:**
+- **El enlace es portador** (T&C 12.3, `:285`) y cancelar en línea con él pide un código (T&C 8.2). ¿Un mensaje mandado con el enlace, sin código, vale como aviso de cancelación o de devolución? La propuesta es que sí, como hoy un WhatsApp desde el teléfono del pedido; la clienta recibe «Cancelaste tu compra» en su correo.
+- ¿Bastan 12 meses contados desde que se envió cada mensaje? El texto y la hora del mensaje que sirvió de constancia quedan copiados en el historial del pedido (17.3), pero las fotos de una pieza dañada se borran a los 12 meses aunque la reclamación o la devolución sigan abiertas. ¿Hay que guardar más tiempo los mensajes y las fotos de un pedido con reclamación abierta?
+- ¿Las fotos del chat necesitan una casilla de consentimiento, como se pregunta para los comprobantes (pregunta 35 del documento legal)?
+
+---
+
+## §0054 · El mensaje como constancia
+
+Archivos: `saskesita/supabase/migrations/0054_constancia_chat.sql` y su reversa, `saskesita/supabase/reversa/reversa-0054.sql`. Diseño: `docs/superpowers/specs/2026-12-24-chat-tienda-design.md`, secciones 16.7, 16.11 y 17.
+
+### Qué hace
+
+- **El mensaje de la tienda web sirve de constancia.** Lo que la clienta pide hoy por correo o WhatsApp lo puede pedir con un mensaje en «Mi cuenta → Mensajes» o en «Mi pedido»: cancelar el pedido, cancelar solo la preventa, que le manden ya lo de existencia de un mixto atrasado y registrar una devolución o reclamación. La dueña elige ese mensaje en el panel y la base toma su fecha y su hora (`mensajes.creado_en`, del reloj de la base): nadie las teclea.
+- **El medio viaja en el argumento de hoy:** `p_origen = 'chat:<id>'` y, en `cancelar_pedido_panel`, `p_constancia.medio = 'chat:<id>'`. **Ninguna firma cambia** (diseño 17.2): `create or replace` conserva el OID y los permisos, y el código de antes no nota nada.
+- **Qué mensaje sirve** (una sola regla, `_mensajes_constancia`): es de la conversación del pedido (la de la cuenta o, si es de invitada, la del pedido), lo escribió la clienta, no está marcado con otro pedido y es del minuto de la compra en adelante. Uno que no sirve, o un `chat:…` mal formado, da `CONSTANCIA_CHAT_INVALIDA`. Con mensaje la fecha debe llegar vacía (si llega, también `CONSTANCIA_CHAT_INVALIDA`), no se pregunta por el teléfono y no aplica `AVISO_FUTURO`. La nota de 5 caracteres, los candados, los estados, los roles y los plazos siguen igual.
+- **La CLABE no entra por mensaje.** Con un mensaje, `cancelar_pedido_panel` no registra un reembolso por transferencia: responde `REEMBOLSO_POR_MENSAJE` («Ofrecerle elegir», y ella pone su CLABE en «Mi pedido» con un código a su correo). Saldo a favor y Mercado Pago sí pasan. `registrar_eleccion_compensacion` no cambia: sigue solo por WhatsApp.
+- **La constancia que se guarda** con mensaje: `{medio: 'chat', mensaje_id, mensaje_en, fecha (el día del mensaje en la tienda), nota}` en `cancelar_pedido_panel`; `{medio: 'chat', mensaje_id, fecha (= la hora del mensaje), nota, registrado_por}` en la preventa y en «La clienta canceló»; `{origen: 'chat', mensaje_id, avisado_en, nota, pago_id}` en la bitácora de lo de existencia; y en la devolución, `origen_aviso = 'chat'` y la columna nueva `devoluciones.mensaje_id` (sin llave foránea: el mensaje se borra a los 12 meses y la devolución se queda). Con correo o WhatsApp se guarda lo mismo de hoy.
+- **`cancelar_por_clienta_panel` deja su propia fila `CANCELAR_POR_CLIENTA`** en la bitácora, con cualquier medio. Tapa un hueco de hoy: sin dinero de por medio, el medio y la nota se perdían. Repetirla no deja otra fila.
+
+**Funciones.** Crea 3: `_mensajes_constancia(uuid)` y `_constancia_chat(uuid, text)` (internas, nadie las ejecuta) y `mensajes_para_constancia_panel(uuid, integer)` (el panel, con el rol revisado adentro). Redefine 5 con la misma firma: `cancelar_pedido_panel`, `cancelar_solo_preventa_panel`, `cancelar_por_clienta_panel` y `enviar_existencia_mixto` (de la 0049) y `registrar_devolucion_panel` (de la 0048); se repiten sus permisos y ahora nombran a `service_role`, que ya las ejecutaba. Cambia `devoluciones`: la columna `mensaje_id`, el CHECK de `origen_aviso` con `'chat'` y `devoluciones_mensaje_chat_check`. Usa sin redefinir `es_personal` (0017), `_bloquear_pedido`, `_cancelacion_clienta`, `_cancelacion_ya_hecha`, `_crear_cargo_envio_extra`, `_devolver_hasta` y `aprobar_revision`. `version_esquema()` sigue en 36.
+
+**Los dos órdenes.**
+
+- Con el código nuevo y el SQL viejo, la lista de mensajes da `[]`, el panel no ofrece «Por mensaje en la tienda web» y nada manda `chat:…`. Si llegara uno, la base de antes responde `MOTIVO_INVALIDO` o `CONSTANCIA_REQUERIDA`, o hace lo mismo que sin constancia: no se mueve dinero. La pestaña «Devoluciones» de Reembolsos sí lee `devoluciones.mensaje_id`: sin la 0054 se cae su lista. Por eso el SQL va primero.
+- Con el SQL nuevo y el código viejo no cambia nada: las cinco aceptan lo mismo de antes y guardan la misma constancia. La única diferencia es la fila `CANCELAR_POR_CLIENTA`, que el panel viejo mostraría como «pedidos · CANCELAR_POR_CLIENTA»; con la tienda apagada y sin clientas, no pasa.
+
+**Datos.** No hay datos que migrar. Las devoluciones de hoy cumplen los dos CHECK.
+
+**Riesgos** (diseño 17.9):
+
+- **Dinero.** No hay un camino nuevo para mover dinero: el mensaje solo cambia de dónde sale la fecha y qué dice la constancia. Con correo y WhatsApp lo guardado es igual, salvo la fila `CANCELAR_POR_CLIENTA` (lo prueba `reversa-0054.test.ts`). El reembolso que registra la tienda ya espera 24 h y avisa por correo, con cualquier medio.
+- **Plazos.** La fecha deja de teclearse: no se puede adelantar ni equivocar. Los mensajes anteriores a la compra no salen. Un mensaje sin pedido marcado, en la conversación de una cuenta, sirve para cualquiera de sus pedidos: la dueña juzga por el texto. Si la clienta escribió primero por WhatsApp y después por mensaje, la dueña elige el medio que cuenta; WhatsApp con fecha tecleada sigue existiendo.
+- **Identidad.** Con cuenta, la sesión pesa más que el teléfono. Con el enlace (invitada), pesa más o menos lo mismo que el teléfono (pregunta al abogado, abajo). Lo mitiga el correo «Cancelaste tu compra», que va al correo del pedido.
+- **Huellas que ya fijó la cadena.** Después de la 0054, `aplicar-0048.sh verificar` y `aplicar-0049.sh verificar` darían «otra definición» para estas cinco. Ya están verificadas (marcas `0048-verificada` y `0049-verificada`) y sus archivos no se tocan: describen la base justo después de cada una. La huella de hoy de las cinco es la de la verificación 3 de esta sección.
+- **Orden de las reversas:** la 0054 antes que la 0053 (la guarda de `reversa-0053.sql` se niega con `_constancia_chat` puesta).
+- **Borrado a los 12 meses.** Una devolución puede apuntar a un mensaje que ya no existe: el panel muestra la copia de la nota y no enlaza a la conversación.
+
+### Previas (solo lectura)
+
+**a) Lo que la 0054 necesita.** Esperado: **ninguna fila**. Cada fila dice qué falta; si sale alguna, **detente**: falta una migración anterior (la 0017, la 0036, la 0048, la 0049 o la 0053).
+
+```sql
+select falta from (
+  select f as falta from unnest(array[
+    'public.es_personal(public.rol_admin[])',
+    'public._bloquear_pedido(uuid)',
+    'public._cancelacion_clienta(uuid,timestamptz,uuid[],jsonb)',
+    'public._cancelacion_ya_hecha(uuid,uuid[])',
+    'public._crear_cargo_envio_extra(uuid)',
+    'public._devolver_hasta(timestamptz)',
+    'public.aprobar_revision(uuid,uuid[],numeric,text,text,date)',
+    'public.mensajes_de_pedido_panel(uuid,integer)'
+  ]) as f where to_regprocedure(f) is null
+  union all
+  select t from unnest(array['public.conversaciones', 'public.mensajes', 'public.mensajes_fotos',
+                             'public.devoluciones', 'public.auditoria_pedidos']) as t where to_regclass(t) is null
+  union all
+  select 'columna devoluciones.origen_aviso'
+   where not exists (select 1 from pg_attribute
+                      where attrelid = 'public.devoluciones'::regclass and attname = 'origen_aviso' and not attisdropped)
+  union all
+  select 'version_esquema() >= 36' where public.version_esquema() < 36
+) x order by 1;
+```
+
+**b) Todavía no se aplicó.** Esperado: `true | false | 0053 | 20261003004736`.
+
+```sql
+select to_regprocedure('public._constancia_chat(uuid,text)') is null as sin_0054,
+       coalesce((public._config('pedido_confiable')->>'activo')::boolean, false) as tienda_encendida,
+       (select max(version) from supabase_migrations.schema_migrations where version ~ '^\d{4}$') as ultima,
+       (select max(version) from supabase_migrations.schema_migrations where version !~ '^\d{4}$') as ultima_larga;
+```
+
+Regla «max de 4 dígitos | max de las largas», como en la previa b de la §0045: si `ultima_larga` no es `20261003004736`, **detente** y avisa.
+
+- Si sale `false | false | 0054 | 20261003004736`, la 0054 ya está aplicada: pasa a la verificación.
+- Si `tienda_encendida` sale en `true`, **detente**: esta cadena se aplica con la tienda apagada.
+
+**c) Las cinco, como las dejó la cadena.** Esperado: **ninguna fila**. Compara el md5 del cuerpo sin espacios (los de la tabla 5.6 del contrato del chat), para que una diferencia de formato de producción no dé un falso ALTO. Con la 0054 ya aplicada salen las cinco con «otra definición».
+
+```sql
+with esperadas(firma, md5) as (values
+  ('public.cancelar_pedido_panel(uuid,text,text,jsonb,text)', '9583d221807ba0f288e5b0b86502cf9b'),
+  ('public.cancelar_por_clienta_panel(uuid,text,timestamptz,boolean,text,uuid[])', 'c61dc7454c45d07871a436106f957beb'),
+  ('public.cancelar_solo_preventa_panel(uuid,text,timestamptz,boolean,text,numeric,text,date)', '4512a74a47fad3eff620fde636c18720'),
+  ('public.enviar_existencia_mixto(uuid,text,timestamptz,text)', '8d28623b8d0c7415e5ebc2a2e7b2c8d9'),
+  ('public.registrar_devolucion_panel(uuid,text,text,timestamptz,uuid[],text)', '47d823b12337848454409a6b8a327455')
+)
+select e.firma, case when p.oid is null then 'falta' else 'otra definición' end as problema
+  from esperadas e
+  left join pg_proc p on p.oid = to_regprocedure(e.firma)
+ where p.oid is null or md5(regexp_replace(p.prosrc, '[ \t\n\r]+', '', 'g')) <> e.md5
+ order by 1;
+```
+
+**d) El CHECK de `devoluciones.origen_aviso`, como lo dejó la 0036.** Esperado: `CHECK ((origen_aviso = ANY (ARRAY['mi_pedido'::text, 'correo'::text, 'whatsapp'::text]))) | false`. El nombre del CHECK es el que le puso Postgres en la 0036 (`0036_pedido_confiable.sql:293`); si sale vacío, **detente**: la 0054 lo quita por ese nombre y dejaría el viejo.
+
+```sql
+select (select pg_get_constraintdef(k.oid) from pg_constraint k
+         where k.conrelid = 'public.devoluciones'::regclass
+           and k.conname = 'devoluciones_origen_aviso_check') as check_origen,
+       exists (select 1 from pg_attribute
+                where attrelid = 'public.devoluciones'::regclass and attname = 'mensaje_id'
+                  and not attisdropped) as con_mensaje_id;
+```
+
+### Aplicar
+
+Lo hace `chat.sh` (o `aplicar-0054.sh` suelto), después de la 0053: respaldo del día, previas y `psql --single-transaction -v ON_ERROR_STOP=1` sobre la copia fijada de la 0054. Registra la versión `0054` en `supabase_migrations.schema_migrations` y termina con la verificación. Los scripts son de P7 (`.superpowers/`, fuera de git).
+
+### Verificación (solo lectura)
+
+**1. Lo nuevo.** Esperado: **ninguna fila**; cada fila dice qué falta.
+
+```sql
+select falta from (
+  select 'función ' || f as falta from unnest(array[
+    'public._mensajes_constancia(uuid)',
+    'public._constancia_chat(uuid,text)',
+    'public.mensajes_para_constancia_panel(uuid,integer)'
+  ]) as f where to_regprocedure(f) is null
+  union all
+  select 'columna devoluciones.mensaje_id bigint'
+   where not exists (select 1 from pg_attribute
+                      where attrelid = 'public.devoluciones'::regclass and attname = 'mensaje_id'
+                        and atttypid = 'bigint'::regtype and not attisdropped)
+  union all
+  select 'CHECK devoluciones_origen_aviso_check con chat'
+   where not exists (select 1 from pg_constraint k
+                      where k.conrelid = 'public.devoluciones'::regclass
+                        and k.conname = 'devoluciones_origen_aviso_check' and k.convalidated
+                        and pg_get_constraintdef(k.oid) like '%''chat''::text%')
+  union all
+  select 'CHECK devoluciones_mensaje_chat_check'
+   where not exists (select 1 from pg_constraint k
+                      where k.conrelid = 'public.devoluciones'::regclass
+                        and k.conname = 'devoluciones_mensaje_chat_check' and k.convalidated)
+  union all
+  select 'comentario de devoluciones.mensaje_id'
+   where coalesce(col_description('public.devoluciones'::regclass,
+           (select attnum from pg_attribute
+             where attrelid = 'public.devoluciones'::regclass and attname = 'mensaje_id')::int), '')
+         not like 'Mensaje del chat con que la clienta la pidió%'
+) x order by 1;
+```
+
+**2. Permisos.** Las internas, nadie; la lista del panel, solo `authenticated` (con la sesión del personal: el rol se revisa adentro); las cinco de dinero, `authenticated` y `service_role`, como antes. Nadie de fuera (`anon`). Esperado: **ninguna fila**. Cada fila dice qué permiso sobra o falta.
+
+```sql
+with esperadas(firma, panel, servidor) as (values
+  ('public._mensajes_constancia(uuid)', false, false),
+  ('public._constancia_chat(uuid,text)', false, false),
+  ('public.mensajes_para_constancia_panel(uuid,integer)', true, false),
+  ('public.cancelar_pedido_panel(uuid,text,text,jsonb,text)', true, true),
+  ('public.cancelar_solo_preventa_panel(uuid,text,timestamptz,boolean,text,numeric,text,date)', true, true),
+  ('public.cancelar_por_clienta_panel(uuid,text,timestamptz,boolean,text,uuid[])', true, true),
+  ('public.enviar_existencia_mixto(uuid,text,timestamptz,text)', true, true),
+  ('public.registrar_devolucion_panel(uuid,text,text,timestamptz,uuid[],text)', true, true)
+)
+select e.firma, x.problema
+  from esperadas e
+  cross join lateral (select to_regprocedure(e.firma) as oid) p
+  cross join lateral (values
+    (case when p.oid is null then 'falta' end),
+    (case when has_function_privilege('anon', p.oid, 'execute') then 'anon la ejecuta' end),
+    (case when has_function_privilege('authenticated', p.oid, 'execute') <> e.panel
+          then case when e.panel then 'authenticated ya no la ejecuta' else 'authenticated la ejecuta' end end),
+    (case when has_function_privilege('service_role', p.oid, 'execute') <> e.servidor
+          then case when e.servidor then 'service_role ya no la ejecuta' else 'service_role la ejecuta' end end)
+  ) as x(problema)
+ where x.problema is not null
+ order by 1, 2;
+```
+
+**3. Huella por función.** El md5 del cuerpo, el mismo que da el archivo de la 0054, y sus atributos (como en la §0045): las tres nuevas y las cinco redefinidas, 8 renglones. Esperado: **ninguna fila**.
+
+```sql
+with esperadas(firma, md5, atributos) as (values
+  ('public._mensajes_constancia(uuid)', 'b3ee2cb3908a0bfee114a79cb299e7d3', 'definer stable search_path="" lenguaje=sql strict=false devuelve=SETOF mensajes argumentos=p_pedido_id uuid'),
+  ('public._constancia_chat(uuid,text)', '438beb493999e2ee38104ecc5b5815e2', 'definer stable search_path="" lenguaje=sql strict=false devuelve=record argumentos=p_pedido_id uuid, p_origen text, OUT mensaje_id bigint, OUT creado_en timestamp with time zone'),
+  ('public.mensajes_para_constancia_panel(uuid,integer)', '9bb7c56b268abb77c3c1aa0f7c3c98bf', 'definer stable search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_pedido_id uuid, p_limite integer DEFAULT 20'),
+  ('public.cancelar_pedido_panel(uuid,text,text,jsonb,text)', 'f28ee97cc8fdcf66a251f5ff2ee2715a', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_pedido_id uuid, p_motivo text, p_destino text DEFAULT ''ofrecer_eleccion''::text, p_constancia jsonb DEFAULT NULL::jsonb, p_nota_interna text DEFAULT NULL::text'),
+  ('public.cancelar_solo_preventa_panel(uuid,text,timestamptz,boolean,text,numeric,text,date)', '09a87035cd4361cf564df89a06e59d6b', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_pedido_id uuid, p_origen text, p_avisado_en timestamp with time zone, p_telefono_coincide boolean, p_nota text, p_monto_recibido numeric DEFAULT NULL::numeric, p_referencia text DEFAULT NULL::text, p_fecha_transferencia date DEFAULT NULL::date'),
+  ('public.cancelar_por_clienta_panel(uuid,text,timestamptz,boolean,text,uuid[])', '0b29f47a0a5caf691e9dcede82118ad5', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_pedido_id uuid, p_origen text, p_avisado_en timestamp with time zone, p_telefono_coincide boolean, p_nota text, p_item_ids uuid[] DEFAULT NULL::uuid[]'),
+  ('public.enviar_existencia_mixto(uuid,text,timestamptz,text)', '5237e134dc25573f11b92e4985d2ce28', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_pedido_id uuid, p_origen text, p_avisado_en timestamp with time zone, p_nota text'),
+  ('public.registrar_devolucion_panel(uuid,text,text,timestamptz,uuid[],text)', 'ccb665527e30df14f5c4d7cbd0f47a63', 'definer volatile search_path="" lenguaje=plpgsql strict=false devuelve=jsonb argumentos=p_pedido_id uuid, p_tipo text, p_origen text, p_avisado_en timestamp with time zone, p_item_ids uuid[], p_nota text')
+), reales as (
+  select e.*, p.oid, md5(p.prosrc) as md5_real,
+         concat_ws(' ', case when p.prosecdef then 'definer' else 'invoker' end,
+                   case p.provolatile when 'i' then 'immutable' when 's' then 'stable' else 'volatile' end,
+                   array_to_string(p.proconfig, ' '),
+                   'lenguaje=' || (select l.lanname from pg_language l where l.oid = p.prolang),
+                   'strict=' || p.proisstrict::text,
+                   'devuelve=' || pg_get_function_result(p.oid),
+                   'argumentos=' || pg_get_function_arguments(p.oid)) as atributos_reales
+    from esperadas e
+    left join pg_proc p on p.oid = to_regprocedure(e.firma)
+)
+select firma, case when oid is null then 'falta'
+                   when md5_real <> md5 then 'otra definición'
+                   else 'otros atributos: ' || atributos_reales end as problema
+  from reales
+ where oid is null or md5_real <> md5 or atributos_reales <> atributos
+ order by 1;
+```
+
+**4. Nada se encendió.** Esperado: `36 | false`.
+
+```sql
+select public.version_esquema() as version_esquema,
+       coalesce((public._config('pedido_confiable')->>'activo')::boolean, false) as tienda_encendida;
+```
+
+**5. La tienda web responde.** Después de fusionar y del despliegue de Vercel, `/api/health` está en `ok` (lo revisa `chat.sh`). Con la tienda apagada y sin mensajes, el panel no ofrece «Por mensaje en la tienda web»: todo se ve como antes.
+
+A mano, con la sesión de la administradora (hoy `/api/health` no toca nada del chat y el contador del menú se traga el error):
+
+- «Mensajes» abre la bandeja vacía y sin error;
+- el detalle de un pedido muestra «Mensajes de este pedido» sin error;
+- Reembolsos → «Devoluciones» carga.
+
+### Reversa
+
+**Orden:** primero se revierte el código, si ya se fusionó; después esta reversa y después la de la 0053. Si solo se revierte la base con el código nuevo publicado, la pestaña «Devoluciones» de Reembolsos se cae (pide `devoluciones.mensaje_id`).
+
+- La corre `chat.sh reversa` (o `aplicar-0054.sh reversa`): es la primera, antes que la de la 0053.
+- **Nada la detiene.** Vuelve las cinco a sus cuerpos de la 0048 y la 0049 (copias literales, con sus permisos), quita las tres nuevas y, al final, comprueba que las cinco quedaron con los md5 de antes.
+- **`devoluciones`:** sin filas «chat», quita `devoluciones_mensaje_chat_check` y `mensaje_id` y regresa el CHECK de tres valores. Con alguna, esas dos cosas se quedan, sin error: es inofensivo, las funciones de antes no las usan (como el CHECK de `motivo_rechazo` en la reversa de la 0048).
+- **Los datos se quedan:** las constancias «chat» de las compensaciones y de la bitácora y las filas `CANCELAR_POR_CLIENTA`. El panel viejo las muestra con el medio en crudo («chat»).
+- Es re-ejecutable.
+
+**Previas de la reversa (solo lectura).**
+
+**i) Lo que quedó «por chat».** Informativa: cuántas devoluciones, compensaciones y filas de la bitácora tienen un mensaje como constancia, y cuántas filas `CANCELAR_POR_CLIENTA` hay. Con la tienda apagada y sin clientas, todo en `0`. Si `devoluciones_por_chat` no es `0`, la reversa deja `mensaje_id` y el CHECK con `'chat'` (arriba).
+
+```sql
+select (select count(*) from public.devoluciones where origen_aviso = 'chat') as devoluciones_por_chat,
+       (select count(*) from public.compensaciones where constancia->>'medio' = 'chat') as compensaciones_por_chat,
+       (select count(*) from public.auditoria_pedidos
+         where datos_despues->'constancia'->>'medio' = 'chat' or datos_despues->>'origen' = 'chat') as bitacora_por_chat,
+       (select count(*) from public.auditoria_pedidos where accion = 'CANCELAR_POR_CLIENTA') as cancelar_por_clienta;
+```
+
+**Verificación tras la reversa.**
+
+**i) Lo nuevo ya no está.** Esperado: **ninguna fila**; cada fila dice qué se quedó.
+
+```sql
+select queda from (
+  select 'función ' || f as queda from unnest(array[
+    'public._mensajes_constancia(uuid)',
+    'public._constancia_chat(uuid,text)',
+    'public.mensajes_para_constancia_panel(uuid,integer)'
+  ]) as f where to_regprocedure(f) is not null
+) x order by 1;
+```
+
+**ii) Las cinco funciones, como antes de la 0054.** Esperado: **ninguna fila**. El md5 del cuerpo tal cual, el de los archivos de la 0048 y la 0049.
+
+```sql
+with esperadas(firma, md5) as (values
+  ('public.cancelar_pedido_panel(uuid,text,text,jsonb,text)', 'baf429901d27ce3b5f27eac218d706f9'),
+  ('public.cancelar_por_clienta_panel(uuid,text,timestamptz,boolean,text,uuid[])', 'cbefb689d9f067ba25fc30765ca144c5'),
+  ('public.cancelar_solo_preventa_panel(uuid,text,timestamptz,boolean,text,numeric,text,date)', '2948e30383f62915bf4b82fbd408b658'),
+  ('public.enviar_existencia_mixto(uuid,text,timestamptz,text)', 'cb0a42208a0d8b71820e4a419511c673'),
+  ('public.registrar_devolucion_panel(uuid,text,text,timestamptz,uuid[],text)', '12e485939137b8c44c2493e70060897b')
+)
+select e.firma, case when p.oid is null then 'falta' else 'otra definición' end as problema
+  from esperadas e
+  left join pg_proc p on p.oid = to_regprocedure(e.firma)
+ where p.oid is null or md5(p.prosrc) <> e.md5
+ order by 1;
+```
+
+**iii) `devoluciones`.** Informativa. Sin filas «chat»: `false | CHECK ((origen_aviso = ANY (ARRAY['mi_pedido'::text, 'correo'::text, 'whatsapp'::text]))) | 0`. Con alguna: `true`, el CHECK con `'chat'::text` y cuántas.
+
+```sql
+select exists (select 1 from pg_attribute
+                where attrelid = 'public.devoluciones'::regclass and attname = 'mensaje_id'
+                  and not attisdropped) as con_mensaje_id,
+       (select pg_get_constraintdef(k.oid) from pg_constraint k
+         where k.conrelid = 'public.devoluciones'::regclass
+           and k.conname = 'devoluciones_origen_aviso_check') as check_origen,
+       (select count(*) from public.devoluciones where origen_aviso = 'chat') as por_chat;
+```
+
+### Ensayo en local
+
+- La 0054 dos veces con `psql -v ON_ERROR_STOP=1`, `reversa-0054.sql` dos veces y la 0054 dos veces más, sin errores; `npx supabase db reset` desde cero (0001 a 0054) deja las mismas funciones.
+- `tests/integracion/constancia-chat.test.ts`: qué mensaje sirve (de la cuenta y de invitada, marcado con otro pedido, de la tienda, del minuto de la compra), el formato `chat:<id>`, la lista del panel y sus roles; y las cinco con un mensaje, con una fecha escrita, con un mensaje que no sirve, con «Reembolso» por transferencia y con WhatsApp, y sus firmas y permisos.
+- `tests/rls/constancia-chat.test.ts`: quién ejecuta lo nuevo.
+- `tests/integracion/reversa-0054.test.ts`, en una transacción que se deshace: reversa → H0 dos veces, 0054 → H1 dos veces, reversa → H0; con una devolución «chat» se quedan `mensaje_id` y el CHECK; la 0054 no aplica sin la 0053; y con correo o WhatsApp las cinco dejan lo mismo con la 0054 que sin ella, salvo `CANCELAR_POR_CLIENTA`.
+- `tests/integracion/guarda-0054.test.ts`: la guarda deja pasar la pila y se detiene sin cada cosa que pide.
+- `tests/integracion/runbook-0054.test.ts` corre aquí las previas a a d, la verificación 1 a 4 y las de la reversa tal como están escritas; la 1 ve lo que falta, la 2 un permiso de más o de menos y la 3 otra definición u otros atributos.
+- `tests/constancia-chat.encendido.spec.ts`: la invitada escribe en «Mi pedido», la dueña registra «La clienta canceló…» eligiendo su mensaje y la bitácora lo dice; y una devolución desde Reembolsos con un mensaje. Con axe.
+
+### Textos nuevos para el abogado
+
+La 0054 no cambia nada de lo que ve la clienta en la tienda web ni en sus correos: los textos nuevos son del panel. Lo que sí cambia es que su mensaje cuenta como aviso, y eso pide estos textos del documento legal (diseño 18), que se publican antes de encender:
+
+- **T&C 8.2**, suma: «Si nos escribes un mensaje en la tienda web, tu aviso cuenta desde la fecha y hora en que lo mandaste.». Las dos «escríbenos por WhatsApp o correo» pasan a «escríbenos un mensaje, por WhatsApp o por correo». La **política 1.2**, el mismo cambio. Y el texto de «Mi pedido» en `por_validar` (diseño 17.7, lo publica la Parte 3): «Si ya te enviamos lo de existencia, en línea solo puedes cancelar la preventa; mientras revisamos un comprobante, escríbenos un mensaje.»
+- **T&C 14.4**, en lugar de su texto de hoy: «Un mensaje nuestro por WhatsApp o por los mensajes de la tienda web no arranca ningún plazo para ti: tus plazos siempre cuentan desde nuestro correo (cláusula 14.2). Tus mensajes sí cuentan como aviso: la fecha y hora de tu mensaje es la de tu aviso o tu solicitud.»
+- **T&C 10.1** y **política 6.1**, suman: «No nos mandes tu CLABE en los mensajes de la tienda web.»
+- **Aviso de privacidad, «5. Cuánto tiempo guardamos tus datos»**, en el renglón de los mensajes: «Si un mensaje tuyo sirvió para registrar algo de tu pedido (una cancelación, una devolución o reclamación, el envío de tus piezas en existencia o que nos escribiste a tiempo para pagar), copiamos su texto, su fecha y hora y su número al historial de ese pedido, que guardamos el mismo tiempo que tus pedidos.»
+
+Para la dueña (panel; no van a la clienta): «Por mensaje en la tienda web», «¿Cuál mensaje?», «Sobre este pedido», «(solo fotos)», «Ver la conversación», «Elige el mensaje de la clienta.», «Elegir su mensaje», «Este pedido no tiene mensajes de la clienta en la tienda web.», «Mensaje en la tienda web n.º {número}: «{texto}»», «La clienta canceló · Avisó por mensaje en la tienda web el {fecha}: «{nota}»», «(lo registró la tienda por {medio})» y los textos de `CONSTANCIA_CHAT_INVALIDA` y `REEMBOLSO_POR_MENSAJE`.
+
+Pregunta para el abogado: el enlace de «Mi pedido» es portador (T&C 12.3) y cancelar en línea con él pide un código (T&C 8.2). ¿Un mensaje mandado con el enlace, sin código, vale como aviso de cancelación o de devolución? La propuesta es que sí, como hoy un WhatsApp desde el teléfono del pedido; la clienta recibe «Cancelaste tu compra» en su correo.
+
+---
+
 ## Etapa B · lo que falta para encender
 
 La cadena deja la tienda apagada. Esto va después, en este orden. Claude pasa en el chat las direcciones exactas, paso a paso.
@@ -2868,11 +3688,25 @@ La cadena deja la tienda apagada. Esto va después, en este orden. Claude pasa e
 
 9. **El merge del #107 (`feat/fase8-extras`):** antes, activar Speed Insights en Vercel y las otras dos compuertas de la fase 8 (el aviso de cron-job.org y el Aviso de privacidad con la medición de visitas); después, `bash fusionar-cadena.sh 107`, que las pide con LISTO. Va antes del encendido: la tienda se enciende con la fase 8 ya publicada.
 10. **`0036_programar_avisos.sql`** (Vault): ya quedó hecho en la Etapa A (marca `0036-avisos-verificada`). Solo se repite, como dice el runbook de la 0036, si cambian los secretos de Vault.
-11. **`bash aplicar-0036.sh encender`.**
+11. **El chat (§0053 y §0054), antes de encender:**
+   - `bash chat.sh` terminada: las marcas `0053-verificada`, `0054-verificada` y `chat-publicada` (la cadena aplica la 0053 y la 0054 con la tienda apagada y después fusiona el PR de `feat/chat`).
+   - `avisos-saskesita` activa: la previa e de §0053 la muestra. Si no sale activa, detente y avísale a Claude.
+   - El Aviso de privacidad publicado con «mensajes con la tienda» (12 meses por mensaje y, si se activan, hasta 90 días en las copias de seguridad), y el aviso simplificado `mensajes` revisado por el abogado.
+   - Los textos nuevos de «Mi pedido», de los correos (13.3 del diseño del chat, filas 1 a 9) y de las constancias por mensaje, revisados por el abogado y publicados (§0053 y §0054, «Textos nuevos para el abogado»).
+   - Las filas 10 y 11 de 13.3 (la bonificación), con la versión del abogado, en un PR aparte que cambia juntos `saskesita/src/lib/avisos/plantillas/componer.ts:331-334`, `saskesita/src/lib/avisos/plantillas/dinero.ts:99-102`, `saskesita/src/lib/legales/politica-fase3.ts:76` y los Términos y Condiciones publicados. Mientras, esos dos correos siguen con «Ver mi pedido», sin `botonChat`.
+   - Dos arreglos aparte, después del PR del chat y antes de encender (diseño del chat, sección 19): la cuota en MB de los comprobantes, que hoy solo suma lo registrado, y una forma de borrar desde el panel la cuenta que una clienta pide cancelar (con ella se va su conversación).
+12. **`bash aplicar-0036.sh encender`.**
    - Exige las seis verificadas, de `0045-verificada` a `0050-verificada`, y `antes-de-encender-publicada`.
    - Además de las de la 0036, tiene estas compuertas: `productos_sin_pais`, `aviso_privacidad`, `contacto_proveedor` y `festivos`.
    - Sus copias de `0036_activar.sql` y de `invariantes_pedido_confiable.sql` (la versión de la 0048) se volvieron a fijar en B7 T10, con su sha256 en `HUELLAS` y en `ORIGEN.txt`.
-12. **Cuando el repositorio vuelva a ser privado y funcione el respaldo con datos (#83):** publicar el aviso con la línea de las copias de seguridad (§0050, D10).
+13. **Humo del chat en producción (con la tienda ya encendida):** con una cuenta de prueba de la dueña y un iPhone real:
+   - el pedido de prueba: con la tienda encendida es un pedido real (aparta existencias, manda correos y sale en «Hoy»). Usa un pedido por transferencia de una pieza con existencia de sobra, a nombre de la cuenta de prueba; al terminar, cancélalo en el panel (La clienta canceló · WhatsApp) o déjalo vencer; su conversación se borra sola a los 12 meses;
+   - escribir como invitada, desde el enlace de un pedido de prueba, y con la cuenta;
+   - mandar solo una foto del carrete (el iPhone la guarda en HEIC: la tienda web la manda como JPEG; si dice que no puede, avísale a Claude);
+   - después, elegir tres fotos del carrete a la vez: la pestaña no debe cerrarse ni volver a cargarse sola (el iPhone las reduce las tres al mismo tiempo); si se cae, avísale a Claude;
+   - responder desde el panel y ver la respuesta en el iPhone sin recargar;
+   - en un pedido de prueba con un mensaje, ver que «Cancelar» ofrece «Por mensaje en la tienda web» con ese mensaje, **sin registrar nada**.
+14. **Cuando el repositorio vuelva a ser privado y funcione el respaldo con datos (#83):** publicar el aviso con la línea de las copias de seguridad (§0050, D10).
 
 ---
 

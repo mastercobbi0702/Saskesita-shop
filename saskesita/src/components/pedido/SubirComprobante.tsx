@@ -7,6 +7,7 @@ import {
   TAMANO_MAXIMO,
   esMimeComprobante,
 } from "@/lib/archivos/firma-archivo";
+import { reducir } from "@/lib/archivos/reducir-foto";
 import { confirmarSubidaAction, prepararSubidaAction } from "@/lib/datos/acciones-mi-pedido";
 import { mensajeDeError } from "@/lib/errores/codigos";
 
@@ -17,24 +18,6 @@ import { mensajeDeError } from "@/lib/errores/codigos";
  * revisa sus bytes antes de registrarlo. Las fotos se reducen a 2000 px.
  */
 const ACEPTA = Object.keys(EXTENSION_POR_MIME).join(",");
-const LADO_MAXIMO = 2000;
-
-/** Reduce una foto grande; si el navegador no puede leerla, la deja igual. */
-async function reducir(archivo: File): Promise<Blob> {
-  if (!archivo.type.startsWith("image/")) return archivo;
-  const imagen = await createImageBitmap(archivo).catch(() => null);
-  if (!imagen) return archivo;
-  const escala = Math.min(1, LADO_MAXIMO / Math.max(imagen.width, imagen.height));
-  if (escala === 1) return archivo;
-  const lienzo = document.createElement("canvas");
-  lienzo.width = Math.round(imagen.width * escala);
-  lienzo.height = Math.round(imagen.height * escala);
-  lienzo.getContext("2d")?.drawImage(imagen, 0, 0, lienzo.width, lienzo.height);
-  // Si el navegador no codifica ese tipo (p. ej. WEBP en Safari), toBlob da PNG.
-  const reducido = await new Promise<Blob | null>((r) => lienzo.toBlob(r, archivo.type, 0.85));
-  return reducido && reducido.size < archivo.size ? reducido : archivo;
-}
-
 type Fase = "inactivo" | "subiendo" | "exito" | "error";
 
 export function SubirComprobante({

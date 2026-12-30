@@ -39,7 +39,11 @@ export type DestinoCancelacion = "ofrecer_eleccion" | "reembolso" | "credito" | 
  * proveedor va por la zona Preventa.
  */
 export type CausaCancelacion = "danada_antes_envio" | "error_inventario" | "paquete_perdido" | "paquete_regreso";
-export type MedioConstancia = "whatsapp" | "correo";
+/**
+ * P6 (diseño 17.2): «chat:<id>» es un mensaje de la clienta en la tienda web; la base toma su hora
+ * (`mensajes.creado_en`) y con él la fecha y el teléfono van vacíos.
+ */
+export type MedioConstancia = "whatsapp" | "correo" | `chat:${number}`;
 /** `{medio, fecha, telefono_coincide, nota}` de COH-21; CLABE en reembolso y referencia fuera del sitio. */
 export type Constancia = {
   medio: MedioConstancia;

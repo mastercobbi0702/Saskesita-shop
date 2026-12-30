@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useId, useState } from "react";
 import { CLASES, MensajesAccion, useAccionPanel } from "@/app/panel/_componentes/accion-panel";
+import { ElegirMensaje } from "@/app/panel/_componentes/elegir-mensaje";
 import { useAhoraLocal, useHoyTienda } from "@/app/panel/_componentes/ahora-local";
 import {
   cancelarPedidoAction,
@@ -13,6 +14,9 @@ import {
   type DestinoCancelacion,
   type MedioConstancia,
 } from "@/lib/datos/acciones-cancelacion";
+import { notaDeMensaje } from "@/lib/chat/reglas";
+import type { MensajeConstancia } from "@/lib/chat/tipos";
+import { mensajeDeError } from "@/lib/errores/codigos";
 import { pesos } from "@/lib/formato";
 
 /**
@@ -101,6 +105,7 @@ export function CancelarPedido({
   saldoYaLlego = 0,
   paqueteDeLaPreventa = false,
   envioCosto = 0,
+  paraConstancia = [],
 }: {
   pedidoId: string;
   rondaEnRevision: boolean;
@@ -131,6 +136,8 @@ export function CancelarPedido({
   paqueteDeLaPreventa?: boolean;
   /** B7 T0 (3): lo que pagó de envío el pedido (`envio_costo`); con 0 no se promete devolverlo. */
   envioCosto?: number;
+  /** P6 (diseño 17.6): los mensajes de la clienta que sirven de constancia; con alguno, «Por mensaje» va primero. */
+  paraConstancia?: MensajeConstancia[];
 }) {
   const id = useId();
   const { pendiente, error, ejecutar, avisar } = useAccionPanel();
@@ -138,7 +145,9 @@ export function CancelarPedido({
   const [causa, setCausa] = useState<CausaCancelacion | "">("");
   const [notaInterna, setNotaInterna] = useState("");
   const [destino, setDestino] = useState<DestinoCancelacion>("ofrecer_eleccion");
-  const [medio, setMedio] = useState<MedioConstancia>("whatsapp");
+  // P6 (diseño 17.6): con mensajes de la clienta en la tienda web, «Por mensaje» va primero y elegido.
+  const [medio, setMedio] = useState<"chat" | "whatsapp" | "correo">(paraConstancia.length > 0 ? "chat" : "whatsapp");
+  const [elegido, setElegido] = useState<MensajeConstancia | null>(null);
   // Dos estados: «AAAA-MM-DD» (constancia) y «AAAA-MM-DDThh:mm» (avisó la clienta) no se mezclan al volver.
   const [fecha, setFecha] = useState("");
   const [fechaHora, setFechaHora] = useState("");
@@ -222,6 +231,24 @@ export function CancelarPedido({
     .filter(Boolean)
     .join(" ");
   const campo = (sufijo: string) => `${id}-${sufijo}`;
+  // P6 (P6-8): con un mensaje no se pide fecha ni teléfono; la base toma la hora del mensaje.
+  const conMensaje = paraConstancia.length > 0 && medio === "chat";
+  const usaMensaje = pideEleccion && conMensaje;
+  // P6-5: nunca una CLABE por mensaje; la clienta la pone en «Mi pedido» con un código a su correo.
+  const reembolsoPorMensaje = usaMensaje && pideConstancia && destino === "reembolso" && reembolsoPor !== "mercadopago";
+
+  /** El medio que va a la base; con «Por mensaje» y sin mensaje elegido lo avisa y da null. */
+  function medioElegido(): MedioConstancia | null {
+    if (medio !== "chat") return medio;
+    if (elegido) return `chat:${elegido.id}` as const;
+    avisar("Elige el mensaje de la clienta.");
+    return null;
+  }
+
+  function elegir(m: MensajeConstancia) {
+    setElegido(m);
+    setNota(notaDeMensaje(m.id, m.texto));
+  }
 
   function abrir(m: "tienda" | "clienta" | "preventa") {
     setModo(m);
@@ -233,20 +260,28 @@ export function CancelarPedido({
       avisar("Elige la causa de la cancelación.");
       return;
     }
+    // Con el selector escondido («Ya se resolvió fuera»), la constancia va como antes: WhatsApp (diseño 17.6).
+    const medioConstancia = pideEleccion ? medioElegido() : "whatsapp";
+    if (medioConstancia === null) return;
+    if (reembolsoPorMensaje) {
+      avisar(mensajeDeError("REEMBOLSO_POR_MENSAJE"));
+      return;
+    }
     if (fuera && nota.trim().length < 5) {
       avisar("Copia lo que eligió la clienta (mínimo 5 letras).");
       return;
     }
-    if (fuera && !coincide) {
+    if (fuera && !usaMensaje && !coincide) {
       avisar("Confirma que el teléfono del mensaje coincide con el del pedido.");
       return;
     }
     const constancia: Constancia | null = pideNota
       ? {
-          medio,
+          medio: medioConstancia,
           // B7-quater T1 ([8]): vacía se manda vacía (la acción la manda nula); «hoy» en la tienda lo pone la base.
-          fecha,
-          telefono_coincide: coincide,
+          // P6: con un mensaje, siempre vacía (la base guarda el día y la hora del mensaje).
+          fecha: usaMensaje ? "" : fecha,
+          telefono_coincide: pideEleccion && !usaMensaje && coincide,
           nota: nota.trim(),
           ...(destino === "reembolso" && reembolsoPor !== "mercadopago"
             ? { clabe: clabe.replace(/\D/g, ""), titular: titular.trim(), banco: banco.trim() }
@@ -268,11 +303,13 @@ export function CancelarPedido({
   }
 
   function cancelarClienta() {
+    const origen = medioElegido();
+    if (origen === null) return;
     if (nota.trim().length < 5) {
       avisar("Copia lo que dijo la clienta (mínimo 5 letras).");
       return;
     }
-    if (!coincide) {
+    if (!conMensaje && !coincide) {
       avisar("Confirma que el teléfono del mensaje coincide con el del pedido.");
       return;
     }
@@ -280,10 +317,11 @@ export function CancelarPedido({
       () =>
         registrarCancelacionClientaAction({
           pedidoId,
-          origen: medio,
+          origen,
           // B7-quater T1 ([7]): vacío = ahora lo pone la base (now()), no el reloj de la computadora.
-          avisadoEn: fechaHora ? new Date(fechaHora).toISOString() : null,
-          telefonoCoincide: coincide,
+          // P6: con un mensaje, nulo (la base toma la hora del mensaje).
+          avisadoEn: !conMensaje && fechaHora ? new Date(fechaHora).toISOString() : null,
+          telefonoCoincide: !conMensaje && coincide,
           nota,
           itemIds: soloPreventa ? preventaIds : null,
         }),
@@ -292,11 +330,13 @@ export function CancelarPedido({
   }
 
   function cancelarPreventa() {
+    const origen = medioElegido();
+    if (origen === null) return;
     if (nota.trim().length < 5) {
       avisar("Copia lo que dijo la clienta (mínimo 5 letras).");
       return;
     }
-    if (!coincide) {
+    if (!conMensaje && !coincide) {
       avisar("Confirma que el teléfono del mensaje coincide con el del pedido.");
       return;
     }
@@ -309,10 +349,11 @@ export function CancelarPedido({
       () =>
         cancelarSoloPreventaAction({
           pedidoId,
-          origen: medio,
+          origen,
           // B7-quater T1 ([7]): vacío = ahora lo pone la base (now()), no el reloj de la computadora.
-          avisadoEn: fechaHora ? new Date(fechaHora).toISOString() : null,
-          telefonoCoincide: coincide,
+          // P6: con un mensaje, nulo (la base toma la hora del mensaje).
+          avisadoEn: !conMensaje && fechaHora ? new Date(fechaHora).toISOString() : null,
+          telefonoCoincide: !conMensaje && coincide,
           nota,
           recibido: conComprobante
             ? {
@@ -375,12 +416,16 @@ export function CancelarPedido({
         id={campo("medio")}
         className={CLASES.campo}
         value={medio}
-        onChange={(e) => setMedio(e.target.value as MedioConstancia)}
+        onChange={(e) => setMedio(e.target.value as "chat" | "whatsapp" | "correo")}
       >
+        {paraConstancia.length > 0 ? <option value="chat">Por mensaje en la tienda web</option> : null}
         <option value="whatsapp">Por WhatsApp</option>
         <option value="correo">Por correo</option>
       </select>
     </div>
+  );
+  const elegirMensaje = (
+    <ElegirMensaje nombre={campo("mensaje")} mensajes={paraConstancia} elegido={elegido?.id ?? null} onElegir={elegir} />
   );
   const casillaTelefono = (
     <label className="flex items-center gap-2 text-xs text-gris">
@@ -488,20 +533,26 @@ export function CancelarPedido({
           {pideEleccion ? (
             <>
               {selectorMedio("¿Por dónde lo eligió?")}
-              <div>
-                <label htmlFor={campo("fecha")} className={CLASES.etiqueta}>
-                  Fecha del mensaje (vacío = hoy)
-                </label>
-                <input
-                  id={campo("fecha")}
-                  type="date"
-                  max={hoy}
-                  className={CLASES.campo}
-                  value={fecha}
-                  onChange={(e) => setFecha(e.target.value)}
-                />
-              </div>
-              {casillaTelefono}
+              {conMensaje ? (
+                elegirMensaje
+              ) : (
+                <>
+                  <div>
+                    <label htmlFor={campo("fecha")} className={CLASES.etiqueta}>
+                      Fecha del mensaje (vacío = hoy)
+                    </label>
+                    <input
+                      id={campo("fecha")}
+                      type="date"
+                      max={hoy}
+                      className={CLASES.campo}
+                      value={fecha}
+                      onChange={(e) => setFecha(e.target.value)}
+                    />
+                  </div>
+                  {casillaTelefono}
+                </>
+              )}
             </>
           ) : null}
           {pideNota ? (
@@ -524,7 +575,15 @@ export function CancelarPedido({
               folio del pago. No hace falta la CLABE de la clienta.
             </p>
           ) : null}
-          {pideConstancia && destino === "reembolso" && reembolsoPor !== "mercadopago" ? (
+          {reembolsoPorMensaje ? (
+            <div className="space-y-2 rounded-sm border border-dorado bg-[#fdf3e0] px-3 py-2 text-xs text-dorado-osc">
+              <p>{mensajeDeError("REEMBOLSO_POR_MENSAJE")}</p>
+              <button type="button" className={CLASES.secundario} onClick={() => setDestino("ofrecer_eleccion")}>
+                Ofrecerle elegir
+              </button>
+            </div>
+          ) : null}
+          {pideConstancia && destino === "reembolso" && reembolsoPor !== "mercadopago" && !reembolsoPorMensaje ? (
             <>
               <div>
                 <label htmlFor={campo("clabe")} className={CLASES.etiqueta}>
@@ -583,8 +642,14 @@ export function CancelarPedido({
       ) : modo === "preventa" ? (
         <>
           {selectorMedio("¿Por dónde avisó?")}
-          {campoCuando}
-          {casillaTelefono}
+          {conMensaje ? (
+            elegirMensaje
+          ) : (
+            <>
+              {campoCuando}
+              {casillaTelefono}
+            </>
+          )}
           {campoDijo}
           {conComprobante ? (
             <>
@@ -648,8 +713,14 @@ export function CancelarPedido({
       ) : (
         <>
           {selectorMedio("¿Por dónde avisó?")}
-          {campoCuando}
-          {casillaTelefono}
+          {conMensaje ? (
+            elegirMensaje
+          ) : (
+            <>
+              {campoCuando}
+              {casillaTelefono}
+            </>
+          )}
           {campoDijo}
           {preventaIds.length > 0 ? (
             <fieldset className="space-y-1 text-xs text-gris">

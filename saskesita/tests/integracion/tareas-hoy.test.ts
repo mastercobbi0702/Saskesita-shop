@@ -473,4 +473,32 @@ describe.skipIf(!HAY_DB)("tareas_hoy() (fase 6)", () => {
       expect((await tareas(c, almacen.userId)).resumen).toBeNull();
     });
   }, 60_000);
+
+  it("mensajes sin contestar (0053): ámbar a las 24 h y rojo a las 48 h; el caso más viejo sin nombre ni teléfono; el almacén no la ve", async () => {
+    await enTransaccion(async (c) => {
+      await c.query("set transaction isolation level repeatable read");
+      const antes = await tareas(c, aux.userId);
+      const conversaciones: string[] = [];
+      for (const horas of [1, 30, 50]) {
+        const { rows: cl } = await c.query<{ id: string }>(
+          "insert into public.clientes (nombre, email) values ('QA Hoy', $1) returning id",
+          [`${MARCA}-hoy-chat-${horas}@saskesita.test`],
+        );
+        const { rows } = await c.query<{ id: string }>(
+          `insert into public.conversaciones (cliente_id, esperando_desde, ultimo_mensaje_en, ultimo_autor)
+           values ($1, now() - make_interval(hours => $2), now() - make_interval(hours => $2), 'clienta')
+           returning id`,
+          [cl[0].id, horas],
+        );
+        conversaciones.push(rows[0].id);
+      }
+      const despues = await tareas(c, aux.userId);
+      expect(subio(antes, despues, "mensajes_sin_contestar")).toEqual({ total: 3, rojos: 1, ambar: 1 });
+      const caso = de(despues, "mensajes_sin_contestar")!.caso!;
+      if (total(antes, "mensajes_sin_contestar") === 0) expect(caso.id).toBe(conversaciones[2]);
+      expect(caso).toMatchObject({ etiqueta: null, vence: null, telefono: null });
+      expect(total(await tareas(c, jefa.userId), "mensajes_sin_contestar")).toBe(total(despues, "mensajes_sin_contestar"));
+      expect(de(await tareas(c, almacen.userId), "mensajes_sin_contestar")).toBeUndefined();
+    });
+  }, 60_000);
 });

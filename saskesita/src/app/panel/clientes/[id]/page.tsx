@@ -2,10 +2,12 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requiereRol } from "@/lib/auth/roles";
 import { obtenerFichaClienta, pedidosDeClientaPanel } from "@/lib/datos/clientas-admin";
+import { obtenerConfigCheckout } from "@/lib/datos/config-publica";
 import { formatearInstante } from "@/lib/fechas";
 import { pesos } from "@/lib/formato";
 import { comoSeRegistro } from "@/lib/panel/busqueda";
 import { fechaDia } from "@/lib/plazos/formato";
+import { EscribirleClienta } from "../../_componentes/escribirle-clienta";
 import { EncabezadoPanel } from "../../_componentes/etiquetas";
 import { TablaPedidosPanel } from "../../_componentes/tabla-pedidos-panel";
 
@@ -36,7 +38,8 @@ export default async function PaginaFichaClienta({ params }: { params: Promise<{
   // Primero la ficha: un id que no existe (o mal escrito) da 404 antes de pedir los pedidos.
   const ficha = await obtenerFichaClienta(id);
   if (!ficha) notFound();
-  const pedidos = await pedidosDeClientaPanel(id);
+  // La configuración, también después de la ficha: un id que no existe no pide nada más.
+  const [pedidos, config] = await Promise.all([pedidosDeClientaPanel(id), obtenerConfigCheckout()]);
   const hayDeInvitada = pedidos.some((p) => p.comoInvitada);
 
   return (
@@ -57,6 +60,12 @@ export default async function PaginaFichaClienta({ params }: { params: Promise<{
             <Dato etiqueta="Cómo se registró">{comoSeRegistro(ficha.proveedorLogin)}</Dato>
             <Dato etiqueta="Alta">{fechaLarga(ficha.creadoEn)}</Dato>
           </dl>
+          {/* Chat (diseño 5.5): con la tienda apagada no sale. */}
+          {config.pedidoConfiableActivo ? (
+            <div className="mt-4">
+              <EscribirleClienta clienteId={ficha.id} pedidoId={null} />
+            </div>
+          ) : null}
         </section>
 
         <section aria-labelledby="ficha-saldo" className="rounded-md border border-linea bg-white p-5">

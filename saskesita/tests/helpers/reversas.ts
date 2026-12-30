@@ -4,6 +4,8 @@
  * reversa anterior corren antes, en la misma transacción que se deshace, las
  * reversas de las migraciones que ya estén en la pila. Encima de la 0050, la
  * 0051 redefine tareas_hoy (de la 0049, D3): se quita antes (sin0051).
+ * Encima de la 0051 van la 0053 y la 0054 (sin0054 → sin0053 → sin0051): la 0053 redefine
+ * tareas_hoy, mantenimiento_diario, _premisa_aviso y _render_aviso.
  */
 import { existsSync } from "node:fs";
 import type { Client } from "pg";
@@ -44,6 +46,60 @@ export async function sinDatosDe0049(c: Client): Promise<void> {
   await c.query("set local session_replication_role = origin");
 }
 
+/** Las cuatro que la 0053 redefine: archivo, primera y última línea de su bloque, y el md5 crudo de 5.4. */
+export const DE_ANTES_0053 = [
+  { firma: "public._premisa_aviso(public.avisos)", archivo: "0039_avisame.sql", desde: 227, hasta: 243, md5: "ea733be4cbc4f80b3bd3be7b4f940edb" },
+  { firma: "public._render_aviso(public.avisos)", archivo: "0039_avisame.sql", desde: 245, hasta: 288, md5: "5c549105940d30c1104bbb980ab24d0a" },
+  { firma: "public.mantenimiento_diario()", archivo: "0046_checkout_precios_saldo.sql", desde: 1026, hasta: 1090, md5: "8ba4aedf95b9f474779bd391948f4d3c" },
+  { firma: "public.tareas_hoy()", archivo: "0051_buscador_panel.sql", desde: 356, hasta: 666, md5: "cbc2fd2f26a5c01cc76e0f0d350ef5ae" },
+];
+
+/** Vacía el chat dentro de la transacción (se deshace): filas y registros de Storage del depósito. */
+export async function vaciarChat(c: Client): Promise<void> {
+  await c.query("savepoint vaciar_chat");
+  await c.query("release savepoint vaciar_chat");
+  await c.query("delete from public.mensajes_fotos");
+  await c.query("delete from public.mensajes");
+  await c.query("delete from public.conversaciones");
+  await c.query("select set_config('storage.allow_delete_query', 'true', true)");
+  await c.query("delete from storage.objects where bucket_id = 'mensajes'");
+  await c.query("select set_config('storage.allow_delete_query', 'false', true)");
+}
+
+/**
+ * Si la 0054 está aplicada (existe _constancia_chat), la quita con reversa-0054.sql: las cinco funciones de
+ * dinero vuelven a las de la 0048 y la 0049 y se van las tres nuevas. Antes pasa a WhatsApp las devoluciones
+ * «chat» que haya en la base local, para que la reversa quite también `mensaje_id` y deje el CHECK de tres
+ * valores (como sinDatosDe0049). Todo se deshace con la transacción. Es la primera de la cadena: nada va encima.
+ */
+export async function sin0054(c: Client): Promise<void> {
+  const { rows } = await c.query<{ con0054: boolean }>(
+    `select to_regprocedure('public._constancia_chat(uuid,text)') is not null as con0054`,
+  );
+  if (!rows[0].con0054) return;
+  await c.query("set local session_replication_role = replica");
+  await c.query("update public.devoluciones set origen_aviso = 'whatsapp', mensaje_id = null where origen_aviso = 'chat'");
+  await c.query("set local session_replication_role = origin");
+  const error = await errorSql(c, sinTransaccion(leerSql("supabase/reversa/reversa-0054.sql")));
+  if (error) throw new Error(`reversa-0054.sql falló: ${error}`);
+}
+
+/** Lo que va encima de la 0053. P6·T3 cambia este cuerpo por `await sin0054(c);`. */
+async function antesDe0053(c: Client): Promise<void> {
+  await sin0054(c);
+}
+
+/** Si la 0053 está aplicada (existe mensajes_clienta), la quita con reversa-0053.sql. Se deshace con la transacción. */
+export async function sin0053(c: Client): Promise<void> {
+  await antesDe0053(c); // la cadena se revierte de la más nueva hacia atrás
+  const { rows } = await c.query<{ con0053: boolean }>(
+    `select to_regprocedure('public.mensajes_clienta(text,text,uuid,bigint,bigint)') is not null as con0053`,
+  );
+  if (!rows[0].con0053) return;
+  const error = await errorSql(c, sinTransaccion(leerSql("supabase/reversa/reversa-0053.sql")));
+  if (error) throw new Error(`reversa-0053.sql falló: ${error}`);
+}
+
 /**
  * Si la 0051 está aplicada (existe _enviados_sin_entregar o buscar_pedidos_panel),
  * la quita con reversa-0051.sql: tareas_hoy vuelve a la de la 0049 (D3) y se van
@@ -51,6 +107,7 @@ export async function sinDatosDe0049(c: Client): Promise<void> {
  * transacción.
  */
 export async function sin0051(c: Client): Promise<void> {
+  await sin0053(c); // la cadena se revierte de la más nueva hacia atrás
   const { rows } = await c.query<{ con0051: boolean }>(
     `select to_regprocedure('public._enviados_sin_entregar()') is not null
               or to_regprocedure('public.buscar_pedidos_panel(text,integer)') is not null as con0051`,

@@ -101,6 +101,8 @@ export interface Render {
   proveedor: Proveedor;
   datos: Record<string, unknown>;
   pedido: PedidoRender | null;
+  /** 0053: el pedido es de una cuenta; los renders de antes no lo traen. */
+  con_cuenta?: boolean;
   terminos_vigentes: { version: string; publicado_en: string } | null;
   renglones: Renglon[];
   pago: null | {
@@ -168,6 +170,8 @@ export interface Contenido {
   ruta?: string;
   /** Texto del botón de `ruta` cuando no hay enlace privado (por omisión, «Abrir mi cuenta»). */
   boton?: string;
+  /** 0053: con enlace privado, el botón dice esto y abre la conversación del pedido. */
+  botonChat?: string;
   /** Líneas extra del pie (constancia de la compra). */
   pie?: string[];
 }
@@ -377,8 +381,14 @@ function quienTeVende(p: Proveedor): string[] {
 
 export function componer(c: Contenido, r: Render, ctx: Contexto): Correo {
   const numero = r.pedido?.numero ?? null;
+  const chat = ctx.enlace && numero
+    ? r.con_cuenta
+      ? `${ctx.sitio}/cuenta/mensajes?pedido=${encodeURIComponent(numero)}`
+      : `${ctx.enlace}#mensajes`
+    : null;
   const destino = ctx.paraTienda
     ? c.ruta ? { texto: "Abrir en el panel", href: `${ctx.sitio}${c.ruta}` } : null
+    : c.botonChat && chat ? { texto: c.botonChat, href: chat }
     : ctx.enlace ? { texto: "Ver mi pedido", href: ctx.enlace }
     : c.ruta ? { texto: c.boton ?? "Abrir mi cuenta", href: `${ctx.sitio}${c.ruta}` }
     : numero ? { texto: "Recuperar mi pedido", href: `${ctx.sitio}/pedido/recuperar` }

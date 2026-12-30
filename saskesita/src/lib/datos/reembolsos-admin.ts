@@ -110,6 +110,8 @@ export interface FilaCompensacion {
   bono_pct: number;
   elegido_en: string | null;
   elegido_por: string | null;
+  /** P6 (diseño 17.6): el medio de la constancia con que la tienda registró la elección (`constancia->>medio`). */
+  medio_constancia?: string | null;
   disponible_desde: string | null;
   transferir_antes_de: string | null;
   transferido_en: string | null;
@@ -144,6 +146,8 @@ interface CompensacionCruda {
   bono_pct: number | string;
   elegido_en: string | null;
   elegido_por: string | null;
+  /** P6 (diseño 17.6): el medio de la constancia con que la tienda registró la elección (`constancia->>medio`). */
+  medio_constancia?: string | null;
   disponible_desde: string | null;
   transferir_antes_de: string | null;
   transferido_en: string | null;
@@ -166,7 +170,8 @@ interface CompensacionCruda {
 // Sin `clabe`: la CLABE completa solo la pide «Mostrar» (acciones-compensaciones.ts).
 const COLUMNAS_COMPENSACION =
   "id, causa, estado, opciones, opcion_elegida, medio_devolucion, monto_de_pago, monto_de_saldo, " +
-  "monto_bonificacion, monto_transferir, monto_credito, bono_pct, elegido_en, elegido_por, disponible_desde, " +
+  "monto_bonificacion, monto_transferir, monto_credito, bono_pct, elegido_en, elegido_por, " +
+  "medio_constancia:constancia->>medio, disponible_desde, " +
   "transferir_antes_de, transferido_en, referencia, ruta_comprobante_transferencia, propuesta_en, reclamado_en, " +
   `punto_entrega, entregado_efectivo_en, nota, creado_en, pedido_item_ids, pedidos(${PEDIDO}), ` +
   "compensacion_cuentas(clabe_ultimos4, titular, banco)";
@@ -205,6 +210,7 @@ function compensacionDe(c: CompensacionCruda): FilaCompensacion {
     bono_pct: Number(c.bono_pct),
     elegido_en: c.elegido_en,
     elegido_por: c.elegido_por,
+    medio_constancia: c.medio_constancia ?? null,
     disponible_desde: c.disponible_desde,
     transferir_antes_de: c.transferir_antes_de,
     transferido_en: c.transferido_en,
@@ -391,7 +397,9 @@ export interface FilaDevolucion {
   pedido_item_ids: string[] | null;
   solicitada_en: string;
   avisado_en: string;
-  origen_aviso: "mi_pedido" | "correo" | "whatsapp";
+  origen_aviso: "mi_pedido" | "correo" | "whatsapp" | "chat";
+  /** P6 (0054): el mensaje del chat con que la pidió (`origen_aviso = 'chat'`); puede ya no existir (12 meses). */
+  mensaje_id?: number | null;
   enviado_en: string | null;
   guia_regreso: string | null;
   medio_regreso: "paqueteria" | "en_persona" | null;
@@ -428,7 +436,7 @@ interface DevolucionCruda
 }
 
 const COLUMNAS_DEVOLUCION =
-  "id, tipo, estado, pedido_item_ids, solicitada_en, avisado_en, origen_aviso, enviado_en, guia_regreso, " +
+  "id, tipo, estado, pedido_item_ids, solicitada_en, avisado_en, origen_aviso, mensaje_id, enviado_en, guia_regreso, " +
   "medio_regreso, punto_entrega, responder_antes_de, recibida_en, evidencias, nota, " +
   "repuesta_en, reposicion_piezas, reposicion_guia, reposicion_paqueteria, " +
   `pedidos(${COLUMNAS_DINERO}, existencia_enviada_en, subtotal, descuento, ` +

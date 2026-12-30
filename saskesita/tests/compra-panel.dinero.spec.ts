@@ -114,7 +114,8 @@ test.describe("E2E · el cobro en el panel, de la pantalla a la base (B7-bis T4,
       ).toContainText("Pago verificado");
       await expect(clienta.getByRole("heading", { name: "Completa tu transferencia" })).toHaveCount(0);
       await expect(clienta.getByRole("heading", { name: "Comprobante en revisión" })).toHaveCount(0);
-      await expect(clienta.locator('input[type="file"]')).toHaveCount(0);
+      // En «Lo que sigue»: con la tienda encendida, la caja de «Mensajes con la tienda» trae su propio input de fotos.
+      await expect(sigue.locator('input[type="file"]')).toHaveCount(0);
     } finally {
       await contexto.close();
     }

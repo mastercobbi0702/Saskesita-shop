@@ -206,6 +206,58 @@ const html = (mi: Partial<MiPedido>) => renderToStaticMarkup(createElement(LoQue
 const ESPERAR = "Esperar y recibir todo junto";
 const ENVIAR_YA = "Enviarme ya lo de existencia ($200.00)";
 
+describe("CancelarCompra con el chat (diseño 17.7): «escríbenos un mensaje», sin WhatsApp", () => {
+  const CHAT = { href: "/pedido/SK-01023#mensajes" };
+  const BORRADOR = 'href="/pedido/SK-01023?escribir=cancelar#mensajes"';
+  const sinBotonChat = (estado: EstadoPedido, extra: Partial<CancelarMiPedido> = {}) =>
+    tarjeta({ estado, chat: CHAT, cancelar: cancelar({ puede_cancelar: false, existencia_enviada: true, ...extra }) });
+  const texto = (h: string) => h.replace(/<[^>]+>/g, "");
+
+  it("lo de existencia ya salió: «Para resolverlo, escríbenos un mensaje.», con el borrador de cancelar", () => {
+    const h = sinBotonChat("pagado");
+    expect(texto(h)).toContain(
+      "Lo de existencia ya salió, así que por ahora no se puede cancelar en línea. Para resolverlo, escríbenos un mensaje.",
+    );
+    expect(h).toContain(BORRADOR);
+    expect(h).not.toContain("wa.me");
+    expect(h).not.toContain("WhatsApp");
+    expect(h).not.toContain('target="_blank"');
+  });
+
+  it("en por_validar, la 8.2 con el chat (va al abogado), sin botón", () => {
+    const h = sinBotonChat("por_validar");
+    expect(texto(h)).toContain(
+      "Si ya te enviamos lo de existencia, en línea solo puedes cancelar la preventa; mientras revisamos un comprobante, escríbenos un mensaje.",
+    );
+    expect(h).toContain(BORRADOR);
+    expect(h).not.toContain("WhatsApp");
+    expect(h).not.toContain("<button");
+  });
+
+  it("con el plazo para cancelar ya terminado: «Si tienes dudas, escríbenos un mensaje.»", () => {
+    const h = sinBotonChat("preventa_anticipo", { cancelar_hasta: "2026-12-10T05:59:59Z" });
+    expect(texto(h)).toContain("Si tienes dudas, escríbenos un mensaje.");
+    expect(h).toContain(BORRADOR);
+    expect(h).not.toContain("WhatsApp");
+  });
+
+  it("solo la preventa: «Si no quieres esas piezas, escríbenos un mensaje.»", () => {
+    const h = tarjeta({ chat: CHAT, cancelar: cancelar({ existencia_enviada: true }) });
+    expect(texto(h)).toContain("Si no quieres esas piezas, escríbenos un mensaje.");
+    expect(h).toContain(BORRADOR);
+    expect(h).not.toContain("wa.me");
+  });
+
+  it("desde la cuenta, el borrador va con &", () => {
+    const h = tarjeta({
+      estado: "pagado",
+      chat: { href: "/cuenta/mensajes?pedido=SK-01023" },
+      cancelar: cancelar({ puede_cancelar: false, existencia_enviada: true }),
+    });
+    expect(h).toContain('href="/cuenta/mensajes?pedido=SK-01023&amp;escribir=cancelar"');
+  });
+});
+
 describe("«Lo que sigue» · mixto atrasado y cargo del envío extra (A.1.1, F13)", () => {
   it("sin cargo ofrece esperar o enviar ya, con el costo", () => {
     const h = html({ mixto_atrasado: mixto(null) });
@@ -431,7 +483,7 @@ describe("CancelarCompra · devolución rechazada con su motivo (B4 T6)", () => 
   it("incompleta: el motivo, el regreso sin costo y Profeco", () => {
     const h = rechazada("incompleta");
     expect(h).toContain("No pudimos aceptar tu devolución porque las piezas llegaron incompletas.");
-    expect(h).toContain("Te escribimos por WhatsApp para regresarte tus piezas sin costo para ti.");
+    expect(h).toContain("Te escribimos para regresarte tus piezas sin costo para ti.");
     expect(h).toContain(PROFECO);
     expect(h).not.toContain("te escribimos con el motivo");
   });

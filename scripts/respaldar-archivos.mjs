@@ -8,7 +8,7 @@
  * archivos de clientas, URLs ni claves (los registros de GitHub Actions son públicos).
  *
  * Órdenes:
- *   archivos CARPETA            lista los 4 depósitos del origen; baja lo nuevo o cambiado (lo demás
+ *   archivos CARPETA            lista los 5 depósitos del origen; baja lo nuevo o cambiado (lo demás
  *                               lo toma del índice más reciente); sube cada contenido UNA vez como
  *                               archivos/<sha256>.gpg; escribe CARPETA/archivos.json
  *   comprobar MANIFIESTO        cada sha256 del inventario está en archivos/
@@ -32,7 +32,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-const DEPOSITOS = ["comprobantes", "reembolsos", "devoluciones", "productos"];
+const DEPOSITOS = ["comprobantes", "reembolsos", "devoluciones", "productos", "mensajes"];
 const DEPOSITO = process.env.RESPALDO_DEPOSITO || "respaldos";
 const NOMBRE = /^\d{4}-\d{2}-\d{2}-\d{4}$/;
 

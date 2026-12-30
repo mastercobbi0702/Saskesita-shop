@@ -6,7 +6,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { componer, fechaHora, PlantillaIncompleta, type Render } from "@/lib/avisos/plantillas/componer";
+import { componer, fechaHora, PlantillaIncompleta, type Contenido, type Contexto, type Render } from "@/lib/avisos/plantillas/componer";
 import { pesos } from "@/lib/formato";
 import { ETIQUETA_CANCELACION_PANEL, ETIQUETA_CANCELACION_PREVENTA } from "@/lib/avisos/cancelacion-panel";
 import { PLANTILLAS, TIPOS_AVISO } from "@/lib/avisos/plantillas";
@@ -41,6 +41,8 @@ const MAPA = [
   "preventa_nueva_fecha",
   // Parte 2 (0052): los datos de entrega corregidos desde el panel.
   "envio_corregido",
+  // Chat (0053): los dos correos de los mensajes.
+  "tienda_mensaje_nuevo", "te_contestamos",
 ];
 
 describe("plantillas de avisos", () => {
@@ -57,6 +59,12 @@ describe("plantillas de avisos", () => {
       guia: "GUIA-<b>1</b>",
       paqueteria: "fedex",
     },
+    // Chat (0053, P5·T2): la ruta del botón y un nombre con <script> para la prueba de escape.
+    tienda_mensaje_nuevo: {
+      nombre: "<script>alert(1)</script>",
+      ruta: "/panel/mensajes/00000000-0000-4000-8000-0000000000c1",
+    },
+    te_contestamos: { nombre: "<script>alert(1)</script>", ruta: null },
   };
 
   /** Lo que agrega el trabajador al enviar y no congela la BD (Parte 2, 0052: entrega-corregida.ts). */
@@ -467,7 +475,7 @@ describe("B3 · plazo_extendido y cancelado_plazo de contra entrega (T&C 5.5)", 
       "Cancelamos tu pedido porque venció el apartado de 72 horas del pago contra entrega. Tus piezas vuelven a la venta.",
     );
     expect(texto).toContain(
-      `Si se te pasó, escríbenos por WhatsApp antes del ${fechaHora(TARDIO)}: si las piezas siguen disponibles, coordinamos la entrega.`,
+      `Si se te pasó, escríbenos un mensaje antes del ${fechaHora(TARDIO)}: si las piezas siguen disponibles, coordinamos la entrega.`,
     );
     expect(texto).not.toMatch(/comprobante|transferiste/);
     expect(textoCompleto("cancelado_plazo", r)).not.toContain("CLABE");
@@ -739,7 +747,7 @@ describe("B4 T5 · devolucion_recibida con descuento por daño (C/H3; T&C 8.5)",
 describe("B4 T6 · devolucion_rechazada: el motivo, el regreso sin costo y Profeco (C/H3; T&C 8.4, D2, D3)", () => {
   const PROFECO =
     "Si no estás de acuerdo, puedes acudir a Profeco: Teléfono del Consumidor 55 5568 8722 o 800 468 8722.";
-  const REGRESO = "Te escribimos por WhatsApp para regresarte tus piezas sin costo para ti.";
+  const REGRESO = "Te escribimos para regresarte tus piezas sin costo para ti.";
   const rechazada = (datos: Record<string, unknown>) => {
     const base = renderCompleto({ tipo: "devolucion_rechazada" });
     const r = { ...base, datos: { devolucion_id: "d1", ...datos } };
@@ -770,7 +778,7 @@ describe("B4 T6 · devolucion_rechazada: el motivo, el regreso sin costo y Profe
     });
     expect(asunto).toBe("Revisamos tu reclamación · SK-01023");
     expect(texto).toContain("Tu reclamación no procede: El rayón <b>no</b> viene de fábrica.");
-    expect(texto).toContain("Si ya nos mandaste tus piezas, te escribimos por WhatsApp para regresártelas sin costo para ti.");
+    expect(texto).toContain("Si ya nos mandaste tus piezas, te escribimos para regresártelas sin costo para ti.");
     expect(texto).toContain(PROFECO);
     expect(html).not.toContain("<b>no</b>");
     expect(texto).not.toMatch(/a tu costo/i);
@@ -1281,9 +1289,9 @@ describe("B5 T8 · plazo nuevo de una preventa y lo devuelto sin pena (T&C 6.9)"
   });
 
   // B5-bis T15 (2): con 3 rechazos u 8 comprobantes ya no puede subir (datos.sin_subida de
-  // dar_plazo_nuevo_preventa): que mande su comprobante por WhatsApp antes de la fecha nueva, como
+  // dar_plazo_nuevo_preventa): que nos mande su comprobante en un mensaje antes de la fecha nueva, como
   // el tercer rechazo. El monto sigue siendo lo que falta (regla única), no el saldo completo.
-  it("plazo nuevo sin poder subir comprobantes: lo manda por WhatsApp antes de la fecha nueva y paga solo lo que falta", () => {
+  it("plazo nuevo sin poder subir comprobantes: nos lo manda en un mensaje antes de la fecha nueva y paga solo lo que falta", () => {
     const r = { ...saldo({ pago_id: "p1", vence_en: VENCE, plazo_nuevo: true, sin_subida: true }), faltante_vigente: 40 };
     const c = PLANTILLAS.plazo_extendido(r, SITIO);
     expect(c.asunto).toBe("Te damos un plazo nuevo para tu preventa · SK-01023");
@@ -1291,7 +1299,7 @@ describe("B5 T8 · plazo nuevo de una preventa y lo devuelto sin pena (T&C 6.9)"
       "Como no pudiste pagar tu saldo o cancelar por una causa que no es tuya, no aplicamos la pena y te damos un plazo nuevo (cláusula 6.9).",
       `Ahora tienes hasta el ${fechaHora(VENCE)} para pagar los $40.00 que faltan de tu saldo o cancelar; después tienes 3 días de gracia.`,
       "Paga $40.00 a: Titular Ejemplo · BBVA · CLABE 012180001234567890. Paga solo a esta cuenta: nunca te pediremos que pagues a otra.",
-      `Ya no puedes subir comprobantes desde el sitio: mándanos tu comprobante por WhatsApp antes del ${fechaHora(VENCE)}.`,
+      `Ya no puedes subir comprobantes desde el sitio: escríbenos un mensaje con una captura de tu comprobante antes del ${fechaHora(VENCE)}.`,
     ]);
     expect(c.parrafos.join(" ")).not.toContain("$100.00");
     expect(texto("plazo_extendido", r)).not.toMatch(ANGLICISMOS);
@@ -1500,6 +1508,249 @@ describe("B7-ter T2 · la forma de pago, con las mismas etiquetas en el correo y
     ]) {
       const texto = readFileSync(archivo, "utf8");
       expect(texto, archivo).not.toMatch(/"Transferencia manual"|"SPEI automático"|"Contra entrega"/);
+    }
+  });
+});
+
+// P5·T1 (diseño 9 y 13.3; contrato 5.11): con enlace privado, `botonChat` cambia el botón y lo lleva
+// a la conversación del pedido: la invitada, a `<enlace>#mensajes`; con `con_cuenta`, a «Mi cuenta →
+// Mensajes» con su pedido. Para la tienda y sin enlace nada cambia, y el pie de la clienta se queda.
+describe("componer · botonChat y con_cuenta (0053, P5·T1)", () => {
+  const clienta: Contexto = { enlace: ENLACE, sitio: SITIO, paraTienda: false };
+  const contenido = (extra: Partial<Contenido> = {}): Contenido => ({
+    asunto: "Asunto",
+    titulo: "Título",
+    parrafos: ["Un párrafo."],
+    ...extra,
+  });
+  const r = renderCompleto({ tipo: "pago_verificado" });
+  const PIE_WA = `WhatsApp: https://wa.me/527443370833?text=${encodeURIComponent("Hola, te escribo por mi pedido SK-01023")}`;
+
+  it("con botonChat y enlace, el botón dice botonChat y abre <enlace>#mensajes", () => {
+    const { html, texto } = componer(contenido({ botonChat: "Escribir un mensaje" }), r, clienta);
+    expect(texto).toContain(`Escribir un mensaje: ${ENLACE}#mensajes`);
+    expect(html).toContain(`href="${ENLACE}#mensajes"`);
+    expect(html).toContain(">Escribir un mensaje</a>");
+    expect(texto).not.toContain("Ver mi pedido");
+  });
+
+  it("con con_cuenta, el botón abre /cuenta/mensajes?pedido=… y el correo no trae /p/", () => {
+    const { html, texto } = componer(contenido({ botonChat: "Escribir un mensaje" }), { ...r, con_cuenta: true }, clienta);
+    expect(texto).toContain(`Escribir un mensaje: ${SITIO}/cuenta/mensajes?pedido=SK-01023`);
+    expect(html).toContain(`href="${SITIO}/cuenta/mensajes?pedido=SK-01023"`);
+    expect(html).not.toContain("/p/");
+    expect(texto).not.toContain("/p/");
+  });
+
+  it("el número del pedido va codificado en el enlace de la cuenta", () => {
+    const raro = { ...r, con_cuenta: true, pedido: { ...r.pedido!, numero: "SK 01&23" } };
+    const { texto } = componer(contenido({ botonChat: "Escribir un mensaje" }), raro, clienta);
+    expect(texto).toContain(`Escribir un mensaje: ${SITIO}/cuenta/mensajes?pedido=SK%2001%2623`);
+  });
+
+  it("con con_cuenta en falso, o sin la llave (los renders de antes de la 0053), va a #mensajes", () => {
+    for (const render of [{ ...r, con_cuenta: false }, r]) {
+      const { texto } = componer(contenido({ botonChat: "Escribir un mensaje" }), render, clienta);
+      expect(texto).toContain(`Escribir un mensaje: ${ENLACE}#mensajes`);
+    }
+  });
+
+  it("sin botonChat sigue «Ver mi pedido», aunque el pedido sea de una cuenta", () => {
+    for (const render of [r, { ...r, con_cuenta: true }]) {
+      const { texto } = componer(contenido(), render, clienta);
+      expect(texto).toContain(`Ver mi pedido: ${ENLACE}`);
+      expect(texto).not.toContain("#mensajes");
+      expect(texto).not.toContain("/cuenta/mensajes");
+    }
+  });
+
+  it("con botonChat pero sin pedido (sin número), sigue «Ver mi pedido»", () => {
+    const { texto } = componer(contenido({ botonChat: "Escribir un mensaje" }), { ...r, pedido: null }, clienta);
+    expect(texto).toContain(`Ver mi pedido: ${ENLACE}`);
+    expect(texto).not.toContain("Escribir un mensaje");
+  });
+
+  const SIN_ENLACE: [string, Contexto, Partial<Contenido>][] = [
+    ["a la tienda, con ruta", { enlace: null, sitio: SITIO, paraTienda: true }, { ruta: "/panel/pedidos/1" }],
+    ["a la tienda, sin ruta", { enlace: null, sitio: SITIO, paraTienda: true }, {}],
+    [
+      "a la clienta sin enlace, con ruta y botón",
+      { enlace: null, sitio: SITIO, paraTienda: false },
+      { ruta: "/cuenta/mensajes", boton: "Leer la respuesta" },
+    ],
+    ["a la clienta sin enlace ni ruta", { enlace: null, sitio: SITIO, paraTienda: false }, {}],
+  ];
+  for (const [caso, ctx, extra] of SIN_ENLACE) {
+    it(`${caso}: botonChat no cambia nada`, () => {
+      for (const render of [r, { ...r, con_cuenta: true }]) {
+        expect(componer(contenido({ ...extra, botonChat: "Escribir un mensaje" }), render, ctx)).toEqual(
+          componer(contenido(extra), render, ctx),
+        );
+      }
+    });
+  }
+
+  it("el pie de la clienta conserva su WhatsApp, también con botonChat", () => {
+    expect(componer(contenido(), r, clienta).texto).toContain(PIE_WA);
+    expect(componer(contenido({ botonChat: "Escribir un mensaje" }), r, clienta).texto).toContain(PIE_WA);
+  });
+
+  it("sin WhatsApp de la tienda (como en los dos correos del chat) el pie no lo nombra", () => {
+    const sinWa = { ...r, tienda: { ...r.tienda, whatsapp: null } };
+    const { html, texto } = componer(contenido({ botonChat: "Leer la respuesta" }), sinWa, clienta);
+    expect(texto).not.toContain("WhatsApp");
+    expect(html).not.toContain("wa.me");
+    expect(texto).toContain("Te vende Titular Ejemplo");
+  });
+});
+
+// P5·T2 (diseño 9; contrato 5.5, 5.11, D27 y D36): los dos correos del chat. Nunca llevan el texto ni
+// las fotos. A la tienda, el botón al panel; a la clienta, el botón a su conversación.
+describe("plantillas del chat · tienda_mensaje_nuevo y te_contestamos (0053, P5·T2)", () => {
+  const CONV = "00000000-0000-4000-8000-0000000000c1";
+  const tiendaCtx: Contexto = { enlace: null, sitio: SITIO, paraTienda: true };
+  const invitada: Contexto = { enlace: ENLACE, sitio: SITIO, paraTienda: false };
+  const cuenta: Contexto = { enlace: null, sitio: SITIO, paraTienda: false };
+  /** El render del chat (5.5): sin WhatsApp, sin pago ni renglones; `pedido` solo con id y número. */
+  const renderChat = (
+    tipo: "tienda_mensaje_nuevo" | "te_contestamos",
+    datos: Record<string, unknown>,
+    numero: string | null,
+    conCuenta: boolean,
+  ): Render => {
+    const base = renderCompleto();
+    return renderCompleto({
+      tipo,
+      para: [tipo === "tienda_mensaje_nuevo" ? "tienda@ejemplo.test" : "ana@ejemplo.test"],
+      tienda: { ...base.tienda, whatsapp: null },
+      datos: {
+        conversacion_id: CONV,
+        mensaje_id: 7,
+        nombre: null,
+        pedido_numero: numero,
+        ruta: null,
+        tienda_primero: false,
+        ...datos,
+      },
+      pedido: numero ? ({ id: "00000000-0000-0000-0000-000000000001", numero } as Render["pedido"]) : null,
+      con_cuenta: conCuenta,
+      terminos_vigentes: null,
+      renglones: [],
+      pago: null,
+      datos_bancarios: null,
+      preventa: null,
+      compensaciones: [],
+      devolucion: null,
+      saldo: null,
+      tiempos_entrega: null,
+    });
+  };
+  const correoDe = (r: Render, ctx: Contexto) =>
+    componer(PLANTILLAS[r.tipo as keyof typeof PLANTILLAS](r, SITIO), r, ctx);
+
+  it("a la tienda: asunto con nombre y pedido, el aviso de los 15 minutos y el botón al panel; sin WhatsApp ni «Te vende»", () => {
+    const r = renderChat("tienda_mensaje_nuevo", { nombre: "Ana", ruta: `/panel/mensajes/${CONV}` }, "SK-01023", false);
+    const c = PLANTILLAS.tienda_mensaje_nuevo(r, SITIO);
+    expect(c.asunto).toBe("Tienes un mensaje nuevo de Ana (pedido SK-01023)");
+    expect(c.titulo).toBe("Tienes un mensaje nuevo");
+    expect(c.parrafos).toEqual([
+      "Ana te escribió en la tienda web y nadie lo ha leído desde hace 15 minutos. Por seguridad, el mensaje no viene en este correo.",
+    ]);
+    const { html, texto } = componer(c, r, tiendaCtx);
+    expect(texto).toContain(`Abrir en el panel: ${SITIO}/panel/mensajes/${CONV}`);
+    expect(html).toContain(`href="${SITIO}/panel/mensajes/${CONV}"`);
+    expect(texto).not.toContain("WhatsApp");
+    expect(texto).not.toContain("Te vende");
+  });
+
+  it("a la tienda, sin nombre ni pedido: «una clienta»", () => {
+    const r = renderChat("tienda_mensaje_nuevo", { ruta: `/panel/mensajes/${CONV}` }, null, true);
+    const c = PLANTILLAS.tienda_mensaje_nuevo(r, SITIO);
+    expect(c.asunto).toBe("Tienes un mensaje nuevo de una clienta");
+    expect(c.parrafos[0]).toMatch(/^Una clienta te escribió en la tienda web /);
+  });
+
+  it("a la tienda: sin el pedido del render, el número sale de datos.pedido_numero", () => {
+    const r = renderChat(
+      "tienda_mensaje_nuevo",
+      { nombre: "Ana", ruta: `/panel/mensajes/${CONV}`, pedido_numero: "SK-02000" },
+      null,
+      false,
+    );
+    expect(PLANTILLAS.tienda_mensaje_nuevo(r, SITIO).asunto).toBe("Tienes un mensaje nuevo de Ana (pedido SK-02000)");
+  });
+
+  it("a la tienda sin ruta: PlantillaIncompleta (el aviso queda con el error, D27)", () => {
+    const r = renderChat("tienda_mensaje_nuevo", { nombre: "Ana" }, "SK-01023", false);
+    expect(() => PLANTILLAS.tienda_mensaje_nuevo(r, SITIO)).toThrow(PlantillaIncompleta);
+  });
+
+  it("te_contestamos de invitada: «Saskesita te contestó», sobre su pedido, y el botón a <enlace>#mensajes", () => {
+    const { asunto, html, texto } = correoDe(renderChat("te_contestamos", {}, "SK-01023", false), invitada);
+    expect(asunto).toBe("Saskesita te contestó");
+    expect(texto).toContain(
+      "Tienes una respuesta de Saskesita sobre tu pedido SK-01023. Por seguridad, el mensaje no viene en este correo: léelo en «Mi pedido».",
+    );
+    expect(texto).toContain(`Leer la respuesta: ${ENLACE}#mensajes`);
+    expect(html).toContain(`href="${ENLACE}#mensajes"`);
+    expect(texto).not.toContain("Ver mi pedido");
+    expect(texto).not.toContain("WhatsApp");
+  });
+
+  it("te_contestamos de cuenta (D36): sin «sobre tu pedido», «Mi cuenta → Mensajes» y el botón a /cuenta/mensajes", () => {
+    const { asunto, html, texto } = correoDe(renderChat("te_contestamos", { ruta: "/cuenta/mensajes" }, null, true), cuenta);
+    expect(asunto).toBe("Saskesita te contestó");
+    expect(texto).toContain(
+      "Tienes una respuesta de Saskesita. Por seguridad, el mensaje no viene en este correo: léelo en Mi cuenta → Mensajes.",
+    );
+    expect(texto).toContain(`Leer la respuesta: ${SITIO}/cuenta/mensajes`);
+    expect(html).toContain(`href="${SITIO}/cuenta/mensajes"`);
+    expect(texto).not.toContain("sobre tu pedido");
+    expect(`${html}${texto}`).not.toContain("/p/");
+  });
+
+  it("la tienda escribió primero (opción 1): «Saskesita te escribió» y «Leer el mensaje», de invitada y de cuenta", () => {
+    const inv = correoDe(renderChat("te_contestamos", { tienda_primero: true }, "SK-01023", false), invitada);
+    expect(inv.asunto).toBe("Saskesita te escribió");
+    expect(inv.texto).toContain(
+      "Tienes un mensaje de Saskesita sobre tu pedido SK-01023. Por seguridad, el mensaje no viene en este correo: léelo en «Mi pedido».",
+    );
+    expect(inv.texto).toContain(`Leer el mensaje: ${ENLACE}#mensajes`);
+    const cta = correoDe(
+      renderChat("te_contestamos", { tienda_primero: true, ruta: "/cuenta/mensajes" }, null, true),
+      cuenta,
+    );
+    expect(cta.asunto).toBe("Saskesita te escribió");
+    expect(cta.texto).toContain(
+      "Tienes un mensaje de Saskesita. Por seguridad, el mensaje no viene en este correo: léelo en Mi cuenta → Mensajes.",
+    );
+    expect(cta.texto).toContain(`Leer el mensaje: ${SITIO}/cuenta/mensajes`);
+  });
+
+  it("en te_contestamos el título es el asunto (D27)", () => {
+    for (const r of [
+      renderChat("te_contestamos", {}, "SK-01023", false),
+      renderChat("te_contestamos", { tienda_primero: true }, "SK-01023", false),
+    ]) {
+      const c = PLANTILLAS.te_contestamos(r, SITIO);
+      expect(c.titulo).toBe(c.asunto);
+    }
+  });
+
+  it("ninguno lleva el texto ni las fotos del mensaje, aunque vinieran en datos", () => {
+    const datos = { nombre: "Ana", texto: "Vivo en Calle Secreta 7", fotos: [`${CONV}/foto-secreta.jpg`] };
+    const correos = [
+      correoDe(
+        renderChat("tienda_mensaje_nuevo", { ...datos, ruta: `/panel/mensajes/${CONV}` }, "SK-01023", false),
+        tiendaCtx,
+      ),
+      correoDe(renderChat("te_contestamos", datos, "SK-01023", false), invitada),
+      correoDe(renderChat("te_contestamos", { ...datos, ruta: "/cuenta/mensajes" }, null, true), cuenta),
+    ];
+    for (const { asunto, html, texto } of correos) {
+      for (const secreto of ["Calle Secreta", "foto-secreta"]) {
+        expect(`${asunto}${html}${texto}`).not.toContain(secreto);
+      }
     }
   });
 });

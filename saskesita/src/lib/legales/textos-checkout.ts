@@ -55,7 +55,7 @@ export const RECHAZO_DEVOLUCION: Readonly<Record<string, string>> = {
   sin_empaque: "No pudimos aceptar tu devolución porque las piezas llegaron sin su empaque original.",
 };
 /** B4 T6 (D3): regresar las piezas de una devolución rechazada lo paga la tienda. */
-export const REGRESO_SIN_COSTO = "Te escribimos por WhatsApp para regresarte tus piezas sin costo para ti.";
+export const REGRESO_SIN_COSTO = "Te escribimos para regresarte tus piezas sin costo para ti.";
 
 /**
  * B4-bis T18 (T&C 7.3): la pieza que se repone por una reclamación viaja a cargo de la tienda. La

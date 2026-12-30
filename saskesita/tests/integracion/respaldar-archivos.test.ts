@@ -23,12 +23,15 @@ const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1]);
 const PDF = Buffer.from("%PDF-1.4\n%respaldo de prueba\n");
 const WEBP = Buffer.from("RIFF0000WEBPVP8 prueba");
 const JPG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 2, 3]);
+/** Una foto del chat (0053): bytes distintos de JPG, para que sea un contenido más en el respaldo. */
+const JPG_CHAT = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 7, 7]);
 const ORIGEN = [
   { dep: "comprobantes", ruta: `${MARCA}/respaldo/c.png`, buf: PNG, tipo: "image/png" },
   { dep: "reembolsos", ruta: `${MARCA}/respaldo/r.pdf`, buf: PDF, tipo: "application/pdf" },
   { dep: "devoluciones", ruta: `${MARCA}/respaldo/d.webp`, buf: WEBP, tipo: "image/webp" },
   { dep: "productos", ruta: `${MARCA}/respaldo/p1.jpg`, buf: JPG, tipo: "image/jpeg" },
   { dep: "productos", ruta: `${MARCA}/respaldo/p2.jpg`, buf: JPG, tipo: "image/jpeg" },
+  { dep: "mensajes", ruta: `${MARCA}/respaldo/m.jpg`, buf: JPG_CHAT, tipo: "image/jpeg" },
 ];
 
 /** gpg con la frase de prueba (no es secreta: solo existe en estas pruebas). */
@@ -108,7 +111,8 @@ describe.skipIf(!credencialesPresentes())("scripts/respaldar-archivos.mjs (archi
     expect(r.status, r.stderr).toBe(0);
     expect(r.stdout).toContain(`Creé el depósito privado «${DEP}» en el proyecto de respaldos.`);
     expect(r.stdout).toContain("Depósito «productos»: 2 archivos,");
-    expect(r.stdout).toContain("Archivos: 5 en el inventario; bajados 5, sin cambios 0; subidos al respaldo 4.");
+    expect(r.stdout).toContain("Depósito «mensajes»: 1 archivos,");
+    expect(r.stdout).toContain("Archivos: 6 en el inventario; bajados 6, sin cambios 0; subidos al respaldo 5.");
     const inv = JSON.parse(readFileSync(join(salida, "archivos.json"), "utf8")).archivos;
     expect(Object.keys(inv).sort()).toEqual(ORIGEN.map((o) => `${o.dep}/${o.ruta}`).sort());
     for (const o of ORIGEN) {
@@ -135,7 +139,7 @@ describe.skipIf(!credencialesPresentes())("scripts/respaldar-archivos.mjs (archi
   it("sin índice anterior vuelve a bajar todo, pero no sube lo que ya está", () => {
     const r = correr(["archivos", join(trabajo, "c2")]);
     expect(r.status, r.stderr).toBe(0);
-    expect(r.stdout).toContain("Archivos: 5 en el inventario; bajados 5, sin cambios 0; subidos al respaldo 0.");
+    expect(r.stdout).toContain("Archivos: 6 en el inventario; bajados 6, sin cambios 0; subidos al respaldo 0.");
     expect(r.stdout).not.toContain("Creé el depósito");
   }, 150_000);
 
@@ -145,7 +149,7 @@ describe.skipIf(!credencialesPresentes())("scripts/respaldar-archivos.mjs (archi
     writeFileSync(man, JSON.stringify({ formato: 1, tablas: {}, archivos: inv }));
     const ok = correr(["comprobar", man]);
     expect(ok.status, ok.stderr).toBe(0);
-    expect(ok.stdout.trim()).toBe("Inventario: 5 archivos (4 contenidos distintos); en el respaldo: 4.");
+    expect(ok.stdout.trim()).toBe("Inventario: 6 archivos (5 contenidos distintos); en el respaldo: 5.");
     await admin().storage.from(DEP).remove([`archivos/${sha(PDF)}.gpg`]);
     const mal = correr(["comprobar", man]);
     expect(mal.status).toBe(1);
@@ -189,13 +193,13 @@ describe.skipIf(!credencialesPresentes())("scripts/respaldar-archivos.mjs (archi
   it("con el índice anterior solo baja lo cambiado", async () => {
     const r = correr(["archivos", join(trabajo, "c6")]);
     expect(r.status, r.stderr).toBe(0);
-    expect(r.stdout).toContain("Archivos: 5 en el inventario; bajados 0, sin cambios 5; subidos al respaldo 0.");
+    expect(r.stdout).toContain("Archivos: 6 en el inventario; bajados 0, sin cambios 6; subidos al respaldo 0.");
     const nuevo = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 9, 9]);
     const { error } = await admin().storage.from("comprobantes").upload(ORIGEN[0].ruta, nuevo, { contentType: "image/png", upsert: true });
     expect(error).toBeNull();
     const r2 = correr(["archivos", join(trabajo, "c7")]);
     expect(r2.status, r2.stderr).toBe(0);
-    expect(r2.stdout).toContain("Archivos: 5 en el inventario; bajados 1, sin cambios 4; subidos al respaldo 1.");
+    expect(r2.stdout).toContain("Archivos: 6 en el inventario; bajados 1, sin cambios 5; subidos al respaldo 1.");
     const inv = JSON.parse(readFileSync(join(trabajo, "c7", "archivos.json"), "utf8")).archivos;
     expect(inv[`comprobantes/${ORIGEN[0].ruta}`].sha256).toBe(sha(nuevo));
   }, 300_000);

@@ -10,6 +10,7 @@ import { formatearInstante } from "@/lib/fechas";
 
 export type ClaveCola =
   | "comprobantes"
+  | "mensajes_sin_contestar"
   | "pagos_tardios"
   | "cancelaciones_clienta"
   | "contra_entrega"
@@ -67,7 +68,7 @@ interface DefCola {
   parte: (n: number) => string;
   href: string;
   /** A qué apunta el caso más viejo. */
-  caso: "pedido" | "producto";
+  caso: "pedido" | "producto" | "conversacion";
   /** Cómo se lee `caso.vence`; sin esto el caso dice su antigüedad. */
   vence?: string;
 }
@@ -88,6 +89,12 @@ export const COLAS: Record<ClaveCola, DefCola> = {
     parte: (n) => pl(n, "ronda por revisar", "rondas por revisar"),
     href: "/panel/validacion-pagos/rapida",
     caso: "pedido",
+  },
+  mensajes_sin_contestar: {
+    seccion: "mensajes",
+    parte: (n) => `${n} sin contestar`,
+    href: "/panel/mensajes?filtro=sin_contestar",
+    caso: "conversacion",
   },
   pagos_tardios: {
     seccion: "validacion_pagos",
@@ -232,6 +239,7 @@ export interface DefTarjeta {
 /** Orden fijo de la maqueta (spec §1; Anexo A agrega cancelaciones, devoluciones, reclamaciones y enviados). */
 export const TARJETAS: DefTarjeta[] = [
   { clave: "comprobantes", titulo: "Comprobantes por revisar", accion: "Revisar", colas: ["comprobantes"] },
+  { clave: "mensajes", titulo: "Mensajes sin contestar", accion: "Ver", colas: ["mensajes_sin_contestar"] },
   { clave: "pagos_tardios", titulo: "Pagos tardíos por decidir", accion: "Decidir", colas: ["pagos_tardios"] },
   { clave: "cancelaciones", titulo: "La clienta canceló: no enviar", accion: "Ver", colas: ["cancelaciones_clienta"] },
   { clave: "contra_entrega", titulo: "Contra entregas por coordinar", accion: "Ver", colas: ["contra_entrega"] },
@@ -281,6 +289,11 @@ export function antiguedad(desdeIso: string, ahora: number = Date.now()): string
   return dias === 1 ? "hace 1 día" : `hace ${dias} días`;
 }
 
+/** Lo mismo que `antiguedad`, sin «hace»: «5 h», «1 día» (diseño 11: «el más viejo lleva 5 h»). */
+export function cuantoLleva(desdeIso: string, ahora: number = Date.now()): string {
+  return antiguedad(desdeIso, ahora).slice("hace ".length);
+}
+
 /** wa.me con el mensaje listo (spec §7: sin costo; no hay WhatsApp automático). */
 export function enlaceWhatsAppPago(telefono: string | null, numero: string): string | null {
   const base = whatsappDe(telefono);
@@ -291,22 +304,36 @@ export function enlaceWhatsAppPago(telefono: string | null, numero: string): str
   return `${base}?text=${encodeURIComponent(texto)}`;
 }
 
+/** A qué sección pertenece el caso más viejo de una cola y qué pantalla lo abre. */
+function destinoCaso(tipo: DefCola["caso"], id: string): { seccion: Seccion; href: string } {
+  switch (tipo) {
+    case "pedido":
+      return { seccion: "pedidos", href: `/panel/pedidos/${id}` };
+    case "producto":
+      return { seccion: "productos", href: `/panel/productos/${id}/editar` };
+    case "conversacion":
+      return { seccion: "mensajes", href: `/panel/mensajes/${id}` };
+  }
+}
+
 function textoCaso(clave: ClaveCola, caso: CasoCola, rol: Rol, ahora: number): NonNullable<Tarjeta["caso"]> {
   const def = COLAS[clave];
   const quien = caso.etiqueta ?? "";
+  // La conversación no trae nombre ni teléfono a «Hoy» (P2·T4): solo cuánto lleva esperando (diseño 11).
   const texto =
-    caso.vence && def.vence
-      ? `${quien} · ${def.vence} ${fechaHoraPanel(caso.vence)}`
-      : caso.desde
-        ? `el más viejo: ${quien}, ${antiguedad(caso.desde, ahora)}`
-        : quien;
-  const puedeAbrir = PERMISOS_POR_SECCION[def.caso === "pedido" ? "pedidos" : "productos"].includes(rol);
-  const href =
-    caso.id && puedeAbrir
-      ? def.caso === "pedido"
-        ? `/panel/pedidos/${caso.id}`
-        : `/panel/productos/${caso.id}/editar`
-      : null;
+    def.caso === "conversacion"
+      ? caso.desde
+        ? `el más viejo lleva ${cuantoLleva(caso.desde, ahora)}`
+        : quien
+      : caso.vence && def.vence
+        ? `${quien} · ${def.vence} ${fechaHoraPanel(caso.vence)}`
+        : caso.desde
+          ? `el más viejo: ${quien}, ${antiguedad(caso.desde, ahora)}`
+          : quien;
+  // Sin enlace si el rol no puede abrir esa pantalla (la auxiliar no edita productos; el almacén no abre pedidos
+  // ni mensajes).
+  const destino = caso.id ? destinoCaso(def.caso, caso.id) : null;
+  const href = destino && PERMISOS_POR_SECCION[destino.seccion].includes(rol) ? destino.href : null;
   return { texto, href, whatsapp: clave === "esperando_hoy" ? enlaceWhatsAppPago(caso.telefono, quien) : null };
 }
 

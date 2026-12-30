@@ -35,6 +35,16 @@ async function contarPorTransferir(): Promise<number> {
   return count ?? 0;
 }
 
+/** Conversaciones con mensajes de la clienta sin leer: el contador «Mensajes» (diseño 5.2). */
+async function contarSinLeer(): Promise<number> {
+  const supabase = await createClient();
+  const { count, error } = await supabase
+    .from("conversaciones")
+    .select("id", { count: "exact", head: true })
+    .not("tienda_sin_leer_desde", "is", null);
+  return error ? 0 : (count ?? 0);
+}
+
 /**
  * Shell protegido del panel. A un usuario autenticado que NO es personal se le
  * manda a `/cuenta`, nunca a `/login` (el middleware lo regresaría al panel y se
@@ -49,11 +59,12 @@ export default async function LayoutPanel({ children }: { children: React.ReactN
   }
 
   // Almacén no revisa cobros: alertas_panel le respondería ROL_INSUFICIENTE.
-  const [alertas, porTransferir] = await Promise.all([
+  const [alertas, porTransferir, sinLeer] = await Promise.all([
     admin.rol === "almacen" ? Promise.resolve(null) : leerAlertasPanel(),
     admin.rol === "administradora" ? contarPorTransferir() : Promise.resolve(0),
+    admin.rol === "almacen" ? Promise.resolve(0) : contarSinLeer(),
   ]);
-  const menu = menuPara(admin.rol, { porRevisar: alertas?.ok ? alertas.porRevisar : 0, porTransferir });
+  const menu = menuPara(admin.rol, { porRevisar: alertas?.ok ? alertas.porRevisar : 0, porTransferir, sinLeer });
 
   return (
     <div className="flex min-h-screen flex-col bg-crema md:flex-row">

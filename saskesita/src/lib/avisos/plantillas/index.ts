@@ -2,6 +2,7 @@ import type { Plantilla } from "./componer";
 import * as avisame from "./avisame";
 import * as dinero from "./dinero";
 import * as estado from "./estado";
+import * as mensajes from "./mensajes";
 import * as pago from "./pago";
 import * as preventa from "./preventa";
 import * as seguridad from "./seguridad";
@@ -28,6 +29,8 @@ export const TIPOS_AVISO = [
   "avisame_disponible",
   // Fase 5 (cambiar_fecha_estimada)
   "preventa_nueva_fecha",
+  // Chat (0053)
+  "tienda_mensaje_nuevo", "te_contestamos",
 ] as const;
 export type TipoAviso = (typeof TIPOS_AVISO)[number];
 
@@ -40,4 +43,5 @@ export const PLANTILLAS = {
   ...seguridad,
   ...tienda,
   ...avisame,
+  ...mensajes,
 } satisfies Record<TipoAviso, Plantilla>;

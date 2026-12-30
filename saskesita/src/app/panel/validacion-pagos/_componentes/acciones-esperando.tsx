@@ -1,14 +1,19 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useState, useTransition } from "react";
+import { notaDeMensaje } from "@/lib/chat/reglas";
+import type { MensajeConstancia } from "@/lib/chat/tipos";
+import { mensajesParaConstanciaAction } from "@/lib/datos/acciones-chat-panel";
 import { iniciarPlazoLiquidacionAction } from "@/lib/datos/acciones-preventa";
+import { conFallo } from "@/lib/errores/codigos";
 import { fechaHoraPanel, inicialSinIntentos } from "@/lib/comprobantes/revision";
 import { extenderPlazoAction, registrarClientaEscribioAction } from "@/lib/datos/acciones-revision";
 import type { FilaEsperando } from "@/lib/datos/comprobantes-admin";
 import { CLASES, MensajesAccion, useAccionPanel } from "../../_componentes/accion-panel";
 import { aLocal, useAhoraLocal } from "../../_componentes/ahora-local";
 import { BotonesContraEntrega } from "../../_componentes/botones-contra-entrega";
+import { ElegirMensaje } from "../../_componentes/elegir-mensaje";
 import { ReenviarEnlace } from "../../_componentes/reenviar-enlace";
 import { AdjuntarComprobante } from "./adjuntar-comprobante";
 
@@ -27,6 +32,10 @@ export function AccionesEsperando({ fila }: { fila: FilaEsperando }) {
   const [marcar, setMarcar] = useState(false);
   const [escribioEn, setEscribioEn] = useState("");
   const [nota, setNota] = useState("");
+  // P6 (diseño 17.4): «Elegir su mensaje» carga los mensajes del pedido a pedido; null = todavía no.
+  const [mensajes, setMensajes] = useState<MensajeConstancia[] | null>(null);
+  const [elegido, setElegido] = useState<MensajeConstancia | null>(null);
+  const [buscando, iniciar] = useTransition();
   const ahora = useAhoraLocal();
   // La hora del mensaje no pasa de ahora ni del fin del plazo (AAAA-MM-DDTHH:mm se compara como texto).
   const venceLocal = fila.vence_en ? aLocal(fila.vence_en) : undefined;
@@ -58,14 +67,32 @@ export function AccionesEsperando({ fila }: { fila: FilaEsperando }) {
     });
   }
 
+  function buscarMensajes() {
+    iniciar(async () => {
+      const r = await conFallo(mensajesParaConstanciaAction(fila.pedido_id));
+      if (!r.ok) {
+        avisar(r.error);
+        return;
+      }
+      avisar(null);
+      setMensajes(r.datos.mensajes);
+    });
+  }
+
+  function elegir(m: MensajeConstancia) {
+    setElegido(m);
+    setNota(notaDeMensaje(m.id, m.texto));
+  }
+
   function guardarMarca() {
-    if (!escribioEn) return avisar("Escribe la fecha y la hora de su mensaje.");
+    if (!elegido && !escribioEn) return avisar("Escribe la fecha y la hora de su mensaje.");
     if (nota.trim().length < 5) return avisar("Escribe una nota (5 caracteres o más).");
     ejecutar(
       () =>
         registrarClientaEscribioAction({
           pagoId: fila.pago_id,
-          escribioEn: new Date(escribioEn).toISOString(),
+          // P6: con un mensaje elegido, su hora (la base revisa que sea antes del fin del plazo).
+          escribioEn: elegido ? elegido.creado_en : new Date(escribioEn).toISOString(),
           nota,
         }),
       {
@@ -100,16 +127,30 @@ export function AccionesEsperando({ fila }: { fila: FilaEsperando }) {
         // Sin intentos no se extiende el plazo (D6); la marca solo va en el pago inicial y una vez (D3).
         !inicialSinIntentos(fila) || fila.clienta_escribio_en ? null : marcar ? (
           <div className="space-y-2">
-            <label className="block">
-              <span className={CLASES.etiqueta}>Fecha y hora de su mensaje</span>
-              <input
-                type="datetime-local"
-                max={maxEscribio}
-                value={escribioEn}
-                onChange={(e) => setEscribioEn(e.target.value)}
-                className={CLASES.campo}
+            {mensajes === null ? (
+              <button type="button" disabled={pendiente || buscando} className={CLASES.secundario} onClick={buscarMensajes}>
+                Elegir su mensaje
+              </button>
+            ) : (
+              <ElegirMensaje
+                nombre={`escribio-${fila.pago_id}`}
+                mensajes={mensajes}
+                elegido={elegido?.id ?? null}
+                onElegir={elegir}
               />
-            </label>
+            )}
+            {elegido ? null : (
+              <label className="block">
+                <span className={CLASES.etiqueta}>Fecha y hora de su mensaje</span>
+                <input
+                  type="datetime-local"
+                  max={maxEscribio}
+                  value={escribioEn}
+                  onChange={(e) => setEscribioEn(e.target.value)}
+                  className={CLASES.campo}
+                />
+              </label>
+            )}
             {fila.vence_en ? (
               <p className="text-xs text-gris">
                 Cuenta si te escribió antes del {fechaHoraPanel(fila.vence_en)}, el fin de su plazo.

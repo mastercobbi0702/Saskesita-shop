@@ -8,7 +8,7 @@
  *   PRUEBA_ENCENDIDO=1 npx vitest run --project integracion --no-file-parallelism tests/integracion/runbook-0051.test.ts
  */
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { leerSql, sinTransaccion } from "../helpers/encendido-bd";
@@ -54,6 +54,17 @@ const md5 = (texto: string) => createHash("md5").update(texto).digest("hex");
 const nombreDe = (firma: string) => firma.slice("public.".length, firma.indexOf("("));
 /** Los pares (firma, md5) de la consulta de huella del runbook. */
 const huellas = (sql: string) => [...sql.matchAll(/\('(public\.[^']+)', '([0-9a-f]{32})'/g)].map((m) => [m[1], m[2]]);
+const MIGRACIONES = fileURLToPath(new URL("../../supabase/migrations/", import.meta.url));
+/**
+ * D9 (contrato): las firmas de la huella que una migración posterior a la 0051 vuelve a definir (la 0053
+ * redefine tareas_hoy). Copia de runbook-0046.test.ts:108-115, con la 0051 como corte.
+ */
+function redefinidasDespues(firmas: string[]): string[] {
+  const despues = readdirSync(MIGRACIONES)
+    .filter((f) => /^\d{4}_.*\.sql$/.test(f) && f.slice(0, 4) > "0051")
+    .map((f) => readFileSync(MIGRACIONES + f, "utf8"));
+  return firmas.filter((f) => despues.some((sql) => definicion(nombreDe(f)).test(sql))).sort();
+}
 
 const PREVIA_A = "**a) Lo que la 0051 necesita.**";
 const PREVIA_B = "**b) Todavía no se aplicó.**";
@@ -179,7 +190,10 @@ describe.skipIf(!credencialesPresentes())("Runbook §0051 · previas y verificac
     const esperadas = huellas(sql);
     expect(esperadas.map(([f]) => f).sort()).toEqual(CON_HUELLA);
     for (const [firma, h] of esperadas) expect(h, firma).toBe(md5(cuerpo(nombreDe(firma))));
-    expect(await consultaPg(sql)).toEqual([]);
+    // D9: en la pila, solo sale lo que una migración posterior redefine (la 0053: tareas_hoy).
+    const despues = redefinidasDespues(esperadas.map(([f]) => f));
+    expect((await consultaPg<{ firma: string }>(sql)).map((r) => r.firma)).toEqual(despues);
+    const ajenas = (filas: { firma: string }[]) => filas.filter((f) => !despues.includes(f.firma));
     await enTransaccion(async (c) => {
       await c.query("set local lock_timeout = '5s'");
       const { rows } = await c.query<{ d: string }>(
@@ -188,14 +202,14 @@ describe.skipIf(!credencialesPresentes())("Runbook §0051 · previas y verificac
       const otra = rows[0].d.replace("order by p.creado_en desc, p.id desc", () => "order by p.creado_en, p.id");
       expect(otra).not.toBe(rows[0].d);
       await c.query(otra);
-      expect((await c.query(sql)).rows).toEqual([
+      expect(ajenas((await c.query(sql)).rows)).toEqual([
         { firma: "public.pedidos_de_clienta_panel(uuid)", problema: "otra definición" },
       ]);
     });
     await enTransaccion(async (c) => {
       await c.query("set local lock_timeout = '5s'");
       await c.query("alter function public.buscar_pedidos_panel(text, integer) set search_path = public");
-      expect((await c.query(sql)).rows).toEqual([
+      expect(ajenas((await c.query(sql)).rows)).toEqual([
         {
           firma: "public.buscar_pedidos_panel(text,integer)",
           problema: expect.stringMatching(/^otros atributos: invoker stable search_path=public lenguaje=sql strict=false devuelve=TABLE\(.*\) argumentos=p_q text, p_limite integer DEFAULT 30$/),

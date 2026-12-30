@@ -1,7 +1,7 @@
 # Respaldo diario de la tienda web (Parte 3; docs/runbooks/respaldo.md). Reemplaza a backup-db.yml.
 #
 # Base (roles, esquema, extras y datos) y archivos de los depósitos comprobantes, reembolsos,
-# devoluciones y productos, CIFRADOS en el runner (GPG AES256 con BACKUP_PASS) y guardados en el
+# devoluciones, productos y mensajes, CIFRADOS en el runner (GPG AES256 con BACKUP_PASS) y guardados en el
 # depósito privado «respaldos» del proyecto «saskesita-respaldos» (un segundo proyecto gratis de
 # Supabase). En GitHub no se guarda NINGÚN dato: no hay artefactos ni caché, y los registros solo
 # muestran cifras y tamaños (el repositorio es público). Cada archivo se guarda una sola vez
@@ -111,7 +111,7 @@ jobs:
           DB_URL: ${{ secrets.SUPABASE_DB_URL }}
         run: bash scripts/respaldo/volcar-base.sh "$TRABAJO/base"
 
-      - name: Archivos de los cuatro depósitos (cifrados; solo sube lo nuevo)
+      - name: Archivos de los cinco depósitos (cifrados; solo sube lo nuevo)
         env:
           ORIGEN_URL: ${{ secrets.PROD_SUPABASE_URL }}
           ORIGEN_KEY: ${{ secrets.PROD_SUPABASE_SERVICE_ROLE_KEY }}

@@ -99,9 +99,21 @@ export const pedido_recibido: Plantilla = (r, sitio) => {
  */
 const intentos = (n: number) => (n === 1 ? "Te queda 1 intento." : `Te quedan ${n} intentos.`);
 
+/**
+ * 13.3 del diseño del chat (0053): el botón de los correos en los que lo único que le queda a la clienta
+ * es escribirnos. Sin `export`, como `intentos`.
+ */
+const ESCRIBIR = "Escribir un mensaje";
+
+/**
+ * «antes del {fecha}», o «antes de la fecha que ves en «Mi pedido»» sin la fecha (nunca «antes del la
+ * fecha…»), como `antesDel` de preventa.ts. Sin `export`, como `intentos`.
+ */
+const antesDel = (iso?: string | null) => (iso ? `antes del ${fechaHora(iso)}` : "antes de la fecha que ves en «Mi pedido»");
+
 /** Borrador legal §4.6, «Tercer rechazo» (T&C 4.5). */
-const tercerRechazo = (cuando: string) =>
-  `Ya no puedes subir comprobantes desde el sitio. Escríbenos por WhatsApp antes del ${cuando}; si nos escribes a tiempo, tu pedido no se cancela hasta que lo resolvamos contigo.`;
+const tercerRechazo = (vence?: string | null) =>
+  `Ya no puedes subir comprobantes desde el sitio. Escríbenos un mensaje ${antesDel(vence)}; si nos escribes a tiempo, tu pedido no se cancela hasta que lo resolvamos contigo.`;
 
 /**
  * Lo que sigue si ya había transferido, igual que «Mi pedido» (LoQueSigue, `queSigue`):
@@ -123,8 +135,9 @@ export const recordatorio_pago: Plantilla = (r) => {
   if ((r.datos as { sin_subida?: boolean }).sin_subida === true)
     return {
       asunto: `Recuerda escribirnos · ${num(r)}`,
+      botonChat: ESCRIBIR,
       titulo: "Tu plazo para pagar vence pronto",
-      parrafos: [tercerRechazo(r.pago?.vence_en ? fechaHora(r.pago.vence_en) : "la fecha que ves en «Mi pedido»")],
+      parrafos: [tercerRechazo(r.pago?.vence_en)],
     };
   // B3-bis T23: con dinero de menos pide solo lo que falta (regla única, como «Mi pedido»).
   const falta = Number(r.faltante_vigente ?? 0);
@@ -195,6 +208,8 @@ export const comprobante_rechazado: Plantilla = (r) => {
     asunto: `${pideOtro ? "Necesitamos otro comprobante" : titulo} · ${num(r)}`,
     titulo,
     parrafos,
+    // 13.3 (0053): si no le pide otro comprobante, lo que sigue es escribirnos.
+    ...(pideOtro ? {} : { botonChat: ESCRIBIR }),
   });
   const quedan = restantes == null ? "" : ` ${intentos(restantes)}`;
   // §4.6 «Monto incompleto»: con dinero de menos dice cuánto falta, no el motivo genérico.
@@ -202,9 +217,9 @@ export const comprobante_rechazado: Plantilla = (r) => {
   // B3-bis T23: rechazado por otro motivo con dinero de menos de antes: primero el motivo, como «Mi pedido».
   const motivoAntes = faltante > 0 && !(propio > 0) ? [noAceptado(d.motivo)] : [];
   // §4.6 «Monto incompleto» y los intentos (el monto incompleto no gasta intento), igual que «Mi pedido» (B3-bis T22).
-  const subeElResto = (cuando: string) => [
+  const subeElResto = (antes: string) => [
     ...motivoAntes,
-    `${recibido} Sube el comprobante del resto antes del ${cuando}.${quedan}`,
+    `${recibido} Sube el comprobante del resto ${antes}.${quedan}`,
   ];
   // Sin poder subir: cuánto falta (B3-bis T21) o el motivo, igual que el aviso de «Mi pedido».
   const queFallo = faltante > 0 ? [...motivoAntes, recibido] : [noAceptado(d.motivo)];
@@ -215,7 +230,7 @@ export const comprobante_rechazado: Plantilla = (r) => {
   if (d.preventa_caida === true)
     return correo(false, [
       noAceptado(d.motivo),
-      "Tu preventa ya se canceló porque su saldo no se liquidó a tiempo. Si sí nos transferiste ese saldo, escríbenos por WhatsApp con tu comprobante: te devolvemos tu dinero.",
+      "Tu preventa ya se canceló porque su saldo no se liquidó a tiempo. Si sí nos transferiste ese saldo, escríbenos un mensaje con una captura de tu comprobante: te devolvemos tu dinero.",
     ]);
   // 0047 (V3, D8): el pedido ya estaba cancelado (tardío). La BD no manda vence_en (ya venció)
   // y, si la ventana de 7 días sigue abierta, manda tardio y tardio_hasta. Sin datos bancarios.
@@ -224,32 +239,31 @@ export const comprobante_rechazado: Plantilla = (r) => {
     if (!hasta)
       return correo(false, [
         noAceptado(d.motivo),
-        "Si sí nos transferiste, escríbenos por WhatsApp con tu comprobante: te devolvemos tu dinero.",
+        "Si sí nos transferiste, escríbenos un mensaje con una captura de tu comprobante: te devolvemos tu dinero.",
       ]);
     // B3-bis T19: sin poder subir, lo mismo que «Mi pedido» en ese estado (D4/D7/D9, T&C 4.7).
     if (sinSubida)
       return correo(false, [
         ...queFallo,
-        `Si ya nos habías transferido, escríbenos por WhatsApp antes del ${hasta} con tu comprobante: ${queSigueTardio(r.pedido?.cancelado_origen)}`,
+        `Si ya nos habías transferido, escríbenos un mensaje antes del ${hasta} con una captura de tu comprobante: ${queSigueTardio(r.pedido?.cancelado_origen)}`,
       ]);
     return correo(
       true,
       faltante > 0
-        ? subeElResto(hasta)
+        ? subeElResto(`antes del ${hasta}`)
         : [noAceptado(d.motivo), `Si ya nos habías transferido, sube otro en «Mi pedido» antes del ${hasta}.${quedan}`],
     );
   }
   const vence = d.vence_en ?? r.pago?.vence_en ?? null;
-  const cuando = vence ? fechaHora(vence) : "la fecha que ves en «Mi pedido»";
   // B3-bis T21: sin poder subir no lleva datos bancarios (no la invitamos a transferir otra vez),
   // como «Mi pedido» y el recordatorio «escríbenos».
   // B5 T12 (2): al saldo de preventa no lo protege la marca «Me escribió a tiempo» (D3): el mismo
   // texto que «Mi pedido», con el fin de la gracia (gracia_hasta del render).
   if (sinSubida && r.pago?.concepto === "saldo" && r.pago.gracia_hasta)
     return correo(false, [...queFallo, saldoSinSubida(fechaHora(r.pago.gracia_hasta), r.pedido?.regla)]);
-  if (sinSubida) return correo(false, [...queFallo, tercerRechazo(cuando)]);
+  if (sinSubida) return correo(false, [...queFallo, tercerRechazo(vence)]);
   const parrafos =
-    faltante > 0 ? subeElResto(cuando) : [noAceptado(d.motivo), `Sube otro antes del ${cuando}.${quedan}`];
+    faltante > 0 ? subeElResto(antesDel(vence)) : [noAceptado(d.motivo), `Sube otro ${antesDel(vence)}.${quedan}`];
   return correo(true, sinVacios([...parrafos, datosParaPagar(r, faltante > 0 ? faltante : undefined)]));
 };
 
@@ -280,16 +294,17 @@ export const plazo_extendido: Plantilla = (r) => {
     return {
       asunto: `Te damos un plazo nuevo para tu preventa · ${num(r)}`,
       titulo: "Tienes un plazo nuevo",
+      ...((r.datos as { sin_subida?: boolean }).sin_subida === true ? { botonChat: ESCRIBIR } : {}),
       parrafos: sinVacios([
         "Como no pudiste pagar tu saldo o cancelar por una causa que no es tuya, no aplicamos la pena y te damos un plazo nuevo (cláusula 6.9).",
         vence &&
           `Ahora tienes hasta el ${fechaHora(vence)} para pagar ${falta > 0 ? `los ${pesos(falta)} que faltan de ` : ""}tu saldo o cancelar; después tienes 3 días de gracia.`,
         aPagar,
         // B5-bis T15 (2): con 3 rechazos u 8 comprobantes (datos.sin_subida de dar_plazo_nuevo_preventa)
-        // ya no puede subirlo: lo manda por WhatsApp antes de la fecha nueva, como el tercer rechazo.
+        // ya no puede subirlo: nos lo manda en un mensaje antes de la fecha nueva, como el tercer rechazo.
         // Texto nuevo: va al abogado.
         (r.datos as { sin_subida?: boolean }).sin_subida === true &&
-          `Ya no puedes subir comprobantes desde el sitio: mándanos tu comprobante por WhatsApp antes del ${vence ? fechaHora(vence) : "la fecha que ves en «Mi pedido»"}.`,
+          `Ya no puedes subir comprobantes desde el sitio: escríbenos un mensaje con una captura de tu comprobante ${antesDel(vence)}.`,
       ]),
     };
   // A/H4 (T&C 5.5): en contra entrega la fecha nueva es para entregar, no para subir un comprobante.
@@ -323,11 +338,12 @@ export const cancelado_plazo: Plantilla = (r) => {
     return {
       asunto: `Cancelamos tu pedido ${num(r)}`,
       titulo: "Venció tu apartado",
+      ...(tardio ? { botonChat: ESCRIBIR } : {}),
       parrafos: sinVacios([
         "Cancelamos tu pedido porque venció el apartado de 72 horas del pago contra entrega. Tus piezas vuelven a la venta.",
         // A/H4 (T&C 5.5): los 7 días naturales para escribir si se le pasó.
         tardio &&
-          `Si se te pasó, escríbenos por WhatsApp antes del ${fechaHora(tardio)}: si las piezas siguen disponibles, coordinamos la entrega.`,
+          `Si se te pasó, escríbenos un mensaje antes del ${fechaHora(tardio)}: si las piezas siguen disponibles, coordinamos la entrega.`,
       ]),
     };
   const vence = r.pago?.vence_en ? fechaHora(r.pago.vence_en) : "plazo";
@@ -342,6 +358,8 @@ export const cancelado_plazo: Plantilla = (r) => {
   return {
     asunto: `Cancelamos tu pedido ${num(r)}`,
     titulo: "Venció el plazo para pagar",
+    // Con lo recibido, lo primero es elegir en «Mi pedido»: se queda «Ver mi pedido» (13.3).
+    ...(tardio && d.sin_intentos === true && !recibido ? { botonChat: ESCRIBIR } : {}),
     parrafos: sinVacios([
       // 0047 (A/H2): si subió comprobantes, no decimos «no recibimos tu comprobante». B3-bis T19:
       // tampoco si todas sus rondas fueron de «monto incompleto» o se archivaron (datos.subio).
@@ -357,7 +375,7 @@ export const cancelado_plazo: Plantilla = (r) => {
       // Borrador legal §4.6, «Cancelado por plazo»; sin intentos ya no puede subir (A/H3, D7).
       tardio &&
         (d.sin_intentos === true
-          ? `¿Ya habías transferido? Escríbenos por WhatsApp con tu comprobante antes del ${fechaHora(tardio)}: ${siguen}`
+          ? `¿Ya habías transferido? Escríbenos un mensaje con una captura de tu comprobante antes del ${fechaHora(tardio)}: ${siguen}`
           : `¿Ya habías transferido? Súbelo antes del ${fechaHora(tardio)}: ${siguen}`),
       "Si pasan esos 7 días y sí nos transferiste, escríbenos: te devolvemos tu dinero.",
     ]),

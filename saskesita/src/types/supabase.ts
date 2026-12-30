@@ -764,6 +764,107 @@ export type Database = {
         }
         Relationships: []
       }
+      conversaciones: {
+        Row: {
+          clienta_leyo_hasta: number
+          clienta_sin_leer_desde: string | null
+          cliente_id: string | null
+          creada_en: string
+          esperando_desde: string | null
+          estado: string
+          id: string
+          pedido_id: string | null
+          resuelta_en: string | null
+          resuelta_por: string | null
+          tienda_leyo_hasta: number
+          tienda_sin_leer_desde: string | null
+          ultimo_autor: string | null
+          ultimo_mensaje_en: string | null
+        }
+        Insert: {
+          clienta_leyo_hasta?: number
+          clienta_sin_leer_desde?: string | null
+          cliente_id?: string | null
+          creada_en?: string
+          esperando_desde?: string | null
+          estado?: string
+          id?: string
+          pedido_id?: string | null
+          resuelta_en?: string | null
+          resuelta_por?: string | null
+          tienda_leyo_hasta?: number
+          tienda_sin_leer_desde?: string | null
+          ultimo_autor?: string | null
+          ultimo_mensaje_en?: string | null
+        }
+        Update: {
+          clienta_leyo_hasta?: number
+          clienta_sin_leer_desde?: string | null
+          cliente_id?: string | null
+          creada_en?: string
+          esperando_desde?: string | null
+          estado?: string
+          id?: string
+          pedido_id?: string | null
+          resuelta_en?: string | null
+          resuelta_por?: string | null
+          tienda_leyo_hasta?: number
+          tienda_sin_leer_desde?: string | null
+          ultimo_autor?: string | null
+          ultimo_mensaje_en?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "conversaciones_cliente_id_fkey"
+            columns: ["cliente_id"]
+            isOneToOne: true
+            referencedRelation: "clientes"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "conversaciones_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: true
+            referencedRelation: "pedidos"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "conversaciones_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: true
+            referencedRelation: "v_pagos_esperando"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "conversaciones_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: true
+            referencedRelation: "v_pagos_tardios"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "conversaciones_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: true
+            referencedRelation: "v_revisiones_por_revisar"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "conversaciones_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: true
+            referencedRelation: "v_rondas_abiertas"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "conversaciones_resuelta_por_fkey"
+            columns: ["resuelta_por"]
+            isOneToOne: false
+            referencedRelation: "usuarios_admin"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       cuenta_puntos: {
         Row: {
           actualizado_en: string
@@ -845,6 +946,7 @@ export type Database = {
           guia_regreso: string | null
           id: string
           medio_regreso: string | null
+          mensaje_id: number | null
           motivo_rechazo: string | null
           nota: string | null
           origen_aviso: string
@@ -875,6 +977,7 @@ export type Database = {
           guia_regreso?: string | null
           id?: string
           medio_regreso?: string | null
+          mensaje_id?: number | null
           motivo_rechazo?: string | null
           nota?: string | null
           origen_aviso: string
@@ -905,6 +1008,7 @@ export type Database = {
           guia_regreso?: string | null
           id?: string
           medio_regreso?: string | null
+          mensaje_id?: number | null
           motivo_rechazo?: string | null
           nota?: string | null
           origen_aviso?: string
@@ -1159,6 +1263,157 @@ export type Database = {
             columns: ["cliente_id"]
             isOneToOne: false
             referencedRelation: "clientes"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      mensajes: {
+        Row: {
+          acceso_id: string | null
+          autor: string
+          conversacion_id: string
+          creado_en: string
+          id: number
+          pedido_id: string | null
+          personal_id: string | null
+          texto: string
+        }
+        Insert: {
+          acceso_id?: string | null
+          autor: string
+          conversacion_id: string
+          creado_en?: string
+          id?: never
+          pedido_id?: string | null
+          personal_id?: string | null
+          texto: string
+        }
+        Update: {
+          acceso_id?: string | null
+          autor?: string
+          conversacion_id?: string
+          creado_en?: string
+          id?: never
+          pedido_id?: string | null
+          personal_id?: string | null
+          texto?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "mensajes_acceso_id_fkey"
+            columns: ["acceso_id"]
+            isOneToOne: false
+            referencedRelation: "pedido_accesos"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "mensajes_conversacion_id_fkey"
+            columns: ["conversacion_id"]
+            isOneToOne: false
+            referencedRelation: "conversaciones"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "mensajes_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "pedidos"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "mensajes_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_pagos_esperando"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "mensajes_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_pagos_tardios"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "mensajes_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_revisiones_por_revisar"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "mensajes_pedido_id_fkey"
+            columns: ["pedido_id"]
+            isOneToOne: false
+            referencedRelation: "v_rondas_abiertas"
+            referencedColumns: ["pedido_id"]
+          },
+          {
+            foreignKeyName: "mensajes_personal_id_fkey"
+            columns: ["personal_id"]
+            isOneToOne: false
+            referencedRelation: "usuarios_admin"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      mensajes_fotos: {
+        Row: {
+          conversacion_id: string
+          id: string
+          mensaje_id: number | null
+          mime: string
+          personal_id: string | null
+          ruta: string
+          sha256: string | null
+          subida_en: string
+          subida_por: string
+          tamano_bytes: number
+        }
+        Insert: {
+          conversacion_id: string
+          id?: string
+          mensaje_id?: number | null
+          mime: string
+          personal_id?: string | null
+          ruta: string
+          sha256?: string | null
+          subida_en?: string
+          subida_por: string
+          tamano_bytes: number
+        }
+        Update: {
+          conversacion_id?: string
+          id?: string
+          mensaje_id?: number | null
+          mime?: string
+          personal_id?: string | null
+          ruta?: string
+          sha256?: string | null
+          subida_en?: string
+          subida_por?: string
+          tamano_bytes?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "mensajes_fotos_conversacion_id_fkey"
+            columns: ["conversacion_id"]
+            isOneToOne: false
+            referencedRelation: "conversaciones"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "mensajes_fotos_mensaje_id_fkey"
+            columns: ["mensaje_id"]
+            isOneToOne: false
+            referencedRelation: "mensajes"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "mensajes_fotos_personal_id_fkey"
+            columns: ["personal_id"]
+            isOneToOne: false
+            referencedRelation: "usuarios_admin"
             referencedColumns: ["id"]
           },
         ]
@@ -2487,6 +2742,45 @@ export type Database = {
         Returns: string
       }
       _cerrar_envio_extra: { Args: { p_pedido_id: string }; Returns: string[] }
+      _chat_conversacion_clienta: {
+        Args: {
+          p_auth_uid: string
+          p_crear: boolean
+          p_numero: string
+          p_token: string
+        }
+        Returns: Json
+      }
+      _chat_crear_conversacion: {
+        Args: { p_cliente_id: string; p_pedido_id: string }
+        Returns: string
+      }
+      _chat_fotos_vivas: {
+        Args: { p_conversacion_id: string }
+        Returns: number
+      }
+      _chat_registrar_mensaje: {
+        Args: {
+          p_acceso_id: string
+          p_autor: string
+          p_conversacion_id: string
+          p_fotos: string[]
+          p_pedido_id: string
+          p_personal_id: string
+          p_texto: string
+          p_visto_hasta: number
+        }
+        Returns: Json
+      }
+      _chat_sin_leer_desde: {
+        Args: {
+          p_autor: string
+          p_conversacion_id: string
+          p_leido_hasta: number
+        }
+        Returns: string
+      }
+      _chat_texto: { Args: { p_texto: string }; Returns: string }
       _clabe_valida: { Args: { p_clabe: string }; Returns: boolean }
       _comprobante_propio: {
         Args: {
@@ -2498,6 +2792,10 @@ export type Database = {
         Returns: boolean
       }
       _config: { Args: { p_clave: string }; Returns: Json }
+      _constancia_chat: {
+        Args: { p_origen: string; p_pedido_id: string }
+        Returns: Record<string, unknown>
+      }
       _consumir_codigo: {
         Args: {
           p_codigo: string
@@ -2607,6 +2905,25 @@ export type Database = {
         Args: { p_desde: string; p_n: number; p_solo_fijos?: boolean }
         Returns: string
       }
+      _mensajes_constancia: {
+        Args: { p_pedido_id: string }
+        Returns: {
+          acceso_id: string | null
+          autor: string
+          conversacion_id: string
+          creado_en: string
+          id: number
+          pedido_id: string | null
+          personal_id: string | null
+          texto: string
+        }[]
+        SetofOptions: {
+          from: "*"
+          to: "mensajes"
+          isOneToOne: false
+          isSetofReturn: true
+        }
+      }
       _mi_pedido_cancelacion: { Args: { p_pedido_id: string }; Returns: Json }
       _mi_pedido_compensaciones: {
         Args: { p_pedido_id: string; p_por_sesion: boolean }
@@ -2687,6 +3004,10 @@ export type Database = {
         Returns: string
       }
       abrir_acceso: { Args: { p_token: string }; Returns: Json }
+      abrir_conversacion_panel: {
+        Args: { p_cliente_id: string; p_pedido_id: string }
+        Returns: string
+      }
       adjuntar_comprobante_panel: {
         Args: {
           p_fecha_transferencia: string
@@ -2726,6 +3047,20 @@ export type Database = {
         }
         Returns: Json
       }
+      autorizar_foto_clienta: {
+        Args: {
+          p_auth_uid: string
+          p_mime: string
+          p_numero: string
+          p_tamano: number
+          p_token: string
+        }
+        Returns: Json
+      }
+      autorizar_foto_panel: {
+        Args: { p_conversacion_id: string; p_mime: string; p_tamano: number }
+        Returns: string
+      }
       autorizar_subida_comprobante: {
         Args: {
           p_auth_uid: string
@@ -2740,6 +3075,10 @@ export type Database = {
       }
       baja_avisame: { Args: { p_token: string }; Returns: boolean }
       baja_boletin: { Args: { p_token: string }; Returns: boolean }
+      bandeja_mensajes_panel: {
+        Args: { p_filtro?: string; p_pagina?: number; p_q?: string }
+        Returns: Json
+      }
       buscar_catalogo: { Args: { p_filtros: Json }; Returns: Json }
       buscar_clientas_panel: {
         Args: { p_limite?: number; p_q: string }
@@ -2861,6 +3200,10 @@ export type Database = {
         Args: { p_auth_uid: string; p_numero: string; p_token: string }
         Returns: Json
       }
+      conversacion_panel: {
+        Args: { p_antes_id?: number; p_desde_id?: number; p_id: string }
+        Returns: Json
+      }
       corregir_correo_pedido: {
         Args: { p_email: string; p_motivo: string; p_pedido_id: string }
         Returns: Json
@@ -2940,6 +3283,28 @@ export type Database = {
         }
         Returns: Json
       }
+      enviar_mensaje_clienta: {
+        Args: {
+          p_auth_uid: string
+          p_fotos: string[]
+          p_numero: string
+          p_pedido_numero: string
+          p_texto: string
+          p_token: string
+          p_visto_hasta: number
+        }
+        Returns: Json
+      }
+      enviar_mensaje_panel: {
+        Args: {
+          p_conversacion_id: string
+          p_fotos: string[]
+          p_pedido_id: string
+          p_texto: string
+          p_visto_hasta: number
+        }
+        Returns: number
+      }
       es_admin: { Args: never; Returns: boolean }
       es_administradora: { Args: never; Returns: boolean }
       es_personal: {
@@ -2953,6 +3318,19 @@ export type Database = {
       extender_plazos_masivo: {
         Args: { p_horas: number; p_motivo: string }
         Returns: number
+      }
+      foto_clienta: {
+        Args: {
+          p_auth_uid: string
+          p_foto_id: string
+          p_numero: string
+          p_token: string
+        }
+        Returns: Json
+      }
+      fotos_mensajes_por_borrar: {
+        Args: { p_tope?: number }
+        Returns: Json
       }
       iniciar_plazo_liquidacion: { Args: { p_pago_id: string }; Returns: Json }
       liberar_reservas_vencidas: { Args: never; Returns: number }
@@ -2997,7 +3375,38 @@ export type Database = {
         Args: { p_pedido_id: string }
         Returns: Json
       }
+      marcar_leida_clienta: {
+        Args: {
+          p_auth_uid: string
+          p_hasta_id: number
+          p_numero: string
+          p_token: string
+        }
+        Returns: Json
+      }
+      marcar_leida_panel: {
+        Args: { p_conversacion_id: string; p_hasta_id: number }
+        Returns: undefined
+      }
       marcar_preventa_lista: { Args: { p_pedido_id: string }; Returns: Json }
+      mensajes_clienta: {
+        Args: {
+          p_antes_id?: number
+          p_auth_uid: string
+          p_desde_id?: number
+          p_numero: string
+          p_token: string
+        }
+        Returns: Json
+      }
+      mensajes_de_pedido_panel: {
+        Args: { p_limite?: number; p_pedido_id: string }
+        Returns: Json
+      }
+      mensajes_para_constancia_panel: {
+        Args: { p_limite?: number; p_pedido_id: string }
+        Returns: Json
+      }
       mi_pedido: {
         Args: { p_auth_uid: string; p_numero: string; p_token: string }
         Returns: Json
@@ -3201,6 +3610,20 @@ export type Database = {
         }
         Returns: Json
       }
+      registrar_foto_clienta: {
+        Args: {
+          p_auth_uid: string
+          p_numero: string
+          p_ruta: string
+          p_sha256: string
+          p_token: string
+        }
+        Returns: Json
+      }
+      registrar_foto_panel: {
+        Args: { p_conversacion_id: string; p_ruta: string; p_sha256: string }
+        Returns: string
+      }
       registrar_llegada: {
         Args: { p_item_ids?: string[]; p_pedido_id: string }
         Returns: Json
@@ -3243,6 +3666,10 @@ export type Database = {
           p_piezas?: Json
         }
         Returns: Json
+      }
+      resolver_conversacion_panel: {
+        Args: { p_conversacion_id: string }
+        Returns: undefined
       }
       resumen_diario_tienda: { Args: never; Returns: number }
       revertir_pago_externo: {

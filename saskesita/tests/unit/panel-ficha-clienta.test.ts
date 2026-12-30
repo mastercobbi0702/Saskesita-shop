@@ -15,6 +15,7 @@ const m = vi.hoisted(() => ({
   obtenerFichaClienta: vi.fn(),
   pedidosDeClientaPanel: vi.fn(),
   listarClientes: vi.fn(),
+  obtenerConfigCheckout: vi.fn(),
 }));
 vi.mock("@/lib/auth/roles", () => ({ requiereRol: m.requiereRol }));
 vi.mock("@/lib/datos/clientas-admin", () => ({
@@ -22,6 +23,15 @@ vi.mock("@/lib/datos/clientas-admin", () => ({
   pedidosDeClientaPanel: m.pedidosDeClientaPanel,
 }));
 vi.mock("@/lib/datos/reportes-admin", () => ({ listarClientes: m.listarClientes }));
+// Chat (P4·T7): «Escribirle a la clienta» sale con la tienda encendida; el botón es de cliente.
+vi.mock("@/lib/datos/config-publica", () => ({ obtenerConfigCheckout: m.obtenerConfigCheckout }));
+vi.mock("@/app/panel/_componentes/escribirle-clienta", async () => {
+  const { createElement: ce } = await import("react");
+  return {
+    EscribirleClienta: (p: { clienteId: string | null; pedidoId: string | null }) =>
+      ce("button", { "data-escribirle": `${p.clienteId}|${p.pedidoId}` }, "Escribirle a la clienta"),
+  };
+});
 vi.mock("@/components/ui/Paginacion", () => ({ default: () => null }));
 vi.mock("next/navigation", () => ({
   notFound: vi.fn(() => {
@@ -103,6 +113,7 @@ beforeEach(() => {
   m.requiereRol.mockResolvedValue({ activo: true, rol: "administradora" });
   m.obtenerFichaClienta.mockResolvedValue(FICHA);
   m.pedidosDeClientaPanel.mockResolvedValue([]);
+  m.obtenerConfigCheckout.mockResolvedValue({ pedidoConfiableActivo: true });
 });
 
 describe("ficha de clienta", () => {
@@ -112,6 +123,7 @@ describe("ficha de clienta", () => {
     expect(m.requiereRol).toHaveBeenCalledWith(["administradora"]);
     expect(m.obtenerFichaClienta).toHaveBeenCalledWith("no-existe");
     expect(m.pedidosDeClientaPanel).not.toHaveBeenCalled();
+    expect(m.obtenerConfigCheckout).not.toHaveBeenCalled();
   });
 
   it("muestra los datos, el saldo vigente, los puntos y las direcciones con la principal marcada", async () => {
@@ -196,5 +208,14 @@ describe("ficha de clienta", () => {
     );
     expect(h).toMatch(/<a href="\/panel\/clientes\/c1"[^>]*>Ana María López<\/a>/);
     expect(h).toMatch(/<a href="\/panel\/clientes\/c2"[^>]*>Sin nombre<\/a>/);
+  });
+
+  it("con la tienda encendida, «Escribirle a la clienta» va en sus datos, con la clienta y sin pedido (diseño 5.5)", async () => {
+    const h = await ficha();
+    expect(h).toContain('data-escribirle="c1|null"');
+    expect(h.indexOf("Escribirle a la clienta")).toBeGreaterThan(h.indexOf("Datos"));
+    expect(h.indexOf("Escribirle a la clienta")).toBeLessThan(h.indexOf("Saldo a favor y puntos"));
+    m.obtenerConfigCheckout.mockResolvedValue({ pedidoConfiableActivo: false });
+    expect(await ficha()).not.toContain("Escribirle a la clienta");
   });
 });

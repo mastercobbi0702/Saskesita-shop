@@ -13,7 +13,7 @@ const MENSAJES = {
   PAGO_NO_ACEPTA_COMPROBANTE: "Este pago no se paga con comprobante.",
   PEDIDO_CERRADO: "Este pedido ya no permite este cambio.",
   LIMITE_COMPROBANTES:
-    "Ya no puedes subir más comprobantes desde el sitio. Escríbenos por WhatsApp.",
+    "Ya no puedes subir más comprobantes desde el sitio. Escríbenos y lo resolvemos contigo.",
   BOLSA_EXCEDIDA: "El monto supera lo que se puede devolver de este pedido.",
   DIA_FIJO_INMUTABLE: "Los días inhábiles oficiales no se pueden cambiar.",
   TERMINOS_INMUTABLES: "Una versión publicada de los términos no se puede cambiar.",
@@ -94,7 +94,7 @@ const MENSAJES = {
     "No pudimos leer ese archivo. Sube una foto (JPG, PNG o WEBP) o un PDF de máximo 5 MB.",
   DEMASIADOS_INTENTOS: "Demasiados intentos. Espera unos minutos e inténtalo de nuevo.",
   CUOTA_DIARIA:
-    "Por ahora no podemos recibir archivos; envíanos tu comprobante por WhatsApp.",
+    "Por ahora no podemos recibir archivos. Escríbenos y lo resolvemos contigo.",
   CODIGO_INVALIDO: "El código no es válido o ya venció.",
   RUTA_INVALIDA: "No pudimos registrar ese archivo. Vuelve a subirlo.",
   REEMPLAZO_AJENO: "Solo puedes reemplazar un comprobante que subiste tú.",
@@ -115,8 +115,8 @@ const MENSAJES = {
   FECHA_NO_MOVIDA: "Para descartarla así, primero cambia la fecha estimada.",
   // 3e
   SOLO_PREVENTA_CANCELABLE:
-    "En línea puedes cancelar todo el pedido o solo la preventa. Para otras piezas, escríbenos por WhatsApp.",
-  FUERA_DE_PLAZO: "El plazo para hacer esto ya terminó. Escríbenos por WhatsApp.",
+    "En línea puedes cancelar todo el pedido o solo la preventa. Para otras piezas, escríbenos.",
+  FUERA_DE_PLAZO: "El plazo para hacer esto ya terminó. Escríbenos y lo revisamos.",
   AVISO_FUTURO: "La fecha del aviso no puede ser futura.",
   CLABE_INVALIDA: "La CLABE no es válida. Revisa sus 18 dígitos.",
   OPCION_NO_DISPONIBLE: "Esa opción ya no está disponible.",
@@ -242,6 +242,26 @@ const MENSAJES = {
     "Este pedido ya salió o está cerrado: sus datos de entrega ya no se pueden cambiar.",
   TELEFONO_INVALIDO: "El teléfono debe tener 10 dígitos.",
   MOTIVO_CORRECCION_INVALIDO: "Escribe el motivo (de 5 a 500 caracteres).",
+  // Chat (0053): diseño 7.6.
+  MENSAJE_INMUTABLE: "Los mensajes no se pueden cambiar.",
+  CHAT_ESPERA: "Espera unos minutos antes de mandar otro mensaje.",
+  CHAT_MENSAJE_VACIO: "Escribe un mensaje o agrega una foto.",
+  CHAT_TEXTO_LARGO: "Tu mensaje pasa de 2,000 caracteres. Acórtalo o mándalo en dos partes.",
+  CHAT_FOTOS_MAXIMO: "Puedes mandar hasta 3 fotos por mensaje.",
+  CHAT_FOTO_VENCIDA: "No pudimos adjuntar tus fotos. Quítalas y vuelve a agregarlas.",
+  CHAT_NO_EXISTE: "Esa conversación ya no existe. Recarga la página.",
+  CHAT_EN_TU_CUENTA: "Este pedido es de una cuenta: escríbenos desde Mi cuenta → Mensajes.",
+  CHAT_FOTOS_TOPE: "Esta conversación ya tiene 50 fotos, el máximo. Puedes seguir escribiendo.",
+  CHAT_FOTO_INVALIDA: "Esa foto no se pudo leer. Prueba con otra o con una captura de pantalla.",
+  CHAT_CUOTA_DIARIA:
+    "Por ahora no podemos recibir más fotos. Manda tu mensaje sin foto o inténtalo más tarde.",
+  CHAT_PEDIDO_AJENO: "Ese pedido no es de esta cuenta.",
+  CHAT_NO_DISPONIBLE: "Los mensajes todavía no están disponibles. Escríbenos por WhatsApp.",
+  // Constancia por mensaje (0054): diseño 7.6 y 17.
+  CONSTANCIA_CHAT_INVALIDA:
+    "Elige un mensaje que la clienta haya escrito sobre este pedido, después de comprarlo.",
+  REEMBOLSO_POR_MENSAJE:
+    "Con un mensaje de la tienda web no se registra su cuenta: elige «Ofrecerle elegir» y ella pone su CLABE en «Mi pedido», con un código a su correo.",
 } as const satisfies Record<string, string>;
 
 export type CodigoError = keyof typeof MENSAJES;

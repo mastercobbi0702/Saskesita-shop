@@ -105,7 +105,7 @@ export function FormCorreosTienda({ inicial, pruebas }: { inicial: AvisosConfig;
     <Tarjeta
       id="correos"
       titulo="Correos de la tienda"
-      descripcion="Reciben los avisos de la tienda: pedido nuevo, comprobante, reembolso por transferir y el resumen diario. El encendido exige al menos un correo y las dos pruebas enviadas."
+      descripcion="Reciben los avisos de la tienda: pedido nuevo, comprobante, reembolso por transferir, mensajes sin leer y el resumen diario. El encendido exige al menos un correo y las dos pruebas enviadas."
     >
       <form
         onSubmit={(e) => {

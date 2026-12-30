@@ -25,7 +25,8 @@ import type { Locator, Page } from "@playwright/test";
 import { Client } from "pg";
 import { test, expect } from "./fixtures";
 import { tomarCandado } from "./helpers/candado";
-import { crearAdmin, type UsuarioPrueba } from "./helpers/clientes";
+import { crearAdmin, crearUsuario, type UsuarioPrueba } from "./helpers/clientes";
+import { fijarMarcas, sembrarConversacion, sembrarMensaje } from "./helpers/chat";
 import { credencialesPresentes } from "./helpers/entorno";
 import { DB_URL } from "./helpers/limpieza";
 import { aprobarPorRpc } from "./helpers/panel-cobro";
@@ -35,7 +36,7 @@ import { pedidoEntregado, propuestaRetraso } from "./helpers/reembolsos-e2e";
 import { asegurarConfig, crearVariante, limpiarTodo } from "./helpers/siembra";
 import { ir } from "./helpers/simulacion";
 import { fechaHoraPanel } from "../src/lib/comprobantes/revision";
-import { COLAS, type ClaveCola } from "../src/lib/hoy/tareas";
+import { COLAS, cuantoLleva, type ClaveCola } from "../src/lib/hoy/tareas";
 
 /** Una fecha de 2001, 1 ms más vieja por cada segundo de reloj: cada corrida, antes que la anterior. */
 const VIEJO = "timestamptz '2001-01-01 12:00-06' - make_interval(secs => extract(epoch from now())::float8 / 1000)";
@@ -458,6 +459,62 @@ test.describe("E2E · H5: «Hoy» con sus colas y su semáforo (P2/4)", () => {
     } finally {
       try {
         await sacarDeHoy(sembrados);
+      } finally {
+        await soltar?.();
+      }
+    }
+  });
+
+  // P4·T8 · chat (diseño 11): «Mensajes sin contestar» enseña la conversación más vieja, cuánto lleva y la abre.
+  test("«Mensajes sin contestar» dice cuánto lleva la más vieja, la abre y su botón lleva a la bandeja filtrada", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    // El mismo candado que la otra prueba: las dos fechan en 2001 y una no debe ganarle el caso a la otra.
+    const soltar: (() => Promise<void>) | undefined = await tomarCandado("hoy-colas-h5");
+    let conversacionId: string | null = null;
+    try {
+      const [{ viejo }] = await consultaPg<{ viejo: Date }>(`select ${VIEJO} as viejo`);
+      const clienta = await crearUsuario();
+      conversacionId = await sembrarConversacion({ clienteId: clienta.clienteId!, creadaEn: viejo });
+      await sembrarMensaje({ conversacionId, autor: "clienta", texto: "¿Tienen la figura en rosa? (e2e H5 chat)", creadoEn: viejo });
+      await fijarMarcas(conversacionId, {
+        estado: "abierta",
+        esperando_desde: viejo,
+        tienda_sin_leer_desde: viejo,
+        ultimo_mensaje_en: viejo,
+        ultimo_autor: "clienta",
+      });
+
+      await ir(page, "/panel");
+      const tarjeta = tarjetaHoy(page, "Mensajes sin contestar");
+      await expect(tarjeta).toHaveCount(1);
+      // Más de 48 h esperando: rojo, con su leyenda (el color solo no basta).
+      await expect(tarjeta).toHaveAttribute("data-semaforo", "rojo");
+      await expect(tarjeta.getByRole("heading", { name: "Mensajes sin contestar" })).toContainText("(urgente)");
+      const caso = tarjeta.getByRole("link", { name: `el más viejo lleva ${cuantoLleva(viejo.toISOString())}` });
+      await expect(caso).toHaveAttribute("href", `/panel/mensajes/${conversacionId}`);
+      await expect(tarjeta.getByRole("link", { name: "Ver: Mensajes sin contestar" })).toHaveAttribute(
+        "href",
+        COLAS.mensajes_sin_contestar.href,
+      );
+
+      // El caso abre la conversación, con el mensaje de la clienta.
+      await caso.click();
+      await page.waitForURL((u) => u.pathname === `/panel/mensajes/${conversacionId}`);
+      await expect(contenido(page).getByRole("log")).toContainText("¿Tienen la figura en rosa? (e2e H5 chat)");
+
+      // «Ver» abre la bandeja en «Sin contestar», con la conversación en la lista.
+      await ir(page, "/panel");
+      await tarjetaHoy(page, "Mensajes sin contestar").getByRole("link", { name: "Ver: Mensajes sin contestar" }).click();
+      await page.waitForURL((u) => u.pathname === "/panel/mensajes" && u.searchParams.get("filtro") === "sin_contestar");
+      await expect(contenido(page).getByRole("link", { name: "Sin contestar", exact: true })).toHaveAttribute("aria-current", "page");
+      // La que más espera va primero (T5): sale en la primera página.
+      await expect(contenido(page).locator(`a[href="/panel/mensajes/${conversacionId}"]`)).toHaveCount(1);
+    } finally {
+      try {
+        // Sale de «Hoy» (y de la bandeja «Sin contestar»); limpiarTodo la borra después.
+        if (conversacionId) await fijarMarcas(conversacionId, { esperando_desde: null, tienda_sin_leer_desde: null });
       } finally {
         await soltar?.();
       }

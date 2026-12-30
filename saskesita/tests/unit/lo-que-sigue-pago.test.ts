@@ -57,7 +57,7 @@ const TARDIO = "2099-01-08T18:00:00Z";
 /** Vencido hace un día: el saldo de preventa sigue en sus días de gracia. */
 const AYER = new Date(Date.now() - 86_400_000).toISOString();
 const TERCER_RECHAZO = (cuando: string) =>
-  `Ya no puedes subir comprobantes desde el sitio. Escríbenos por WhatsApp antes del ${cuando}; si nos escribes a tiempo, tu pedido no se cancela hasta que lo resolvamos contigo.`;
+  `Ya no puedes subir comprobantes desde el sitio. Escríbenos un mensaje antes del ${cuando}; si nos escribes a tiempo, tu pedido no se cancela hasta que lo resolvamos contigo.`;
 
 const rechazos = (n: number, motivo: string | null = MOTIVO, faltante: number | null = null): RondaPrevia[] =>
   Array.from({ length: n }, (_, i) => ({
@@ -91,7 +91,10 @@ const base = {
   por_sesion: false,
 } as MiPedido;
 
-const ctx: ContextoMiPedido = { activo: true, whatsapp: WA, graciaDias: 3, haySesion: false };
+/** Con la tienda encendida, «Mi pedido» lleva al chat (diseño 13.2). Sin él, WhatsApp: lo fija whatsapp-mi-pedido.test.ts. */
+const CHAT = { href: "/pedido/SK-01023#mensajes" };
+const ENLACE_CHAT = '<a href="/pedido/SK-01023#mensajes" class="underline">Escribir un mensaje</a>';
+const ctx: ContextoMiPedido = { activo: true, whatsapp: WA, graciaDias: 3, haySesion: false, chat: CHAT };
 const html = (mi: Partial<MiPedido>) => renderToStaticMarkup(createElement(LoQueSigue, { mi: { ...base, ...mi }, ctx }));
 
 const cancelado = (origen: OrigenCancelacion, p: PagoMiPedido) =>
@@ -121,13 +124,14 @@ describe("«Mi pedido» · pedido abierto con el comprobante rechazado (V11)", (
     expect(h).not.toContain("Te quedan 1 intentos");
   });
 
-  it("sin intentos y antes de vencer: solo el motivo, y luego el texto legal del tercer rechazo con WhatsApp", () => {
+  it("sin intentos y antes de vencer: solo el motivo, y luego el texto legal del tercer rechazo con el enlace al chat", () => {
     const h = html({ pago: pago(0) });
     expect(h).toContain(`No pudimos aceptar tu comprobante: ${MOTIVO}`);
     expect(h).not.toContain("Sube otro");
     expect(h).not.toContain("Te quedan");
     expect(h).toContain(TERCER_RECHAZO(fechaHoraCentro(VENCE)));
-    expect(h).toContain("https://wa.me/527440001234?text=");
+    expect(h).toContain(ENLACE_CHAT);
+    expect(h).not.toContain("wa.me");
     expect(h).not.toContain("Subir comprobante");
   });
 
@@ -137,11 +141,11 @@ describe("«Mi pedido» · pedido abierto con el comprobante rechazado (V11)", (
     expect(h).toContain(
       `Tu plazo para escribirnos venció el ${fechaHoraCentro(VENCIO)}. Si nos escribiste antes, tu pedido no se cancela hasta que lo resolvamos contigo.`,
     );
-    expect(h).not.toContain("Escríbenos por WhatsApp antes del");
+    expect(h).not.toContain("Escríbenos un mensaje antes del");
     expect(h).not.toContain("Te quedan");
     expect(h).not.toContain("Subir comprobante");
     // Su plazo para escribirnos ya pasó: no se le ofrece el enlace para escribir.
-    expect(h).not.toContain("Escribir por WhatsApp");
+    expect(h).not.toContain("Escribir un mensaje");
     expect(h).not.toContain("https://wa.me/");
   });
 
@@ -172,7 +176,7 @@ describe("«Mi pedido» · 3 comprobantes en revisión (pagó en partes)", () =>
     expect(h).toContain("tu pedido ya no vence");
     expect(h).not.toContain("plazo para escribirnos");
     expect(h).not.toContain("Ya no puedes subir comprobantes");
-    expect(h).not.toContain("Escribir por WhatsApp");
+    expect(h).not.toContain("Escribir un mensaje");
   });
 });
 
@@ -220,7 +224,8 @@ describe("«Mi pedido» · saldo de preventa sin intentos y antes de vencer (B5 
     expect(h).toContain(`No pudimos aceptar tu comprobante: ${MOTIVO}`);
     expect(h).toContain(SALDO_SIN_SUBIDA(fechaHoraCentro(masDias(VENCE, 3))));
     expect(h).not.toContain("no se cancela hasta que lo resolvamos contigo");
-    expect(h).toContain("https://wa.me/527440001234?text=");
+    expect(h).toContain(ENLACE_CHAT);
+    expect(h).not.toContain("wa.me");
     expect(h).not.toContain("Subir comprobante");
   });
 
@@ -282,7 +287,8 @@ describe("«Mi pedido» · saldo de preventa sin intentos y vencido (días de gr
     expect(h).toContain(`No pudimos aceptar tu comprobante: ${MOTIVO}`);
     // B5 T12 (2): el mismo texto del saldo sin poder subir, con el fin de la gracia.
     expect(h).toContain(SALDO_SIN_SUBIDA(fechaHoraCentro(masDias(AYER, 3))));
-    expect(h).toContain("https://wa.me/527440001234?text=");
+    expect(h).toContain(ENLACE_CHAT);
+    expect(h).not.toContain("wa.me");
     // D3: la marca «Me escribió a tiempo» solo protege el pago inicial.
     expect(h).not.toContain("plazo para escribirnos");
     expect(h).not.toContain("no se cancela hasta que lo resolvamos contigo");
@@ -319,9 +325,10 @@ describe("«Mi pedido» · pedido cancelado con el comprobante rechazado (tardí
     const h = cancelado("plazo", pago(0, { vence_en: VENCIO }));
     expect(h).toContain(`No pudimos aceptar tu comprobante: ${MOTIVO}`);
     expect(h).toContain(
-      `Si ya nos habías transferido, escríbenos por WhatsApp antes del ${fechaHoraCentro(TARDIO)} con tu comprobante: si las piezas siguen disponibles, reactivamos tu pedido; si no, eliges reembolso o saldo a favor.`,
+      `Si ya nos habías transferido, escríbenos un mensaje antes del ${fechaHoraCentro(TARDIO)} con una captura de tu comprobante: si las piezas siguen disponibles, reactivamos tu pedido; si no, eliges reembolso o saldo a favor.`,
     );
-    expect(h).toContain("https://wa.me/527440001234?text=");
+    expect(h).toContain(ENLACE_CHAT);
+    expect(h).not.toContain("wa.me");
     expect(h).not.toContain(fechaHoraCentro(VENCIO));
     expect(h).not.toContain("Ya no puedes subir comprobantes desde el sitio");
     expect(h).not.toContain("Te quedan");
@@ -331,7 +338,7 @@ describe("«Mi pedido» · pedido cancelado con el comprobante rechazado (tardí
   it("si la clienta canceló y ya no tiene intentos, le devolvemos ese dinero o queda como saldo a favor", () => {
     const h = cancelado("clienta", pago(0, { vence_en: VENCIO }));
     expect(h).toContain(
-      `Si ya nos habías transferido, escríbenos por WhatsApp antes del ${fechaHoraCentro(TARDIO)} con tu comprobante: te devolvemos ese dinero o, si lo prefieres, queda como saldo a favor.`,
+      `Si ya nos habías transferido, escríbenos un mensaje antes del ${fechaHoraCentro(TARDIO)} con una captura de tu comprobante: te devolvemos ese dinero o, si lo prefieres, queda como saldo a favor.`,
     );
     expect(h).not.toContain("reactivamos tu pedido");
     expect(h).not.toContain("Subir comprobante");
@@ -367,9 +374,9 @@ describe("«Mi pedido» · los chips de rechazo no ordenan subir otro (B3-bis T1
 });
 
 describe("el correo del rechazo dice lo mismo que «Mi pedido» (B3-bis T19)", () => {
-  /** Lo que «Mi pedido» le dice a la clienta sin intentos en un pedido cancelado (la caja de WhatsApp). */
+  /** Lo que «Mi pedido» le dice a la clienta sin intentos en un pedido cancelado (la caja del mensaje). */
   const escribeMiPedido = (h: string) =>
-    /(Si ya nos habías transferido, escríbenos por WhatsApp[^<]*?)\s*<a /.exec(h)?.[1] ?? "";
+    /(Si ya nos habías transferido, escríbenos un mensaje[^<]*?)\s*<a /.exec(h)?.[1] ?? "";
 
   it.each([["plazo"], ["clienta"], ["proveedor"]] as [OrigenCancelacion][])(
     "tardío sin intentos, cancelado por «%s»: el correo trae la misma frase que «Mi pedido»",
@@ -414,7 +421,7 @@ describe("«Mi pedido» · sin poder subir y con monto incompleto (B3-bis T21)",
     const h = cancelado("plazo", sinSubidaConFaltante({ vence_en: VENCIO }));
     expect(avisoRechazo(h)).toBe("Recibimos $950.00; faltan $100.00.");
     expect(h).toContain(
-      `Si ya nos habías transferido, escríbenos por WhatsApp antes del ${fechaHoraCentro(TARDIO)} con tu comprobante:`,
+      `Si ya nos habías transferido, escríbenos un mensaje antes del ${fechaHoraCentro(TARDIO)} con una captura de tu comprobante:`,
     );
   });
 
@@ -694,14 +701,14 @@ describe("«Mi pedido» · contra entrega cancelada por plazo (B7 T9, T&C 5.5)",
       "https://saskesitashop.com.mx",
     );
 
-  it("dice que venció el apartado y hasta cuándo escribir por WhatsApp, igual que su correo", () => {
+  it("dice que venció el apartado y hasta cuándo escribir un mensaje, igual que su correo", () => {
     const h = contraEntrega("plazo");
     const c = correo(TARDIO);
     expect(c.parrafos).toHaveLength(2);
     expect(h).toContain(c.titulo);
     for (const p of c.parrafos) expect(h).toContain(p);
-    expect(h).toContain(`href="https://wa.me/527440001234?text=`);
-    expect(h).toContain("Escribir por WhatsApp");
+    expect(h).toContain(ENLACE_CHAT);
+    expect(h).not.toContain("wa.me");
   });
 
   it("pasados los 7 días ya no le dice que escriba", () => {
@@ -709,7 +716,7 @@ describe("«Mi pedido» · contra entrega cancelada por plazo (B7 T9, T&C 5.5)",
     const c = correo(VENCIO);
     expect(h).toContain(c.parrafos[0]);
     expect(h).not.toContain("Si se te pasó");
-    expect(h).not.toContain("Escribir por WhatsApp");
+    expect(h).not.toContain("Escribir un mensaje");
   });
 
   it.each(["panel", "clienta"] as const)("cancelada por %s no dice que venció el apartado", (origen) => {
@@ -754,19 +761,20 @@ describe("«Mi pedido» · el saldo de una preventa caída que adjuntó la tiend
       "https://saskesitashop.com.mx",
     );
 
-  it("dice lo mismo que el correo: ni «tu pedido ya no vence» ni el botón de avisar por WhatsApp", () => {
+  it("dice lo mismo que el correo: ni «tu pedido ya no vence» ni el botón de avisar a la tienda", () => {
     const h = mixto([existencia, preventaCaida]);
     const c = correoDelSaldo();
     expect(c.parrafos[0], "el correo es el del saldo caído").toMatch(/^Tu preventa ya se canceló/);
     for (const p of c.parrafos) expect(h).toContain(p);
     expect(h).not.toContain("ya no vence");
-    expect(h).not.toContain("Avísale a la tienda por WhatsApp que ya lo subiste");
+    expect(h).not.toContain("Avísale a la tienda con un mensaje");
   });
 
   it("con la preventa viva (saldo por pagar) sigue siendo la revisión de siempre", () => {
     const h = mixto([existencia, { ...preventaCaida, cancelado_en: null, cancelacion_causa: null }]);
     expect(h).toContain("tu pedido ya no vence");
-    expect(h).toContain("Avísale a la tienda por WhatsApp que ya lo subiste");
+    expect(h).toContain("Avísale a la tienda con un mensaje");
+    expect(h).toContain('href="/pedido/SK-01023?escribir=comprobante#mensajes"');
     expect(h).not.toContain("Tu preventa ya se canceló");
   });
 });

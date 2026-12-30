@@ -522,7 +522,7 @@ test.describe("E2E · los correos de la postventa con la tienda encendida (B4-bi
       await test.step("4. «No pudimos aceptar tu devolución» dice el motivo, sin la nota interna", async () => {
         const texto = await esperarCorreo(p.email, `No pudimos aceptar tu devolución · ${p.numero}`);
         expect(texto).toContain("No pudimos aceptar tu devolución porque las piezas llegaron sin su empaque original.");
-        expect(texto).toContain("Te escribimos por WhatsApp para regresarte tus piezas sin costo para ti.");
+        expect(texto).toContain("Te escribimos para regresarte tus piezas sin costo para ti.");
         expect(texto).toContain(PROFECO);
         expect(texto).not.toContain("nota interna T19");
         await expect.poll(() => enviados(p.id, "devolucion_rechazada")).toBe(1);
@@ -532,7 +532,7 @@ test.describe("E2E · los correos de la postventa con la tienda encendida (B4-bi
         await clienta.reload();
         const caja = principal.locator("div").filter({ has: clienta.getByRole("heading", { name: "Tu devolución" }) }).last();
         await expect(caja).toContainText(
-          "No pudimos aceptar tu devolución porque las piezas llegaron sin su empaque original. Te escribimos por WhatsApp para regresarte tus piezas sin costo para ti.",
+          "No pudimos aceptar tu devolución porque las piezas llegaron sin su empaque original. Te escribimos para regresarte tus piezas sin costo para ti.",
         );
         await expect(caja).toContainText(PROFECO);
         await expect(principal).not.toContainText("nota interna T19");

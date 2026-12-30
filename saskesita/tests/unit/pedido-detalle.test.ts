@@ -777,3 +777,46 @@ describe("casoSaldoVencido (B7-bis T5)", () => {
     }
   });
 });
+
+describe("constancia por mensaje en la tienda web (P6·T8; diseño 17.6)", () => {
+  const e = { id: 1, creado_en: "2026-11-28T10:00:00Z", datos_antes: null, datos_despues: null };
+  const HORA = "2026-12-28T18:30:00+00:00";
+
+  it("«Cancelar pedido» con un mensaje: «Lo eligió por mensaje en la tienda web el …»", () => {
+    const datos_despues = {
+      causa: "error_inventario",
+      constancia: { medio: "chat", mensaje_id: 42, mensaje_en: HORA, fecha: "2026-12-28", nota: "Mensaje en la tienda web n.º 42: «Saldo a favor»" },
+    };
+    expect(resumenBitacora({ ...e, tabla: "pedidos", accion: "CANCELAR_PANEL", datos_antes: { estado: "pagado" }, datos_despues })).toBe(
+      "Se canceló desde el panel: error de inventario · Lo eligió por mensaje en la tienda web el 2026-12-28: «Mensaje en la tienda web n.º 42: «Saldo a favor»»",
+    );
+  });
+
+  it("«Cancelar solo la preventa» con un mensaje: «Avisó por mensaje en la tienda web el …»", () => {
+    const datos_despues = {
+      momento: "saldo_aprobado",
+      renglones: ["r1"],
+      constancia: { medio: "chat", mensaje_id: 42, fecha: HORA, nota: "Ya no la quiero" },
+    };
+    expect(resumenBitacora({ ...e, tabla: "pedidos", accion: "CANCELAR_SOLO_PREVENTA", datos_antes: { estado: "pagado" }, datos_despues })).toBe(
+      `La clienta pidió cancelar solo la preventa (con el saldo ya aprobado) · 1 renglón(es) · Avisó por mensaje en la tienda web el ${fechaHoraPanel(HORA)}: «Ya no la quiero»`,
+    );
+  });
+
+  it("CANCELAR_POR_CLIENTA (0054): «La clienta canceló · Avisó por … el …: «…»», con cualquier medio", () => {
+    const fila = (medio: string, renglones: string[] | null) => ({
+      ...e,
+      tabla: "pedidos",
+      accion: "CANCELAR_POR_CLIENTA",
+      datos_antes: { estado: "pagado" },
+      datos_despues: { renglones, compensacion_id: null, constancia: { medio, fecha: HORA, nota: "Ya no lo quiero" } },
+    });
+    expect(resumenBitacora(fila("chat", null))).toBe(
+      `La clienta canceló · Avisó por mensaje en la tienda web el ${fechaHoraPanel(HORA)}: «Ya no lo quiero»`,
+    );
+    expect(resumenBitacora(fila("correo", ["r1", "r2"]))).toBe(
+      `La clienta canceló solo lo de preventa (2 renglón(es)) · Avisó por correo el ${fechaHoraPanel(HORA)}: «Ya no lo quiero»`,
+    );
+    expect(resumenBitacora({ ...fila("whatsapp", null), datos_despues: {} })).toBe("La clienta canceló");
+  });
+});

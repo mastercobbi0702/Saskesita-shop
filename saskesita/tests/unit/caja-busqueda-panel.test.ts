@@ -10,9 +10,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const m = vi.hoisted(() => ({ obtenerUsuarioAdmin: vi.fn() }));
 vi.mock("@/lib/auth/roles", () => ({ obtenerUsuarioAdmin: m.obtenerUsuarioAdmin }));
-// El contador de reembolsos por transferir (solo la administradora) lee `compensaciones`.
+// Los contadores del menú: reembolsos por transferir (`compensaciones`) y «Mensajes» (`conversaciones`).
 vi.mock("@/lib/supabase/server", () => ({
-  createClient: async () => ({ from: () => ({ select: () => ({ eq: async () => ({ count: 0 }) }) }) }),
+  createClient: async () => ({
+    from: () => ({ select: () => ({ eq: async () => ({ count: 0 }), not: async () => ({ count: 0 }) }) }),
+  }),
 }));
 vi.mock("@/lib/datos/alertas-panel", () => ({
   leerAlertasPanel: async () => ({ ok: true, alertas: [], porRevisar: 0 }),

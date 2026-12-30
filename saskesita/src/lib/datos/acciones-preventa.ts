@@ -82,8 +82,9 @@ export async function cancelarPreventaAction(e: {
  */
 export async function registrarPedidoExistenciaAction(e: {
   pedidoId: string;
+  /** "whatsapp", "correo" o "chat:<id>" (P6, diseño 17.2): con un mensaje, la hora la pone la base. */
   origen: MedioConstancia;
-  /** ISO; nulo = ahora: lo pone la base (B7-quater T1, [7]). */
+  /** ISO; nulo = ahora: lo pone la base (B7-quater T1, [7]); con un mensaje, la hora del mensaje. */
   avisadoEn: string | null;
   nota: string;
 }): Promise<ResultadoPanel> {

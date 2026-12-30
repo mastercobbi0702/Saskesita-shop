@@ -2205,3 +2205,427 @@ describe("«Paquete por volver» del 7.4: el pedido no se canceló, solo la prev
     expect(pagina).toContain('p.canceladoEn ? ` · cancelado el ${fechaHoraPanel(p.canceladoEn)}` : ` · preventa cancelada el ${fechaHoraPanel(p.desde)}`');
   });
 });
+
+// P4·T7 · «Escribirle a la clienta» y «Mensajes de este pedido» (diseño 5.5; D17, D41). vi.mock se iza: el
+// doble de las acciones del chat del panel vale para todo el archivo (P6·T7 lo cambia).
+const chatPanel = vi.hoisted(() => ({
+  // P6·T7: «Elegir su mensaje» de «Me escribió a tiempo».
+  mensajesParaConstanciaAction: vi.fn(
+    async (_p: string) =>
+      ({ ok: true, datos: { mensajes: [] } }) as {
+        ok: boolean;
+        datos?: { mensajes: unknown[] };
+        codigo?: string;
+        error?: string;
+      },
+  ),
+  abrirConversacionAction: vi.fn(
+    async (_e: unknown) =>
+      ({ ok: true, datos: { id: "c1" } }) as { ok: boolean; datos?: { id: string }; codigo?: string; error?: string },
+  ),
+}));
+vi.mock("@/lib/datos/acciones-chat-panel", () => chatPanel);
+
+const { EscribirleClienta, destinoConversacion } = await import("@/app/panel/_componentes/escribirle-clienta");
+const { MensajesPedido } = await import("@/app/panel/pedidos/[id]/_componentes/mensajes-pedido");
+
+describe("Chat · «Escribirle a la clienta» y «Mensajes de este pedido» (P4·T7)", () => {
+  const asignar = vi.fn();
+  beforeEach(() => {
+    asignar.mockClear();
+    chatPanel.abrirConversacionAction.mockClear();
+    (window.location as unknown as { assign: (u: string) => void }).assign = asignar;
+  });
+
+  it("desde el pedido: abre (o reutiliza) la conversación y lleva a ella con el pedido marcado, sin recargar", async () => {
+    const a = montar(EscribirleClienta, { clienteId: null, pedidoId: "p1" });
+    pulsar(a, "Escribirle a la clienta");
+    await esperar();
+    expect(chatPanel.abrirConversacionAction).toHaveBeenCalledWith({ clienteId: null, pedidoId: "p1" });
+    expect(asignar).toHaveBeenCalledWith("/panel/mensajes/c1?pedido=p1");
+    expect(recarga).not.toHaveBeenCalled();
+  });
+
+  it("desde la ficha: con la clienta y sin pedido", async () => {
+    pulsar(montar(EscribirleClienta, { clienteId: "cl1", pedidoId: null }), "Escribirle a la clienta");
+    await esperar();
+    expect(chatPanel.abrirConversacionAction).toHaveBeenCalledWith({ clienteId: "cl1", pedidoId: null });
+    expect(asignar).toHaveBeenCalledWith("/panel/mensajes/c1");
+  });
+
+  it("si falla, dice por qué bajo el botón y no navega; si la acción rechaza, el texto genérico", async () => {
+    chatPanel.abrirConversacionAction.mockResolvedValueOnce({
+      ok: false,
+      codigo: "CHAT_NO_DISPONIBLE",
+      error: "Los mensajes todavía no están disponibles. Escríbenos por WhatsApp.",
+    });
+    pulsar(montar(EscribirleClienta, { clienteId: null, pedidoId: "p1" }), "Escribirle a la clienta");
+    await esperar();
+    let a = montar(EscribirleClienta, { clienteId: null, pedidoId: "p1" });
+    expect(error(a)).toBe("Los mensajes todavía no están disponibles. Escríbenos por WhatsApp.");
+
+    chatPanel.abrirConversacionAction.mockRejectedValueOnce(new Error("red caída"));
+    pulsar(a, "Escribirle a la clienta");
+    await esperar();
+    a = montar(EscribirleClienta, { clienteId: null, pedidoId: "p1" });
+    expect(error(a)).toBe("No pudimos completar la acción. Inténtalo de nuevo.");
+    expect(asignar).not.toHaveBeenCalled();
+  });
+
+  it("destinoConversacion: con el pedido en ?pedido=, sin él la conversación sola", () => {
+    expect(destinoConversacion("c1", "p 1")).toBe("/panel/mensajes/c1?pedido=p%201");
+    expect(destinoConversacion("c1", null)).toBe("/panel/mensajes/c1");
+  });
+
+  it("«Mensajes de este pedido»: quién escribió, el texto o «Foto»/«N fotos», «Abrir la conversación» y el botón", () => {
+    const arbol = MensajesPedido({
+      pedidoId: "p1",
+      encendida: true,
+      datos: {
+        conversacion_id: "c1",
+        mensajes: [
+          { id: 3, autor: "tienda", personal_nombre: "Luz", texto: "Ya va en camino.", creado_en: "2026-12-24T16:20:00Z", fotos: 0 },
+          { id: 2, autor: "clienta", personal_nombre: null, texto: "", creado_en: "2026-12-24T16:10:00Z", fotos: 1 },
+          { id: 1, autor: "clienta", personal_nombre: null, texto: "Mira la caja", creado_en: "2026-12-24T16:05:00Z", fotos: 2 },
+        ],
+      },
+    });
+    const t = texto(arbol);
+    for (const s of [
+      "Mensajes de este pedido",
+      `Saskesita · contestó Luz · ${fechaHoraPanel("2026-12-24T16:20:00Z")}`,
+      "Ya va en camino.",
+      `La clienta · ${fechaHoraPanel("2026-12-24T16:10:00Z")}`,
+      "Foto",
+      "Mira la caja · 2 fotos",
+    ]) {
+      expect(t, s).toContain(s);
+    }
+    const [abrirla] = buscar(arbol, (n) => n.props?.href === "/panel/mensajes/c1?pedido=p1");
+    expect(texto(abrirla)).toBe("Abrir la conversación");
+    const [boton] = buscar(arbol, (n) => n.type === EscribirleClienta);
+    expect(props(boton)).toEqual({ clienteId: null, pedidoId: "p1" });
+  });
+
+  it("«Mensajes de este pedido» vacío, sin conversación, con la tienda apagada o con la lectura caída", () => {
+    let arbol = MensajesPedido({ pedidoId: "p1", encendida: false, datos: { conversacion_id: null, mensajes: [] } });
+    expect(texto(arbol)).toContain("Todavía no hay mensajes sobre este pedido.");
+    expect(buscar(arbol, (n) => typeof n.props?.href === "string")).toEqual([]);
+    expect(buscar(arbol, (n) => n.type === EscribirleClienta)).toEqual([]);
+    arbol = MensajesPedido({ pedidoId: "p1", encendida: true, datos: null });
+    expect(texto(arbol)).toContain("No se pudieron leer los mensajes de este pedido.");
+    expect(buscar(arbol, (n) => n.type === EscribirleClienta)).toHaveLength(1);
+  });
+
+  it("el detalle del pedido lee los mensajes y la configuración en su Promise.all y pone el recuadro antes de «Acciones» (D41)", () => {
+    const pagina = readFileSync(join(process.cwd(), "src/app/panel/pedidos/[id]/page.tsx"), "utf8").replace(/\s+/g, " ");
+    // P6·T7 suma `paraConstancia` al final de los dos: la prueba lo deja pasar.
+    expect(pagina).toMatch(/const \[extras, accesos, mensajesPedido, config(, \w+)*\] = await Promise\.all\(\[/);
+    expect(pagina).toContain("resumirAccesos(servidor, pedido.id), mensajesDePedidoPanel(pedido.id), obtenerConfigCheckout(),");
+    expect(pagina).toContain(
+      '<MensajesPedido datos={mensajesPedido} pedidoId={pedido.id} encendida={config.pedidoConfiableActivo} /> <section className={SECCION}> <h2 className={TITULO}>Acciones</h2>',
+    );
+  });
+});
+
+// P6·T7 · «Por mensaje en la tienda web» en los formularios de constancias (diseño 17.6; P6-5 y P6-8).
+const { ElegirMensaje } = await import("@/app/panel/_componentes/elegir-mensaje");
+const { notaDeMensaje } = await import("@/lib/chat/reglas");
+const { mensajeDeError } = await import("@/lib/errores/codigos");
+
+describe("Constancia por mensaje en la tienda web (P6·T7)", () => {
+  const MENSAJE = {
+    id: 42,
+    conversacion_id: "c1",
+    creado_en: "2026-12-28T18:30:00Z",
+    texto: "Quiero cancelar mi pedido",
+    sobre_este_pedido: true,
+    fotos: 0,
+  };
+  const NOTA = notaDeMensaje(42, "Quiero cancelar mi pedido");
+  const ELIGE = "Elige el mensaje de la clienta.";
+  const elegirEn = (a: unknown) =>
+    (props(buscar(a, (n) => n.type === ElegirMensaje)[0]).onElegir as (m: unknown) => void)(MENSAJE);
+  const opciones = (a: unknown, id: string) =>
+    buscar(props(campoPorId(a, "select", id)).children, (n) => n.type === "option").map((o) => props(o).value);
+  const horas = (a: unknown) => campos(a, "input", (p) => p.type === "datetime-local" || p.type === "date");
+
+  const cancelar = vi.mocked(cancelarPedidoAction);
+  const clienta = vi.mocked(registrarCancelacionClientaAction);
+  const existencia = vi.mocked(registrarPedidoExistenciaAction);
+  beforeEach(() => {
+    cancelar.mockClear();
+    clienta.mockClear();
+    existencia.mockClear();
+    existencia.mockResolvedValue({ ok: true, datos: {} });
+    devolucion.registrarDevolucionAction.mockClear();
+    acciones.registrarClientaEscribioAction.mockClear();
+    chatPanel.mensajesParaConstanciaAction.mockClear();
+  });
+
+  const base = {
+    pedidoId: "pd",
+    rondaEnRevision: false,
+    conPagoAprobado: true,
+    esAdministradora: true,
+    preventaIds: [],
+  };
+
+  it("sin mensajes, CancelarPedido queda como hoy: solo WhatsApp y correo", () => {
+    let a = montar(CancelarPedido, base);
+    pulsar(a, "La clienta canceló…");
+    a = montar(CancelarPedido, base);
+    expect(opciones(a, "id-medio")).toEqual(["whatsapp", "correo"]);
+    expect(buscar(a, (n) => n.type === ElegirMensaje)).toHaveLength(0);
+  });
+
+  it("«La clienta canceló…»: el mensaje va primero y elegido; sin fecha ni teléfono; pide elegir uno; manda chat:<id>", async () => {
+    const p = { ...base, paraConstancia: [MENSAJE] };
+    let a = montar(CancelarPedido, p);
+    pulsar(a, "La clienta canceló…");
+    a = montar(CancelarPedido, p);
+    expect(opciones(a, "id-medio")).toEqual(["chat", "whatsapp", "correo"]);
+    expect(props(campoPorId(a, "select", "id-medio")).value).toBe("chat");
+    expect(texto(a)).toContain("Por mensaje en la tienda web");
+    expect(horas(a)).toHaveLength(0);
+    expect(campos(a, "input", (x) => x.type === "checkbox")).toHaveLength(0);
+
+    pulsar(a, "Registrar cancelación de la clienta");
+    a = montar(CancelarPedido, p);
+    expect(error(a)).toBe(ELIGE);
+    expect(clienta).not.toHaveBeenCalled();
+
+    elegirEn(a);
+    a = montar(CancelarPedido, p);
+    expect(props(campoPorId(a, "textarea", "id-dijo")).value).toBe(NOTA);
+    pulsar(a, "Registrar cancelación de la clienta");
+    await esperar();
+    expect(clienta).toHaveBeenCalledWith({
+      pedidoId: "pd",
+      origen: "chat:42",
+      avisadoEn: null,
+      telefonoCoincide: false,
+      nota: NOTA,
+      itemIds: null,
+    });
+  });
+
+  it("con WhatsApp en el mismo pedido vuelven la fecha y la casilla, como hoy", () => {
+    const p = { ...base, paraConstancia: [MENSAJE] };
+    let a = montar(CancelarPedido, p);
+    pulsar(a, "La clienta canceló…");
+    a = montar(CancelarPedido, p);
+    escribir(campoPorId(a, "select", "id-medio"), "whatsapp");
+    a = montar(CancelarPedido, p);
+    expect(buscar(a, (n) => n.type === ElegirMensaje)).toHaveLength(0);
+    expect(horas(a)).toHaveLength(1);
+    expect(campos(a, "input", (x) => x.type === "checkbox")).toHaveLength(1);
+  });
+
+  it("«Cancelar pedido» con «Reembolso» y un mensaje: sin CLABE, avisa y ofrece «Ofrecerle elegir»; con saldo a favor manda chat:<id>", async () => {
+    const p = { ...base, paraConstancia: [MENSAJE] };
+    let a = montar(CancelarPedido, p);
+    pulsar(a, "✕ Cancelar pedido");
+    a = montar(CancelarPedido, p);
+    elegirCausa(a, "error_inventario");
+    escribir(campoPorId(a, "select", "id-destino"), "reembolso");
+    a = montar(CancelarPedido, p);
+    elegirEn(a);
+    a = montar(CancelarPedido, p);
+    expect(texto(a)).toContain(mensajeDeError("REEMBOLSO_POR_MENSAJE"));
+    expect(campoPorId(a, "input", "id-clabe")).toBeUndefined();
+    expect(horas(a)).toHaveLength(0);
+
+    pulsar(a, "✕ Confirmar cancelación");
+    a = montar(CancelarPedido, p);
+    expect(error(a)).toBe(mensajeDeError("REEMBOLSO_POR_MENSAJE"));
+    expect(cancelar).not.toHaveBeenCalled();
+
+    pulsar(a, "Ofrecerle elegir");
+    a = montar(CancelarPedido, p);
+    expect(props(campoPorId(a, "select", "id-destino")).value).toBe("ofrecer_eleccion");
+
+    escribir(campoPorId(a, "select", "id-destino"), "credito");
+    a = montar(CancelarPedido, p);
+    pulsar(a, "✕ Confirmar cancelación");
+    await esperar();
+    expect(cancelar).toHaveBeenCalledWith(
+      expect.objectContaining({
+        destino: "credito",
+        constancia: { medio: "chat:42", fecha: "", telefono_coincide: false, nota: NOTA },
+      }),
+    );
+  });
+
+  it("«Ya se resolvió fuera de la tienda web» (selector escondido): WhatsApp y sin teléfono, como hoy", async () => {
+    const p = { ...base, paraConstancia: [MENSAJE] };
+    let a = montar(CancelarPedido, p);
+    pulsar(a, "✕ Cancelar pedido");
+    a = montar(CancelarPedido, p);
+    elegirCausa(a, "error_inventario");
+    escribir(campoPorId(a, "select", "id-destino"), "fuera_del_sitio");
+    a = montar(CancelarPedido, p);
+    expect(campoPorId(a, "select", "id-medio")).toBeUndefined();
+    escribir(campoPorId(a, "textarea", "id-nota"), "Le devolví en efectivo en la tienda");
+    escribir(campoPorId(a, "input", "id-referencia"), "Recibo 12");
+    a = montar(CancelarPedido, p);
+    pulsar(a, "✕ Confirmar cancelación");
+    await esperar();
+    expect(cancelar).toHaveBeenCalledWith(
+      expect.objectContaining({
+        destino: "fuera_del_sitio",
+        constancia: expect.objectContaining({ medio: "whatsapp", telefono_coincide: false }),
+      }),
+    );
+  });
+
+  it("PreventaPedido «¿Por dónde lo pidió?»: con el mensaje se esconde «Cuándo lo pidió» y manda chat:<id>", async () => {
+    const renglon = {
+      id: "r1", producto_nombre: "Pluma", variante_desc: null, cantidad: 1, es_preventa: true, saldo_monto: 10,
+      llegada_prometida: null, llegada_registrada_en: null, cancelado_en: null, cancelacion_causa: null,
+    };
+    const p = {
+      pedidoId: "pd", estado: "preventa_anticipo", esAdministradora: true, paqueteria: null,
+      resumen: { preventa: [renglon], porLlegar: [renglon], mixto: true, atrasado: true },
+      existencia: { listaEn: null, guia: null, cargoPendiente: false, enviadaEn: null, entregadaEn: null },
+      paraConstancia: [MENSAJE],
+    } as never;
+    let a = montar(PreventaPedido, p);
+    expect(opciones(a, "id-medio")).toEqual(["chat", "whatsapp", "correo"]);
+    expect(texto(a)).not.toContain("Cuándo lo pidió");
+    pulsar(a, "Registrar lo que pidió");
+    a = montar(PreventaPedido, p);
+    expect(error(a)).toBe(ELIGE);
+    elegirEn(a);
+    a = montar(PreventaPedido, p);
+    expect(props(campoPorId(a, "input", "id-nota")).value).toBe(NOTA);
+    pulsar(a, "Registrar lo que pidió");
+    await esperar();
+    expect(existencia).toHaveBeenCalledWith({ pedidoId: "pd", origen: "chat:42", avisadoEn: null, nota: NOTA });
+  });
+
+  it("RegistrarDevolucion «Llegó por»: con mensajes va primero; sin fecha; manda chat:<id> y la hora nula", async () => {
+    devolucion.buscarPedidoDevolucionAction.mockResolvedValueOnce({
+      ok: true,
+      datos: {
+        pedidoId: "pd",
+        numero: "SK-01023",
+        estado: "entregado",
+        soloExistencia: false,
+        renglones: [{ id: "r-ex", descripcion: "Figura Kuromi", cantidad: 1, esPreventa: false }],
+        mensajes: [MENSAJE],
+      },
+    });
+    let a = montar(RegistrarDevolucion, {});
+    escribir(campos(a, "input")[0], "SK-01023");
+    a = montar(RegistrarDevolucion, {});
+    (props(campos(a, "form")[0]).onSubmit as (e: unknown) => void)({ preventDefault() {} });
+    await esperar();
+    a = montar(RegistrarDevolucion, {});
+    const llego = campos(a, "select")[1];
+    expect(buscar(props(llego).children, (n) => n.type === "option").map((o) => props(o).value)).toEqual([
+      "chat",
+      "whatsapp",
+      "correo",
+    ]);
+    expect(props(llego).value).toBe("chat");
+    expect(horas(a)).toHaveLength(0);
+
+    const enviar = () => (props(campos(a, "form")[1]).onSubmit as (e: unknown) => void)({ preventDefault() {} });
+    enviar();
+    a = montar(RegistrarDevolucion, {});
+    expect(error(a)).toBe(ELIGE);
+    expect(devolucion.registrarDevolucionAction).not.toHaveBeenCalled();
+
+    elegirEn(a);
+    a = montar(RegistrarDevolucion, {});
+    expect(props(campos(a, "textarea")[0]).value).toBe(NOTA);
+    enviar();
+    await esperar();
+    expect(devolucion.registrarDevolucionAction).toHaveBeenCalledWith(
+      expect.objectContaining({ pedidoId: "pd", origen: "chat:42", avisadoEn: null, nota: NOTA }),
+    );
+  });
+
+  describe("«Me escribió a tiempo» · «Elegir su mensaje»", () => {
+    const fila = {
+      pago_id: "pg", pedido_id: "pd", numero: "SK-01000", tipo: "transferencia_manual", concepto: "completo",
+      monto: 500, esperando_aviso: false, pedido_estado: "pendiente_pago", vence_en: "2026-12-29T18:00:00Z",
+      rondas_rechazadas: 3, ultimo_rechazo: "No se lee", previas: [], sin_subida: true, clienta_escribio_en: null,
+    } as never;
+    async function abrirYBuscar() {
+      let a = montar(AccionesEsperando, { fila });
+      pulsar(a, "Me escribió a tiempo");
+      a = montar(AccionesEsperando, { fila });
+      pulsar(a, "Elegir su mensaje");
+      await esperar();
+      return montar(AccionesEsperando, { fila });
+    }
+
+    it("carga los mensajes del pedido; al elegir uno se esconde la hora y se manda la del mensaje", async () => {
+      chatPanel.mensajesParaConstanciaAction.mockResolvedValueOnce({ ok: true, datos: { mensajes: [MENSAJE] } });
+      let a = await abrirYBuscar();
+      expect(chatPanel.mensajesParaConstanciaAction).toHaveBeenCalledWith("pd");
+      expect(props(buscar(a, (n) => n.type === ElegirMensaje)[0]).mensajes).toEqual([MENSAJE]);
+      expect(horas(a)).toHaveLength(1);
+      elegirEn(a);
+      a = montar(AccionesEsperando, { fila });
+      expect(horas(a)).toHaveLength(0);
+      expect(props(campos(a, "textarea")[0]).value).toBe(NOTA);
+      pulsar(a, "Guardar la marca");
+      await esperar();
+      expect(acciones.registrarClientaEscribioAction).toHaveBeenCalledWith({
+        pagoId: "pg",
+        escribioEn: MENSAJE.creado_en,
+        nota: NOTA,
+      });
+    });
+
+    it("sin mensajes, ElegirMensaje recibe [] (dice que no hay) y la hora se teclea como hoy", async () => {
+      const a = await abrirYBuscar();
+      expect(props(buscar(a, (n) => n.type === ElegirMensaje)[0]).mensajes).toEqual([]);
+      expect(horas(a)).toHaveLength(1);
+    });
+
+    it("un error de la lectura sale bajo el botón", async () => {
+      chatPanel.mensajesParaConstanciaAction.mockResolvedValueOnce({
+        ok: false,
+        codigo: "ROL_INSUFICIENTE",
+        error: mensajeDeError("ROL_INSUFICIENTE"),
+      });
+      const a = await abrirYBuscar();
+      expect(error(a)).toBe(mensajeDeError("ROL_INSUFICIENTE"));
+      expect(buscar(a, (n) => n.type === ElegirMensaje)).toHaveLength(0);
+      expect(boton(a, "Elegir su mensaje")).toBeDefined();
+    });
+  });
+});
+
+// P6·T8 · Lo que se muestra después en «Reembolsos» (diseño 17.6).
+const { origenDeAviso } = await import("@/app/panel/reembolsos/_componentes/tarjeta-devolucion");
+const { quienRegistro } = await import("@/app/panel/reembolsos/_componentes/tarjeta-compensacion");
+
+describe("Reembolsos · la constancia por mensaje en las tarjetas (P6·T8)", () => {
+  it("la devolución dice por dónde avisó, con el número del mensaje", () => {
+    expect(origenDeAviso({ origen_aviso: "chat", mensaje_id: 42 })).toBe("mensaje en la tienda web (n.º 42)");
+    expect(origenDeAviso({ origen_aviso: "chat", mensaje_id: null })).toBe("mensaje en la tienda web");
+    expect(origenDeAviso({ origen_aviso: "whatsapp" })).toBe("WhatsApp");
+    expect(origenDeAviso({ origen_aviso: "correo" })).toBe("correo");
+    expect(origenDeAviso({ origen_aviso: "mi_pedido" })).toBe("«Mi pedido»");
+  });
+
+  it("la compensación que registró la tienda dice por qué medio (ya no «WhatsApp» con correo)", () => {
+    expect(quienRegistro({ elegido_por: "tienda_whatsapp", medio_constancia: "chat" })).toBe(
+      " (lo registró la tienda por mensaje en la tienda web)",
+    );
+    expect(quienRegistro({ elegido_por: "tienda_whatsapp", medio_constancia: "correo" })).toBe(
+      " (lo registró la tienda por correo)",
+    );
+    expect(quienRegistro({ elegido_por: "tienda_whatsapp", medio_constancia: "whatsapp" })).toBe(
+      " (lo registró la tienda por WhatsApp)",
+    );
+    expect(quienRegistro({ elegido_por: "tienda_whatsapp", medio_constancia: null })).toBe(" (lo registró la tienda)");
+    expect(quienRegistro({ elegido_por: "clienta", medio_constancia: "chat" })).toBe("");
+    expect(quienRegistro({ elegido_por: null })).toBe("");
+  });
+});

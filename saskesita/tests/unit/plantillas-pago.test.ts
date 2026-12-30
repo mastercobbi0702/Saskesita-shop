@@ -5,8 +5,8 @@
  * aviso son los que encola la 0047 (rechazar_revision, liberar_reservas_vencidas).
  */
 import { describe, expect, it } from "vitest";
-import { componer, dia, fechaHora, mesAnio, pesos, type Render } from "@/lib/avisos/plantillas/componer";
-import { PLANTILLAS } from "@/lib/avisos/plantillas";
+import { componer, dia, fechaHora, mesAnio, pesos, PlantillaIncompleta, type Render } from "@/lib/avisos/plantillas/componer";
+import { PLANTILLAS, TIPOS_AVISO } from "@/lib/avisos/plantillas";
 import { MOTIVOS_RECHAZO } from "@/lib/comprobantes/revision-rapida";
 import { renderCompleto } from "../fixtures/render-aviso";
 
@@ -104,7 +104,7 @@ describe("recordatorio_pago", () => {
     const { asunto, texto, completo, r } = correo("recordatorio_pago", { datos: { pago_id: "p1", sin_subida: true } });
     expect(asunto).toBe("Recuerda escribirnos · SK-01023");
     expect(texto).toContain(
-      `Ya no puedes subir comprobantes desde el sitio. Escríbenos por WhatsApp antes del ${fechaHora(r.pago!.vence_en!)}; si nos escribes a tiempo, tu pedido no se cancela hasta que lo resolvamos contigo.`,
+      `Ya no puedes subir comprobantes desde el sitio. Escríbenos un mensaje antes del ${fechaHora(r.pago!.vence_en!)}; si nos escribes a tiempo, tu pedido no se cancela hasta que lo resolvamos contigo.`,
     );
     expect(completo).not.toContain("CLABE");
     expect(texto).not.toContain("Sube tu comprobante");
@@ -138,7 +138,7 @@ describe("comprobante_rechazado", () => {
   it("con 0 intentos: el texto literal de «Tercer rechazo» (§4.6)", () => {
     const { texto } = abierto({ intentos_restantes: 0 });
     expect(texto).toContain(
-      `Ya no puedes subir comprobantes desde el sitio. Escríbenos por WhatsApp antes del ${fechaHora(VENCE)}; si nos escribes a tiempo, tu pedido no se cancela hasta que lo resolvamos contigo.`,
+      `Ya no puedes subir comprobantes desde el sitio. Escríbenos un mensaje antes del ${fechaHora(VENCE)}; si nos escribes a tiempo, tu pedido no se cancela hasta que lo resolvamos contigo.`,
     );
     expect(texto).not.toContain("Sube otro");
     expect(texto).not.toContain("Te quedan 0");
@@ -185,7 +185,7 @@ describe("comprobante_rechazado", () => {
     expect(texto).toContain(`antes del ${fechaHora(TARDIO)}. Te queda 1 intento.`);
   });
 
-  const SIN_VENTANA = "Si sí nos transferiste, escríbenos por WhatsApp con tu comprobante: te devolvemos tu dinero.";
+  const SIN_VENTANA = "Si sí nos transferiste, escríbenos un mensaje con una captura de tu comprobante: te devolvemos tu dinero.";
 
   it("tardío sin ventana (ya pasaron los 7 días): «escríbenos… te devolvemos tu dinero», sin CLABE", () => {
     const { texto, completo } = correo("comprobante_rechazado", {
@@ -207,7 +207,7 @@ describe("comprobante_rechazado", () => {
       datos: { pago_id: "p1", motivo: MOTIVO, intentos_restantes: 0, tardio: true, tardio_hasta: TARDIO },
     });
     expect(texto).toBe(
-      `No pudimos aceptar tu comprobante: ${MOTIVO} Si ya nos habías transferido, escríbenos por WhatsApp antes del ${fechaHora(TARDIO)} con tu comprobante: si las piezas siguen disponibles, reactivamos tu pedido; si no, eliges reembolso o saldo a favor.`,
+      `No pudimos aceptar tu comprobante: ${MOTIVO} Si ya nos habías transferido, escríbenos un mensaje antes del ${fechaHora(TARDIO)} con una captura de tu comprobante: si las piezas siguen disponibles, reactivamos tu pedido; si no, eliges reembolso o saldo a favor.`,
     );
     expect(texto).not.toContain("te devolvemos tu dinero");
     expect(texto).not.toMatch(/sube otro/i);
@@ -220,7 +220,7 @@ describe("comprobante_rechazado", () => {
       datos: { pago_id: "p1", motivo: MOTIVO, intentos_restantes: 0, tardio: true, tardio_hasta: TARDIO },
     });
     expect(texto).toContain(
-      `Si ya nos habías transferido, escríbenos por WhatsApp antes del ${fechaHora(TARDIO)} con tu comprobante: te devolvemos ese dinero o, si lo prefieres, queda como saldo a favor.`,
+      `Si ya nos habías transferido, escríbenos un mensaje antes del ${fechaHora(TARDIO)} con una captura de tu comprobante: te devolvemos ese dinero o, si lo prefieres, queda como saldo a favor.`,
     );
     expect(texto).not.toContain("reactivamos tu pedido");
   });
@@ -232,7 +232,7 @@ describe("comprobante_rechazado", () => {
       pedido: cancelado,
       datos: { pago_id: "p1", motivo: MOTIVO, intentos_restantes: 2, sin_subida: true, tardio: true, tardio_hasta: TARDIO },
     });
-    expect(texto).toContain(`Si ya nos habías transferido, escríbenos por WhatsApp antes del ${fechaHora(TARDIO)}`);
+    expect(texto).toContain(`Si ya nos habías transferido, escríbenos un mensaje antes del ${fechaHora(TARDIO)}`);
     expect(texto).not.toMatch(/sube/i);
     expect(texto).not.toContain("Te quedan");
   });
@@ -241,7 +241,7 @@ describe("comprobante_rechazado", () => {
     const { texto } = abierto({ intentos_restantes: 2, sin_subida: true });
     expect(texto).toContain(`No pudimos aceptar tu comprobante: ${MOTIVO}`);
     expect(texto).toContain(
-      `Ya no puedes subir comprobantes desde el sitio. Escríbenos por WhatsApp antes del ${fechaHora(VENCE)}; si nos escribes a tiempo, tu pedido no se cancela hasta que lo resolvamos contigo.`,
+      `Ya no puedes subir comprobantes desde el sitio. Escríbenos un mensaje antes del ${fechaHora(VENCE)}; si nos escribes a tiempo, tu pedido no se cancela hasta que lo resolvamos contigo.`,
     );
     expect(texto).not.toMatch(/sube/i);
     expect(texto).not.toContain("Te quedan");
@@ -252,7 +252,7 @@ describe("comprobante_rechazado", () => {
   it("con 8 comprobantes (sin_subida) y faltante: cuánto falta y el texto de «Tercer rechazo», sin CLABE ni «sube»", () => {
     const { texto, completo, r } = abierto({ intentos_restantes: 3, faltante: 100, sin_subida: true });
     expect(texto).toBe(
-      `Recibimos ${pesos(r.pago!.monto - 100)}; faltan ${pesos(100)}. Ya no puedes subir comprobantes desde el sitio. Escríbenos por WhatsApp antes del ${fechaHora(VENCE)}; si nos escribes a tiempo, tu pedido no se cancela hasta que lo resolvamos contigo.`,
+      `Recibimos ${pesos(r.pago!.monto - 100)}; faltan ${pesos(100)}. Ya no puedes subir comprobantes desde el sitio. Escríbenos un mensaje antes del ${fechaHora(VENCE)}; si nos escribes a tiempo, tu pedido no se cancela hasta que lo resolvamos contigo.`,
     );
     expect(texto).not.toContain("No pudimos aceptar");
     expect(texto).not.toMatch(/sube/i);
@@ -288,7 +288,7 @@ describe("comprobante_rechazado", () => {
     });
     expect(asunto).toBe("Revisamos tu comprobante · SK-01023");
     expect(texto).toBe(
-      `No pudimos aceptar tu comprobante: ${MOTIVO} Tu preventa ya se canceló porque su saldo no se liquidó a tiempo. Si sí nos transferiste ese saldo, escríbenos por WhatsApp con tu comprobante: te devolvemos tu dinero.`,
+      `No pudimos aceptar tu comprobante: ${MOTIVO} Tu preventa ya se canceló porque su saldo no se liquidó a tiempo. Si sí nos transferiste ese saldo, escríbenos un mensaje con una captura de tu comprobante: te devolvemos tu dinero.`,
     );
     expect(texto).not.toMatch(/sube/i);
     expect(texto).not.toContain("faltan");
@@ -329,7 +329,7 @@ describe("comprobante_rechazado", () => {
       datos: { pago_id: "p1", motivo: MOTIVO, intentos_restantes: 0, faltante: 100, tardio: true, tardio_hasta: TARDIO },
     });
     expect(texto).toBe(
-      `Recibimos ${pesos(r.pago!.monto - 100)}; faltan ${pesos(100)}. Si ya nos habías transferido, escríbenos por WhatsApp antes del ${fechaHora(TARDIO)} con tu comprobante: si las piezas siguen disponibles, reactivamos tu pedido; si no, eliges reembolso o saldo a favor.`,
+      `Recibimos ${pesos(r.pago!.monto - 100)}; faltan ${pesos(100)}. Si ya nos habías transferido, escríbenos un mensaje antes del ${fechaHora(TARDIO)} con una captura de tu comprobante: si las piezas siguen disponibles, reactivamos tu pedido; si no, eliges reembolso o saldo a favor.`,
     );
     expect(completo).not.toContain("CLABE");
   });
@@ -396,14 +396,14 @@ describe("cancelado_plazo (transferencia)", () => {
     expect(texto).toContain(`¿Ya habías transferido? Súbelo antes del ${fechaHora(TARDIO)}`);
   });
 
-  it("sin intentos: no dice «Súbelo», dice «Escríbenos por WhatsApp con tu comprobante antes del …»", () => {
+  it("sin intentos: no dice «Súbelo», dice «Escríbenos un mensaje con una captura de tu comprobante antes del …»", () => {
     const { texto } = correo("cancelado_plazo", {
       pedido: cancelado,
       datos: { tardio_hasta: TARDIO, rondas_rechazadas: 3, sin_intentos: true },
     });
     expect(texto).not.toMatch(/súbelo/i);
     expect(texto).toContain(
-      `¿Ya habías transferido? Escríbenos por WhatsApp con tu comprobante antes del ${fechaHora(TARDIO)}: si las piezas siguen disponibles, reactivamos tu pedido; si no, eliges reembolso o saldo a favor.`,
+      `¿Ya habías transferido? Escríbenos un mensaje con una captura de tu comprobante antes del ${fechaHora(TARDIO)}: si las piezas siguen disponibles, reactivamos tu pedido; si no, eliges reembolso o saldo a favor.`,
     );
     expect(texto).toContain("sin un comprobante que pudiéramos aceptar");
     expect(texto).toContain(SIEMPRE);
@@ -457,11 +457,11 @@ describe("cancelado_plazo (transferencia)", () => {
       expect(texto).not.toContain("no elijas");
     });
 
-    it("sin intentos: el resto por WhatsApp, no «Súbelo»", () => {
+    it("sin intentos: el resto con un mensaje, no «Súbelo»", () => {
       const { texto } = conRecibido({ sin_intentos: true });
       expect(texto).not.toMatch(/súbelo/i);
       expect(texto).toContain(
-        `¿Ya habías transferido? Escríbenos por WhatsApp con tu comprobante antes del ${fechaHora(TARDIO)}: si las piezas siguen disponibles, reactivamos tu pedido; si no, eliges reembolso o saldo a favor.`,
+        `¿Ya habías transferido? Escríbenos un mensaje con una captura de tu comprobante antes del ${fechaHora(TARDIO)}: si las piezas siguen disponibles, reactivamos tu pedido; si no, eliges reembolso o saldo a favor.`,
       );
       expect(texto).toContain("• Saldo a favor de $350.00");
     });
@@ -711,5 +711,169 @@ describe("pedido_recibido de una preventa (B7 T8)", () => {
     expect(texto).toContain(`Fecha estimada: ${mesAnio(LLEGA)}`);
     expect(texto).toContain(`aprox. ${mesAnio(LLEGA)}`);
     expect(completo).toContain(`A pagar ahora: ${pesos(1000)}`);
+  });
+});
+
+// P5·T3 (diseño 13.3, «Cómo lleva cada correo al chat»; contrato 1.1): «Escribir un mensaje» va en las
+// cinco ramas en las que lo único que le queda a la clienta es escribirnos, y en ninguna otra.
+describe("botonChat «Escribir un mensaje» (0053, P5·T3)", () => {
+  const boton = (tipo: Tipo, cambios: Partial<Render> = {}) =>
+    PLANTILLAS[tipo](renderCompleto({ tipo, ...cambios }), SITIO).botonChat;
+  const saldo = { ...base.pago!, concepto: "saldo" };
+  const contraEntrega = { ...cancelado, metodo_pago: "contra_entrega" };
+  const incompleta = { ...base.compensaciones[0], causa: "pago_incompleto", opciones: ["reembolso", "credito"] };
+
+  it.each<[string, Tipo, Partial<Render>]>([
+    ["recordatorio_pago con sin_subida", "recordatorio_pago", { datos: { pago_id: "p1", sin_subida: true } }],
+    [
+      "comprobante_rechazado, preventa_caida",
+      "comprobante_rechazado",
+      { pago: saldo, datos: { pago_id: "p1", motivo: MOTIVO, intentos_restantes: 2, preventa_caida: true } },
+    ],
+    [
+      "comprobante_rechazado, tardío sin ventana",
+      "comprobante_rechazado",
+      { pedido: cancelado, datos: { pago_id: "p1", motivo: MOTIVO, intentos_restantes: 2 } },
+    ],
+    [
+      "comprobante_rechazado, tardío sin poder subir",
+      "comprobante_rechazado",
+      { pedido: cancelado, datos: { pago_id: "p1", motivo: MOTIVO, intentos_restantes: 0, tardio: true, tardio_hasta: TARDIO } },
+    ],
+    [
+      "comprobante_rechazado, saldo sin poder subir",
+      "comprobante_rechazado",
+      { pago: saldo, datos: { pago_id: "p1", motivo: MOTIVO, vence_en: VENCE, intentos_restantes: 0 } },
+    ],
+    [
+      "comprobante_rechazado, sin poder subir",
+      "comprobante_rechazado",
+      { datos: { pago_id: "p1", motivo: MOTIVO, vence_en: VENCE, intentos_restantes: 0 } },
+    ],
+    [
+      "plazo_extendido, plazo nuevo y sin_subida",
+      "plazo_extendido",
+      { datos: { pago_id: "p1", vence_en: VENCE, plazo_nuevo: true, sin_subida: true } },
+    ],
+    ["cancelado_plazo de contra entrega con tardío", "cancelado_plazo", { pedido: contraEntrega, datos: { tardio_hasta: TARDIO } }],
+    [
+      "cancelado_plazo sin intentos y sin lo recibido",
+      "cancelado_plazo",
+      { pedido: cancelado, datos: { tardio_hasta: TARDIO, rondas_rechazadas: 3, sin_intentos: true } },
+    ],
+  ])("lo lleva: %s", (_, tipo, cambios) => {
+    expect(boton(tipo, cambios)).toBe("Escribir un mensaje");
+  });
+
+  it.each<[string, Tipo, Partial<Render>]>([
+    [
+      "comprobante_rechazado que pide otro",
+      "comprobante_rechazado",
+      { datos: { pago_id: "p1", motivo: MOTIVO, vence_en: VENCE, intentos_restantes: 2 } },
+    ],
+    [
+      "comprobante_rechazado tardío que pide otro",
+      "comprobante_rechazado",
+      { pedido: cancelado, datos: { pago_id: "p1", motivo: MOTIVO, intentos_restantes: 2, tardio: true, tardio_hasta: TARDIO } },
+    ],
+    ["recordatorio_pago que pide el comprobante", "recordatorio_pago", { datos: { pago_id: "p1" } }],
+    ["plazo_extendido, plazo nuevo sin sin_subida", "plazo_extendido", { datos: { pago_id: "p1", vence_en: VENCE, plazo_nuevo: true } }],
+    [
+      "plazo_extendido de contra entrega",
+      "plazo_extendido",
+      { pedido: { ...base.pedido!, metodo_pago: "contra_entrega" }, datos: { vence_en: VENCE } },
+    ],
+    ["plazo_extendido normal", "plazo_extendido", { datos: { vence_en: VENCE } }],
+    ["cancelado_plazo de contra entrega sin tardío", "cancelado_plazo", { pedido: contraEntrega, datos: {} }],
+    ["cancelado_plazo con intentos", "cancelado_plazo", { pedido: cancelado, datos: { tardio_hasta: TARDIO, rondas_rechazadas: 2 } }],
+    ["cancelado_plazo sin tardío", "cancelado_plazo", { pedido: cancelado, datos: { rondas_rechazadas: 3, sin_intentos: true } }],
+    [
+      "cancelado_plazo sin intentos pero con lo recibido (lo primero es elegir en «Mi pedido»)",
+      "cancelado_plazo",
+      {
+        pedido: cancelado,
+        compensaciones: [incompleta],
+        datos: { tardio_hasta: TARDIO, sin_intentos: true, compensacion_id: "k1", recibido: 350 },
+      },
+    ],
+    [
+      "pedido_recibido de contra entrega",
+      "pedido_recibido",
+      {
+        pedido: { ...base.pedido!, metodo_pago: "contra_entrega", punto_entrega: "Zócalo de Acapulco", es_mixto: false },
+        pago: { ...base.pago!, tipo: "contra_entrega", monto: 300, vence_en: VENCE },
+        renglones: [base.renglones[0]],
+        preventa: null,
+      },
+    ],
+  ])("no lo lleva: %s", (_, tipo, cambios) => {
+    expect(boton(tipo, cambios)).toBeUndefined();
+  });
+
+  it("ningún otro tipo de aviso lo lleva", () => {
+    const CON_BOTON = new Set(["recordatorio_pago", "comprobante_rechazado", "plazo_extendido", "cancelado_plazo", "te_contestamos"]);
+    const conBoton: string[] = [];
+    for (const tipo of TIPOS_AVISO.filter((t) => !CON_BOTON.has(t))) {
+      try {
+        if (PLANTILLAS[tipo](renderCompleto({ tipo }), SITIO).botonChat !== undefined) conBoton.push(tipo);
+      } catch (e) {
+        // Los que piden datos propios que el render común no trae (como en la prueba de MAPA).
+        if (!(e instanceof PlantillaIncompleta)) throw e;
+      }
+    }
+    expect(conBoton).toEqual([]);
+  });
+
+  it("en el correo, el botón dice «Escribir un mensaje» y abre #mensajes del enlace privado", () => {
+    const r = renderCompleto({ tipo: "recordatorio_pago", datos: { pago_id: "p1", sin_subida: true } });
+    const enlace = `${SITIO}/p/skp_tokenDePrueba`;
+    const { texto } = componer(PLANTILLAS.recordatorio_pago(r, SITIO), r, { enlace, sitio: SITIO, paraTienda: false });
+    expect(texto).toContain(`Escribir un mensaje: ${enlace}#mensajes`);
+    expect(texto).not.toContain("Ver mi pedido");
+  });
+});
+
+// P5·T3 (diseño 13.3; decidido el 2026-12-29): sin la fecha, «antes de la fecha que ves en «Mi pedido»»,
+// nunca «antes del la fecha…» (como `antesDel` de preventa.ts). Con la fecha, «antes del {fecha}» no cambia.
+describe("sin la fecha: «antes de la fecha que ves en «Mi pedido»» (P5·T3)", () => {
+  const sinFecha = { ...base.pago!, vence_en: null };
+
+  it("tercer rechazo (recordatorio_pago con sin_subida) sin vence_en", () => {
+    const { texto } = correo("recordatorio_pago", { pago: sinFecha, datos: { pago_id: "p1", sin_subida: true } });
+    expect(texto).toContain(
+      "Ya no puedes subir comprobantes desde el sitio. Escríbenos un mensaje antes de la fecha que ves en «Mi pedido»; si nos escribes a tiempo, tu pedido no se cancela hasta que lo resolvamos contigo.",
+    );
+    expect(texto).not.toContain("antes del la fecha");
+  });
+
+  it("plazo_extendido con plazo nuevo y sin_subida, sin vence_en", () => {
+    const { texto } = correo("plazo_extendido", {
+      pago: sinFecha,
+      datos: { pago_id: "p1", plazo_nuevo: true, sin_subida: true },
+    });
+    expect(texto).toContain(
+      "Ya no puedes subir comprobantes desde el sitio: escríbenos un mensaje con una captura de tu comprobante antes de la fecha que ves en «Mi pedido».",
+    );
+    expect(texto).not.toContain("antes del la fecha");
+  });
+
+  // Pedido de `base` en «pendiente_pago» (no cancelado), sin `tardio`, sin `preventa_caida`, sin `sin_subida`
+  // y con intentos: la rama de «Sube otro» y la de `subeElResto`, no la tardía.
+  it("comprobante_rechazado sin vence y sin faltante: «Sube otro antes de la fecha que ves en «Mi pedido».»", () => {
+    const { texto } = correo("comprobante_rechazado", {
+      pago: sinFecha,
+      datos: { pago_id: "p1", motivo: MOTIVO, intentos_restantes: 2 },
+    });
+    expect(texto).toContain("Sube otro antes de la fecha que ves en «Mi pedido».");
+    expect(texto).not.toContain("antes del la fecha");
+  });
+
+  it("comprobante_rechazado sin vence y con faltante: «Sube el comprobante del resto antes de la fecha que ves en «Mi pedido».»", () => {
+    const { texto } = correo("comprobante_rechazado", {
+      pago: sinFecha,
+      datos: { pago_id: "p1", motivo: MOTIVO, intentos_restantes: 3, faltante: 100 },
+    });
+    expect(texto).toContain("Sube el comprobante del resto antes de la fecha que ves en «Mi pedido».");
+    expect(texto).not.toContain("antes del la fecha");
   });
 });

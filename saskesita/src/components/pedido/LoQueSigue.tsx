@@ -1,6 +1,7 @@
 import { BotonPagarMP } from "@/app/(tienda)/pedido/[numero]/_componentes/boton-pagar-mp";
 import BotonRastreo from "@/components/tienda/BotonRastreo";
 import { AvisoSimplificado } from "@/components/legal/AvisoSimplificado";
+import { hrefConBorrador } from "@/lib/chat/reglas";
 import { enlaceWhatsApp } from "@/lib/contacto";
 import { pesos } from "@/lib/formato";
 import { ENVIOS_DEL_CAMBIO } from "@/lib/legales/textos-checkout";
@@ -40,6 +41,29 @@ export interface ContextoMiPedido {
   haySesion: boolean;
   /** Casilla de consentimiento expreso de la CLABE (bandera legal; false por omisión). */
   consentimientoClabe?: boolean;
+  /** Con la tienda encendida y el chat leído: a dónde escribir un mensaje. Nulo: WhatsApp, como hoy (diseño 13.2). */
+  chat?: { href: string } | null;
+}
+
+/** Diseño 13.2: con el chat, el paso del pago no aceptado invita a escribir un mensaje; sin él, `TEXTO_PASO`, como hoy. */
+const PAGO_NO_ACEPTADO_CON_CHAT = "No pudimos aceptar tu pago. Escríbenos un mensaje y lo resolvemos contigo.";
+
+/**
+ * Diseño 13.2: «Escribir un mensaje» a la conversación de este pedido, en la misma pestaña. Sin el chat (tienda
+ * apagada o la lectura falló), «Escribir por WhatsApp» como hoy; sin un WhatsApp real, nada.
+ */
+function EnlaceEscribir({ chat, wa }: { chat: ContextoMiPedido["chat"]; wa: string | null }) {
+  if (chat)
+    return (
+      <a href={chat.href} className="underline">
+        Escribir un mensaje
+      </a>
+    );
+  return wa ? (
+    <a href={wa} target="_blank" rel="noopener noreferrer" className="underline">
+      Escribir por WhatsApp
+    </a>
+  ) : null;
 }
 
 const TEXTO_PASO: Record<PasoMiPedido, string> = {
@@ -198,12 +222,9 @@ function ApartadoVencido({ mi, ctx }: { mi: MiPedido; ctx: ContextoMiPedido }) {
       </p>
       {aTiempo ? (
         <p className={`${TEXTO} mt-2`}>
-          {`Si se te pasó, escríbenos por WhatsApp antes del ${fechaHoraCentro(hasta)}: si las piezas siguen disponibles, coordinamos la entrega.`}{" "}
-          {wa ? (
-            <a href={wa} target="_blank" rel="noopener noreferrer" className="underline">
-              Escribir por WhatsApp
-            </a>
-          ) : null}
+          {/* Diseño 13.3, fila 6: con el chat, la frase de su correo `cancelado_plazo`, letra por letra. */}
+          {`Si se te pasó, escríbenos ${ctx.chat ? "un mensaje" : "por WhatsApp"} antes del ${fechaHoraCentro(hasta)}: si las piezas siguen disponibles, coordinamos la entrega.`}{" "}
+          <EnlaceEscribir chat={ctx.chat} wa={wa} />
         </p>
       ) : null}
     </div>
@@ -289,11 +310,7 @@ function PreventaVencida({
       {sinPena || aTiempo ? null : (
         <p className={`${TEXTO} mt-2`}>
           {`Si no pudiste pagar o cancelar por una falla nuestra (por ejemplo, el sitio no te dejó subir tu comprobante o no te llegaron nuestros avisos), escríbenos: no aplicamos la pena y te damos un plazo nuevo (cláusula 6.9). Si ya habías transferido tu saldo ${antes} y no subiste el comprobante, escríbenos con él y lo revisamos.`}{" "}
-          {wa ? (
-            <a href={wa} target="_blank" rel="noopener noreferrer" className="underline">
-              Escribir por WhatsApp
-            </a>
-          ) : null}
+          <EnlaceEscribir chat={ctx.chat} wa={wa} />
         </p>
       )}
     </div>
@@ -401,18 +418,21 @@ function BloquePago({ mi, pago, ctx }: { mi: MiPedido; pago: PagoMiPedido; ctx: 
   // Pago inicial abierto sin intentos y ya vencido: la tienda espera antes de cancelar (0047, D2 y D3).
   // La marca «Me escribió a tiempo» solo protege el pago inicial (D3); el saldo vencido sigue su gracia.
   const escribirVencido = vencido && (pago.concepto === "completo" || pago.concepto === "anticipo");
+  // Diseño 13.2 y 13.3 (filas 4 y 1): con el chat, la frase de su correo, letra por letra; sin él, WhatsApp como hoy.
+  const porDonde = ctx.chat ? "un mensaje" : "por WhatsApp";
+  const conQue = ctx.chat ? "una captura de tu comprobante" : "tu comprobante";
   const sinSubida =
     mi.estado === "cancelado"
-      ? `Si ya nos habías transferido, escríbenos por WhatsApp${hasta ? ` antes del ${fechaHoraCentro(hasta)}` : ""} con tu comprobante: ${queSigue}`
+      ? `Si ya nos habías transferido, escríbenos ${porDonde}${hasta ? ` antes del ${fechaHoraCentro(hasta)}` : ""} con ${conQue}: ${queSigue}`
       : escribirVencido && pago.vence_en
         ? `Tu plazo para escribirnos venció el ${fechaHoraCentro(pago.vence_en)}. Si nos escribiste antes, tu pedido no se cancela hasta que lo resolvamos contigo.`
         : finGraciaSaldo
           ? // B5 T12 (2): al saldo no lo protege la marca (D3): lo que la tienda sí hace (T&C 6.9).
             saldoSinSubida(fechaHoraCentro(finGraciaSaldo), mi.regla_no_liquidada)
           : vencido
-            ? "Ya no puedes subir comprobantes desde el sitio. Escríbenos por WhatsApp."
+            ? `Ya no puedes subir comprobantes desde el sitio. Escríbenos ${porDonde}.`
             : // Borrador legal §4.6, «Tercer rechazo» (T&C 4.5).
-              `Ya no puedes subir comprobantes desde el sitio. Escríbenos por WhatsApp${hasta ? ` antes del ${fechaHoraCentro(hasta)}` : ""}; si nos escribes a tiempo, tu pedido no se cancela hasta que lo resolvamos contigo.`;
+              `Ya no puedes subir comprobantes desde el sitio. Escríbenos ${porDonde}${hasta ? ` antes del ${fechaHoraCentro(hasta)}` : ""}; si nos escribes a tiempo, tu pedido no se cancela hasta que lo resolvamos contigo.`;
   const avisoWa = enlaceWhatsApp(ctx.whatsapp, `Hola, ya subí mi comprobante del pedido ${mi.numero}.`);
   // B7-quater T1 ([2]; D-d): el saldo de una preventa caída que adjuntó la tienda ya no se debe. Dice lo
   // mismo que su correo (comprobante_recibido): ni «tu pedido ya no vence» ni que avise que lo subió.
@@ -430,7 +450,15 @@ function BloquePago({ mi, pago, ctx }: { mi: MiPedido; pago: PagoMiPedido; ctx: 
             En revisión desde el {fechaHoraCentro(pago.ronda[0].subido_en)} · tu pedido ya no vence
             {mi.contacto.horario ? ` · revisamos ${mi.contacto.horario}` : ""}.
           </p>
-          {avisoWa ? (
+          {ctx.chat ? (
+            // Diseño 7.5 y 13.1 (fila 18): la caja empieza con «Ya subí mi comprobante.» (`BORRADORES.comprobante`).
+            <a
+              href={hrefConBorrador(ctx.chat.href, "comprobante")}
+              className="mt-3 inline-block rounded-full border border-rosa-vivo px-5 py-2 text-[13px] font-semibold text-rosa-vivo hover:bg-rosa-suave"
+            >
+              Avísale a la tienda con un mensaje
+            </a>
+          ) : avisoWa ? (
             <a
               href={avisoWa}
               target="_blank"
@@ -471,7 +499,7 @@ function BloquePago({ mi, pago, ctx }: { mi: MiPedido; pago: PagoMiPedido; ctx: 
           {mi.datos_bancarios ? (
             <DatosBancarios d={mi.datos_bancarios} monto={porPagar} concepto={mi.numero} />
           ) : (
-            <p className={TEXTO}>Pídenos los datos bancarios por WhatsApp para completar tu pago.</p>
+            <p className={TEXTO}>{`Pídenos los datos bancarios ${ctx.chat ? "con un mensaje" : "por WhatsApp"} para completar tu pago.`}</p>
           )}
           {ctx.activo ? (
             <p className="text-[12.5px] text-gris">
@@ -509,11 +537,7 @@ function BloquePago({ mi, pago, ctx }: { mi: MiPedido; pago: PagoMiPedido; ctx: 
       {limite ? (
         <p className={TEXTO}>
           {sinSubida}{" "}
-          {ayudaWa && !escribirVencido ? (
-            <a href={ayudaWa} target="_blank" rel="noopener noreferrer" className="underline">
-              Escribir por WhatsApp
-            </a>
-          ) : null}
+          {!escribirVencido ? <EnlaceEscribir chat={ctx.chat} wa={ayudaWa} /> : null}
         </p>
       ) : null}
     </div>
@@ -536,7 +560,9 @@ export function LoQueSigue({ mi, ctx }: { mi: MiPedido; ctx: ContextoMiPedido })
           ? `Tu plazo venció; liquida o cancela antes del ${fechaHoraCentro(finGracia)}${
               mi.regla_no_liquidada === "retener" ? ", o pierdes tu anticipo" : ""
             }.`
-          : TEXTO_PASO[mi.paso]}
+          : mi.paso === "pago_no_aceptado" && ctx.chat
+            ? PAGO_NO_ACEPTADO_CON_CHAT
+            : TEXTO_PASO[mi.paso]}
       </p>
       {mi.compensaciones.map((c) => {
         const texto = devueltoYa(c);
@@ -602,6 +628,7 @@ export function LoQueSigue({ mi, ctx }: { mi: MiPedido; ctx: ContextoMiPedido })
         porSesion={mi.por_sesion}
         activo={ctx.activo}
         whatsapp={ctx.whatsapp}
+        chat={ctx.chat}
         // B4 T9: una bonificación por elegir no es el dinero de la devolución.
         porElegir={mi.compensaciones.some((c) => c.estado === "esperando_eleccion" && c.causa !== "bonificacion")}
         // B7-bis T1 (3): «Tu devolución» dice si su dinero ya va como saldo a favor o ya se transfirió.

@@ -16,6 +16,21 @@ vi.mock("@/lib/datos/acciones-mi-pedido", () => ({
 }));
 vi.mock("@/lib/supabase/client", () => ({ createClient: vi.fn() }));
 vi.mock("@/lib/datos/acciones-pedido", () => ({ iniciarPagoMercadoPagoAction: vi.fn() }));
+vi.mock("@/lib/datos/acciones-chat", () => ({
+  leerMensajesAction: vi.fn(),
+  enviarMensajeAction: vi.fn(),
+  prepararFotoAction: vi.fn(),
+  confirmarFotoAction: vi.fn(),
+  marcarLeidaAction: vi.fn(),
+}));
+// P4·T4: canal.ts también importa las acciones del panel, que traen server-only (no instalado en Vitest).
+vi.mock("@/lib/datos/acciones-chat-panel", () => ({
+  leerConversacionPanelAction: vi.fn(),
+  enviarMensajePanelAction: vi.fn(),
+  marcarLeidaPanelAction: vi.fn(),
+  prepararFotoPanelAction: vi.fn(),
+  confirmarFotoPanelAction: vi.fn(),
+}));
 
 import { VistaMiPedido } from "@/components/pedido/VistaMiPedido";
 import type { ConfigCheckout } from "@/lib/datos/config-publica";

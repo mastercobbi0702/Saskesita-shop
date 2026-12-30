@@ -13,7 +13,7 @@
  * - `flujosDeLaBase`: lo que de verdad pasó en el mes, contado en la base (no en las llamadas).
  */
 import { codigoDe } from "./compensaciones";
-import { violacionesInvariantes } from "./invariantes";
+import { violacionesChat, violacionesInvariantes } from "./invariantes";
 import { consultaPg, reservasCuadran } from "./pedido-confiable";
 import { entregarAvisosSaldo } from "./preventas-bd";
 
@@ -461,6 +461,8 @@ export async function balanceDinero(patron: string): Promise<Balance> {
  *  - `_bolsa(p)` sin términos negativos en cada pedido;
  *  - el dinero de cada pedido (`reglasDelDinero`);
  *  - ninguna fila nueva en `procesos_incidencias` de lo de esta corrida (o sin pedido).
+ *  - C1 a C6 del chat (diseño 15.3; supabase/snippets/invariantes_chat.sql) en las conversaciones de
+ *    la corrida: las de una clienta o de un pedido con `email like patron` (D38).
  */
 export async function invariantesDelDia(o: {
   patron: string;
@@ -579,6 +581,22 @@ export async function invariantesDelDia(o: {
     [o.desde, o.patron],
   )) {
     rotas.push(`incidencia de ${i.proceso}${i.numero ? ` en ${i.numero}` : ""}: ${i.error ?? "(sin detalle)"}`);
+  }
+  // Chat (0053; diseño 15.3 y D38): C1 a C6 solo de las conversaciones de la corrida. `clave` es el id
+  // de la conversación; la base local trae las de otras suites.
+  const conversaciones = new Set(
+    (
+      await consultaPg<{ id: string }>(
+        `select v.id::text as id
+           from public.conversaciones v
+          where v.cliente_id in (select c.id from public.clientes c where c.email like $1)
+             or v.pedido_id in (select p.id from public.pedidos p where p.email like $1)`,
+        [o.patron],
+      )
+    ).map((v) => v.id),
+  );
+  for (const v of await violacionesChat()) {
+    if (conversaciones.has(v.clave)) rotas.push(`${v.invariante} ${v.clave}: ${v.detalle}`);
   }
   return rotas;
 }

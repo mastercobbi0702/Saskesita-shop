@@ -8,6 +8,7 @@
  * devoluciones o reclamaciones. Antes de medir se comprueba que esas colas sí
  * se llenaron: si no, el tiempo no demostraría nada. Se mide la mediana de 7
  * llamadas tras calentar. Se SALTA sin Supabase local.
+ * 0053 (chat): también 200 conversaciones sin contestar (la cola mensajes_sin_contestar).
  *
  * B7-quater T2: con la Mac cargada por otros programas una mediana llegó a 159 ms (lo normal son
  * ~20–25 ms). El tiempo es el de la base (`Execution Time` de EXPLAIN ANALYZE, sin el viaje ni el
@@ -109,6 +110,15 @@ describe.skipIf(!HAY_DB)("tareas_hoy() · rendimiento (fase 6)", () => {
           where rn <= 60`,
         [MARCA],
       );
+      // 0053: 200 conversaciones sin contestar, una por pedido, con su espera escalonada.
+      await c.query(
+        `insert into public.conversaciones (pedido_id, esperando_desde, ultimo_mensaje_en, ultimo_autor)
+         select x.id, now() - make_interval(hours => x.rn::int), now(), 'clienta'
+           from (select id, row_number() over (order by numero) as rn
+                   from public.pedidos where numero like $1 || '-perf-%') x
+          where x.rn <= 200`,
+        [MARCA],
+      );
       await c.query("set local session_replication_role = origin");
 
       await comoUsuario(c, jefa.userId);
@@ -122,6 +132,7 @@ describe.skipIf(!HAY_DB)("tareas_hoy() · rendimiento (fase 6)", () => {
       expect(cuantos("devoluciones"), "devoluciones").toBeGreaterThanOrEqual(30);
       expect(cuantos("reclamaciones"), "reclamaciones").toBeGreaterThanOrEqual(30);
       expect(cuantos("cancelaciones_clienta"), "cancelaciones").toBeGreaterThanOrEqual(100);
+      expect(cuantos("mensajes_sin_contestar"), "mensajes sin contestar").toBeGreaterThanOrEqual(200);
       await c.query("select public.tareas_hoy()"); // calentar
       const porRonda: number[] = [];
       for (let ronda = 0; ronda < 3 && !(Math.min(...porRonda) <= 150); ronda++) {

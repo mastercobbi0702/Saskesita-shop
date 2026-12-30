@@ -354,7 +354,7 @@ test.describe("E2E · Acceso del personal", () => {
       await entrarPorPantalla(pg, aux.email, aux.password);
       await expect(pg).toHaveURL(`${origen}/panel`);
       expect(await menuDelPanel(pg)).toEqual(
-        ["Hoy", "Comprobantes", "Pedidos", "Envíos", "Preventas"].sort(),
+        ["Hoy", "Comprobantes", "Pedidos", "Mensajes", "Envíos", "Preventas"].sort(),
       );
 
       // 2. Catálogo, clientas, configuración y reembolsos no son suyos.

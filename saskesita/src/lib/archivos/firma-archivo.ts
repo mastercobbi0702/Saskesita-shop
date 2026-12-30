@@ -42,3 +42,10 @@ export function firmaCoincide(b: Uint8Array, mime: MimeComprobante): boolean {
       return iguales(0, ascii("RIFF")) && iguales(8, ascii("WEBP"));
   }
 }
+
+/** Lo que acepta una foto del chat: las imágenes del comprobante, sin PDF (diseño 8). */
+export type MimeFotoChat = Exclude<MimeComprobante, "application/pdf">;
+
+export function esMimeFotoChat(m: string): m is MimeFotoChat {
+  return m !== "application/pdf" && esMimeComprobante(m);
+}

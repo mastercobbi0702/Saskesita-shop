@@ -2,9 +2,11 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AdjuntarComprobante } from "@/app/panel/validacion-pagos/_componentes/adjuntar-comprobante";
 import { requiereRol } from "@/lib/auth/roles";
+import { mensajesDePedidoPanel, mensajesParaConstancia } from "@/lib/chat/leer";
 import { etiquetaConcepto, fechaHoraPanel } from "@/lib/comprobantes/revision";
 import { obtenerPedido } from "@/lib/datos/admin";
 import { preventaCaida } from "@/lib/datos/comprobantes-admin";
+import { obtenerConfigCheckout } from "@/lib/datos/config-publica";
 import {
   cargarExtrasPedido,
   casoPlazoNuevo,
@@ -36,6 +38,7 @@ import { CancelarPedido } from "./_componentes/cancelar-pedido";
 import { CorregirEnvio } from "./_componentes/corregir-envio";
 import { EnlaceYCorreo } from "./_componentes/enlace-y-correo";
 import { HistorialPedido } from "./_componentes/historial-pedido";
+import { MensajesPedido } from "./_componentes/mensajes-pedido";
 import { PanelAccionesPedido } from "./_componentes/panel-acciones-pedido";
 import { PaquetePorVolver } from "./_componentes/paquete-por-volver";
 import { PlazoNuevoPreventa } from "./_componentes/plazo-nuevo-preventa";
@@ -125,9 +128,12 @@ export default async function PaginaPedidoDetalle({
   // pedido_accesos no tiene SELECT para authenticated (3a): service role DESPUÉS de requiereRol, solo agregados.
   // El respaldo de la regla del vencimiento mira compensaciones, que la auxiliar no lee (revisión de B7-ter T1).
   const servidor = crearClienteAdmin();
-  const [extras, accesos] = await Promise.all([
+  const [extras, accesos, mensajesPedido, config, paraConstancia] = await Promise.all([
     cargarExtrasPedido(supabase, pedido.id, pedido.pagos.map((p) => p.id), servidor),
     resumirAccesos(servidor, pedido.id),
+    mensajesDePedidoPanel(pedido.id),
+    obtenerConfigCheckout(),
+    mensajesParaConstancia(pedido.id),
   ]);
 
   const numero = pedido.numero.replace(/^#+/, "");
@@ -346,6 +352,7 @@ export default async function PaginaPedidoDetalle({
                 entregadaEn: pedido.existencia_entregada_en,
               }}
               paqueteria={pedido.paqueteria as Paqueteria | null}
+              paraConstancia={paraConstancia}
             />
           ) : null}
 
@@ -509,6 +516,8 @@ export default async function PaginaPedidoDetalle({
             />
           </section>
 
+          <MensajesPedido datos={mensajesPedido} pedidoId={pedido.id} encendida={config.pedidoConfiableActivo} />
+
           <section className={SECCION}>
             <h2 className={TITULO}>Acciones</h2>
             <PanelAccionesPedido
@@ -562,6 +571,7 @@ export default async function PaginaPedidoDetalle({
                 saldoYaLlego={saldoConRonda ? recibidoSinRegistrar([saldoConRonda], extras?.comprobantes ?? []) : 0}
                 paqueteDeLaPreventa={enCamino && existenciaViva}
                 envioCosto={Number(pedido.envio_costo)}
+                paraConstancia={paraConstancia}
               />
             </section>
           ) : null}

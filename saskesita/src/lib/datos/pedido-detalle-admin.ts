@@ -247,7 +247,12 @@ const CAUSA_CANCELACION_PANEL: Record<string, string> = {
   paquete_regreso: "el paquete regresó y la clienta eligió cancelar",
 };
 
-const MEDIO_CONSTANCIA: Record<string, string> = { whatsapp: "WhatsApp", correo: "correo" };
+// P6 (diseño 17.6): la constancia por mensaje guarda el medio «chat».
+const MEDIO_CONSTANCIA: Record<string, string> = {
+  whatsapp: "WhatsApp",
+  correo: "correo",
+  chat: "mensaje en la tienda web",
+};
 /** En qué momento se canceló solo la preventa (cancelar_solo_preventa_panel, B5-bis T14). */
 const MOMENTO_SOLO_PREVENTA: Record<string, string> = {
   comprobante_en_revision: "con el comprobante del saldo en revisión: se registró lo que llegó",
@@ -525,6 +530,20 @@ export function resumenBitacora(e: EntradaBitacora): string {
       c ? `Lo eligió por ${MEDIO_CONSTANCIA[c.medio ?? ""] ?? c.medio} el ${c.fecha}: «${c.nota}»` : null,
       recibido > 0
         ? `Ya había transferido ${pesos(recibido)} de un pago incompleto (se le ofreció devolverlo en la tienda web)`
+        : null,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  }
+  // P6 (0054, diseño 17.5): «La clienta canceló» deja su fila con el medio y la nota; antes se perdían.
+  if (e.accion === "CANCELAR_POR_CLIENTA") {
+    const d = e.datos_despues ?? {};
+    const c = d.constancia as { medio?: string; fecha?: string; nota?: string } | undefined;
+    const renglones = Array.isArray(d.renglones) ? d.renglones.length : 0;
+    return [
+      renglones > 0 ? `La clienta canceló solo lo de preventa (${renglones} renglón(es))` : "La clienta canceló",
+      c?.fecha
+        ? `Avisó por ${MEDIO_CONSTANCIA[c.medio ?? ""] ?? c.medio} el ${fechaHoraPanel(c.fecha)}: «${c.nota}»`
         : null,
     ]
       .filter(Boolean)
