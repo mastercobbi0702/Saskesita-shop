@@ -3674,11 +3674,23 @@ La cadena deja la tienda apagada. Esto va después, en este orden. Claude pasa e
 
 9. **El merge del #107 (`feat/fase8-extras`):** antes, activar Speed Insights en Vercel y las otras dos compuertas de la fase 8 (el aviso de cron-job.org y el Aviso de privacidad con la medición de visitas); después, `bash fusionar-cadena.sh 107`, que las pide con LISTO. Va antes del encendido: la tienda se enciende con la fase 8 ya publicada.
 10. **`0036_programar_avisos.sql`** (Vault): ya quedó hecho en la Etapa A (marca `0036-avisos-verificada`). Solo se repite, como dice el runbook de la 0036, si cambian los secretos de Vault.
-11. **`bash aplicar-0036.sh encender`.**
+11. **El chat (§0053 y §0054), antes de encender:**
+   - `bash chat.sh` terminada: las marcas `0053-verificada`, `0054-verificada` y `chat-publicada` (la cadena aplica la 0053 y la 0054 con la tienda apagada y después fusiona el PR de `feat/chat`).
+   - `avisos-saskesita` activa: la previa e de §0053 la muestra. Si no sale activa, detente y avísale a Claude.
+   - El Aviso de privacidad publicado con «mensajes con la tienda» (12 meses por mensaje y, si se activan, hasta 90 días en las copias de seguridad), y el aviso simplificado `mensajes` revisado por el abogado.
+   - Los textos nuevos de «Mi pedido», de los correos (13.3 del diseño del chat, filas 1 a 9) y de las constancias por mensaje, revisados por el abogado y publicados (§0053 y §0054, «Textos nuevos para el abogado»).
+   - Las filas 10 y 11 de 13.3 (la bonificación), con la versión del abogado, en un PR aparte que cambia juntos `saskesita/src/lib/avisos/plantillas/componer.ts:331-334`, `saskesita/src/lib/avisos/plantillas/dinero.ts:99-102`, `saskesita/src/lib/legales/politica-fase3.ts:76` y los Términos y Condiciones publicados. Mientras, esos dos correos siguen con «Ver mi pedido», sin `botonChat`.
+   - Dos arreglos aparte, después del PR del chat y antes de encender (diseño del chat, sección 19): la cuota en MB de los comprobantes, que hoy solo suma lo registrado, y una forma de borrar desde el panel la cuenta que una clienta pide cancelar (con ella se va su conversación).
+12. **`bash aplicar-0036.sh encender`.**
    - Exige las seis verificadas, de `0045-verificada` a `0050-verificada`, y `antes-de-encender-publicada`.
    - Además de las de la 0036, tiene estas compuertas: `productos_sin_pais`, `aviso_privacidad`, `contacto_proveedor` y `festivos`.
    - Sus copias de `0036_activar.sql` y de `invariantes_pedido_confiable.sql` (la versión de la 0048) se volvieron a fijar en B7 T10, con su sha256 en `HUELLAS` y en `ORIGEN.txt`.
-12. **Cuando el repositorio vuelva a ser privado y funcione el respaldo con datos (#83):** publicar el aviso con la línea de las copias de seguridad (§0050, D10).
+13. **Humo del chat en producción (con la tienda ya encendida):** con una cuenta de prueba de la dueña y un iPhone real:
+   - escribir como invitada, desde el enlace de un pedido de prueba, y con la cuenta;
+   - mandar solo una foto del carrete (el iPhone la guarda en HEIC: la tienda web la manda como JPEG; si dice que no puede, avísale a Claude);
+   - responder desde el panel y ver la respuesta en el iPhone sin recargar;
+   - en un pedido de prueba con un mensaje, ver que «Cancelar» ofrece «Por mensaje en la tienda web» con ese mensaje, **sin registrar nada**.
+14. **Cuando el repositorio vuelva a ser privado y funcione el respaldo con datos (#83):** publicar el aviso con la línea de las copias de seguridad (§0050, D10).
 
 ---
 

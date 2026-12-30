@@ -288,3 +288,43 @@ describe.skipIf(!CON_REVERSA)("Runbook §0053 · tras la reversa (transacción q
     });
   }, 120_000);
 });
+
+describe("Runbook · la Etapa B con el chat (diseño 16.12 y sección 19)", () => {
+  const etapaB = seccion("## Etapa B · lo que falta para encender");
+  const plano = etapaB.replace(/\s+/g, " ");
+
+  it("la Etapa B suma el chat antes de encender y el humo con un iPhone real después", () => {
+    for (const t of [
+      "**El chat (§0053 y §0054), antes de encender:**",
+      "`bash chat.sh` terminada: las marcas `0053-verificada`, `0054-verificada` y `chat-publicada`",
+      "`avisos-saskesita` activa: la previa e de §0053 la muestra",
+      "El Aviso de privacidad publicado con «mensajes con la tienda» (12 meses por mensaje y, si se activan, hasta 90 días en las copias de seguridad)",
+      "el aviso simplificado `mensajes` revisado por el abogado",
+      "Los textos nuevos de «Mi pedido», de los correos (13.3 del diseño del chat, filas 1 a 9) y de las constancias por mensaje, revisados por el abogado y publicados",
+      "Las filas 10 y 11 de 13.3 (la bonificación), con la versión del abogado, en un PR aparte que cambia juntos",
+      "`saskesita/src/lib/avisos/plantillas/componer.ts:331-334`",
+      "`saskesita/src/lib/avisos/plantillas/dinero.ts:99-102`",
+      "`saskesita/src/lib/legales/politica-fase3.ts:76`",
+      "esos dos correos siguen con «Ver mi pedido», sin `botonChat`",
+      "Dos arreglos aparte, después del PR del chat y antes de encender",
+      "la cuota en MB de los comprobantes",
+      "borrar desde el panel la cuenta que una clienta pide cancelar",
+      "**Humo del chat en producción (con la tienda ya encendida):**",
+      "una cuenta de prueba de la dueña y un iPhone real",
+      "escribir como invitada, desde el enlace de un pedido de prueba, y con la cuenta",
+      "mandar solo una foto del carrete",
+      "responder desde el panel",
+      "«Cancelar» ofrece «Por mensaje en la tienda web» con ese mensaje, **sin registrar nada**",
+    ]) {
+      expect(plano, t).toContain(t);
+    }
+    const chat = etapaB.indexOf("11. **El chat (§0053 y §0054), antes de encender:**");
+    const encender = etapaB.indexOf("12. **`bash aplicar-0036.sh encender`.**");
+    const humo = etapaB.indexOf("13. **Humo del chat en producción (con la tienda ya encendida):**");
+    const privado = etapaB.indexOf("14. **Cuando el repositorio vuelva a ser privado");
+    expect(chat).toBeGreaterThan(etapaB.indexOf("10. **`0036_programar_avisos.sql`**"));
+    expect(encender).toBeGreaterThan(chat);
+    expect(humo).toBeGreaterThan(encender);
+    expect(privado).toBeGreaterThan(humo);
+  });
+});
