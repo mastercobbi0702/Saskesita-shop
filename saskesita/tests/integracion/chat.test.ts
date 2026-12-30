@@ -250,9 +250,10 @@ describe.skipIf(!HAY_DB)("0053 · internas: rondas, leído, texto, fotos, límit
         tienda_sin_leer_desde: null,
         clienta_sin_leer_desde: t0,
       });
-      await registrar(c, { conv, autor: "tienda", texto: "¿Te ayudo con algo más?", visto: m3 });
+      const m4 = idDe(await registrar(c, { conv, autor: "tienda", texto: "¿Te ayudo con algo más?", visto: m3 }));
 
-      // La clienta escribe habiendo visto solo m3: m4 sigue sin leer; la tienda ya había leído todo: ronda nueva.
+      // La clienta escribe habiendo visto solo m3: m4 sigue sin leer y lleva su aviso (el de m3 ya no se cumple;
+      // revisión de la rama, A1); la tienda ya había leído todo: ronda nueva.
       const m5 = idDe(await registrar(c, { conv, autor: "clienta", texto: "Gracias", visto: m3 }));
       expect(await conversacion(conv, c)).toMatchObject({
         clienta_leyo_hasta: m3,
@@ -273,6 +274,7 @@ describe.skipIf(!HAY_DB)("0053 · internas: rondas, leído, texto, fotos, límit
         ["tienda_mensaje_nuevo", "tienda", `chat:tienda:${m1}`, null, null],
         ["te_contestamos", "clienta", `chat:clienta:${m3}`, null, null],
         ["tienda_mensaje_nuevo", "tienda", `chat:tienda:${m5}`, null, null],
+        ["te_contestamos", "clienta", `chat:clienta:${m4}`, null, null],
       ]);
       expect(avisos[0].datos).toEqual({ conversacion_id: conv, mensaje_id: m1 });
       const {

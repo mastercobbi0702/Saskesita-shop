@@ -9,8 +9,8 @@
 import type { Client } from "pg";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { fijarActivo, fijarConfig, insertarAviso, sembrarPedido } from "../helpers/avisos-sql";
-import { fijarMarcas, sembrarConversacion, sembrarFoto } from "../helpers/chat";
-import { crearAdmin } from "../helpers/clientes";
+import { accesoChat, fijarMarcas, rpcEn, sembrarConversacion, sembrarFoto, sembrarMensaje } from "../helpers/chat";
+import { crearAdmin, crearUsuario, type UsuarioPrueba } from "../helpers/clientes";
 import { credencialesPresentes, MARCA } from "../helpers/entorno";
 import { enTransaccion } from "../helpers/pedido-confiable";
 import { limpiarTodo } from "../helpers/siembra";
@@ -99,16 +99,20 @@ interface AvisoChat {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Render = Record<string, any>;
 
-/** Un mensaje por la interna: mueve las marcas y encola los avisos como en la tienda web. */
+/**
+ * Un mensaje por la interna: mueve las marcas y encola los avisos como en la tienda web. `visto` es el
+ * `p_visto_hasta` de quien manda (lo último que tenía a la vista); nulo, no mueve su marca.
+ */
 async function escribir(
   c: Client,
   conv: string,
   autor: "clienta" | "tienda",
   pedidoId: string | null = null,
+  visto: number | null = null,
 ): Promise<number> {
   const { rows } = await c.query<{ r: { ok: boolean; mensaje_id?: number; error?: string } }>(
-    `select public._chat_registrar_mensaje($1, $2, null, null, $3, $4, '{}'::uuid[], null) as r`,
-    [conv, autor, pedidoId, SECRETO],
+    `select public._chat_registrar_mensaje($1, $2, null, null, $3, $4, '{}'::uuid[], $5) as r`,
+    [conv, autor, pedidoId, SECRETO, visto],
   );
   if (!rows[0].r.ok) throw new Error(`_chat_registrar_mensaje: ${rows[0].r.error}`);
   return Number(rows[0].r.mensaje_id);
@@ -137,6 +141,21 @@ const render = async (c: Client, id: string): Promise<Render | null> =>
   (await c.query<{ r: Render | null }>("select public._render_aviso(a) as r from public.avisos a where a.id = $1", [id]))
     .rows[0].r;
 
+/** La tienda lee hasta `hasta` como el panel: `marcar_leida_panel` con la sesión de `quien`. */
+async function leeLaTienda(c: Client, quien: UsuarioPrueba, conv: string, hasta: number): Promise<void> {
+  const r = await rpcEn(c, { userId: quien.userId }, "marcar_leida_panel", { p_conversacion_id: conv, p_hasta_id: hasta });
+  if (r.error) throw new Error(`marcar_leida_panel: ${r.error}`);
+}
+
+/** La clienta de la cuenta de `quien` lee hasta `hasta` como la tienda web: `marcar_leida_clienta` (service role). */
+async function leeLaClienta(c: Client, quien: UsuarioPrueba, hasta: number): Promise<void> {
+  const r = await rpcEn<{ ok: boolean; error?: string }>(c, "servidor", "marcar_leida_clienta", {
+    ...accesoChat({ numero: null, authUid: quien.userId }),
+    p_hasta_id: hasta,
+  });
+  if (r.error || !r.data?.ok) throw new Error(`marcar_leida_clienta: ${r.error ?? r.data?.error}`);
+}
+
 let n = 0;
 /** Una clienta con cuenta (sin usuario de Auth) y su correo. */
 async function clienta(c: Client, nombre: string): Promise<{ id: string; email: string }> {
@@ -149,8 +168,13 @@ async function clienta(c: Client, nombre: string): Promise<{ id: string; email: 
 }
 
 describe.skipIf(!HAY_DB)("Avisos del chat (0053 §7)", () => {
+  let jefa: UsuarioPrueba;
+  let ana: UsuarioPrueba;
+
   beforeAll(async () => {
-    await crearAdmin(); // al menos una administradora activa con correo: la red de seguridad de los destinatarios
+    // Al menos una administradora activa con correo (la red de seguridad de los destinatarios), que además
+    // lee en el panel; y una clienta con cuenta y usuario de Auth, que lee en «Mi cuenta → Mensajes».
+    [jefa, ana] = await Promise.all([crearAdmin(), crearUsuario()]);
   }, 60_000);
 
   afterAll(async () => {
@@ -390,6 +414,152 @@ describe.skipIf(!HAY_DB)("Avisos del chat (0053 §7)", () => {
     });
   }, 60_000);
 
+  // Revisión de la rama, A1 (D2-1): una lectura a medias deja la ronda abierta y el aviso de su primer mensaje con
+  // la premisa falsa. Quien lee a medias encola el aviso del primer mensaje que le quedó sin leer, con el mismo tipo,
+  // la misma carga y la misma clave que el de la ronda (idempotente), a los 15 minutos de ese mensaje.
+  it("lectura a medias de la tienda: encola el aviso del primer mensaje que quedó sin leer; el de antes pierde la premisa", async () => {
+    await enTransaccion(async (c) => {
+      await fijarActivo(c, true);
+      const p = await sembrarPedido(c);
+      const conv = await sembrarConversacion({ pedidoId: p.id }, c);
+      const m1 = await escribir(c, conv, "clienta");
+      const m2 = await escribir(c, conv, "clienta");
+      await leeLaTienda(c, jefa, conv, m1);
+      const lista = await avisos(c, conv);
+      expect(
+        lista.map(({ tipo, para, pedido_id, clave_idem, datos, espera, caduca_siete, descartado }) => ({
+          tipo,
+          para,
+          pedido_id,
+          clave_idem,
+          datos,
+          espera,
+          caduca_siete,
+          descartado,
+        })),
+      ).toEqual([
+        {
+          tipo: "tienda_mensaje_nuevo",
+          para: "tienda",
+          pedido_id: p.id,
+          clave_idem: `chat:tienda:${m1}`,
+          datos: { conversacion_id: conv, mensaje_id: m1 },
+          espera: 900,
+          caduca_siete: true,
+          descartado: false,
+        },
+        {
+          tipo: "tienda_mensaje_nuevo",
+          para: "tienda",
+          pedido_id: p.id,
+          clave_idem: `chat:tienda:${m2}`,
+          datos: { conversacion_id: conv, mensaje_id: m2 },
+          espera: 900,
+          caduca_siete: true,
+          descartado: false,
+        },
+      ]);
+      expect(await premisa(c, lista[0].id)).toBe(false);
+      expect(await premisa(c, lista[1].id)).toBe(true);
+
+      // tomar_avisos descarta el de m1 con 'premisa' y toma el de m2.
+      await c.query("update public.avisos set enviar_desde = now() - interval '1 minute' where datos->>'conversacion_id' = $1", [
+        conv,
+      ]);
+      const tomados = (await c.query<{ id: string }>("select id::text from public.tomar_avisos(20, $1)", [p.id])).rows;
+      expect(tomados.map((t) => t.id)).toEqual([lista[1].id]);
+      expect((await avisos(c, conv))[0]).toMatchObject({ descartado: true, ultimo_error: "premisa" });
+
+      // Al leer m2, la ronda se cierra: su aviso también pierde la premisa y no se encola nada más.
+      await leeLaTienda(c, jefa, conv, m2);
+      expect(await premisa(c, lista[1].id)).toBe(false);
+      expect(await avisos(c, conv)).toHaveLength(2);
+    });
+  }, 60_000);
+
+  it("el aviso de la lectura a medias sale a los 15 minutos de su mensaje, o ya si pasaron", async () => {
+    await enTransaccion(async (c) => {
+      await fijarActivo(c, true);
+      const ahora = (await c.query<{ a: Date }>("select now() as a")).rows[0].a.getTime();
+      const hace = (min: number) => new Date(ahora - min * 60_000);
+      const p = await sembrarPedido(c);
+      const conv = await sembrarConversacion({ pedidoId: p.id }, c);
+      const viejo1 = await sembrarMensaje({ conversacionId: conv, autor: "clienta", creadoEn: hace(120) }, c);
+      const viejo2 = await sembrarMensaje({ conversacionId: conv, autor: "clienta", creadoEn: hace(60) }, c);
+      const reciente = await sembrarMensaje({ conversacionId: conv, autor: "clienta", creadoEn: hace(5) }, c);
+      await fijarMarcas(conv, { tienda_sin_leer_desde: hace(120), ultimo_mensaje_en: hace(5), ultimo_autor: "clienta" }, c);
+      await leeLaTienda(c, jefa, conv, viejo1);
+      await leeLaTienda(c, jefa, conv, viejo2);
+      expect((await avisos(c, conv)).map((a) => [a.clave_idem, a.espera, a.caduca_siete])).toEqual([
+        [`chat:tienda:${viejo2}`, 0, true],
+        [`chat:tienda:${reciente}`, 600, true],
+      ]);
+    });
+  }, 60_000);
+
+  it("lectura a medias de la clienta (el espejo): te_contestamos del primero que quedó sin leer; sigue «te escribió»", async () => {
+    await enTransaccion(async (c) => {
+      await fijarActivo(c, true);
+      const conv = await sembrarConversacion({ clienteId: ana.clienteId! }, c);
+      const t1 = await escribir(c, conv, "tienda"); // la tienda escribe primero (diseño 5.5)
+      const t2 = await escribir(c, conv, "tienda");
+      await leeLaClienta(c, ana, t1);
+      const lista = await avisos(c, conv);
+      expect(lista.map((a) => [a.tipo, a.para, a.pedido_id, a.clave_idem, a.datos, a.espera, a.caduca_siete])).toEqual([
+        ["te_contestamos", "clienta", null, `chat:clienta:${t1}`, { conversacion_id: conv, mensaje_id: t1 }, 900, true],
+        ["te_contestamos", "clienta", null, `chat:clienta:${t2}`, { conversacion_id: conv, mensaje_id: t2 }, 900, true],
+      ]);
+      expect(await premisa(c, lista[0].id)).toBe(false);
+      expect(await premisa(c, lista[1].id)).toBe(true);
+      // Ella no ha escrito: el que queda también es «Saskesita te escribió» (diseño 9, opción 1).
+      expect((await render(c, lista[1].id))!.datos).toMatchObject({ mensaje_id: t2, tienda_primero: true });
+
+      await leeLaClienta(c, ana, t2);
+      expect(await premisa(c, lista[1].id)).toBe(false);
+      expect(await avisos(c, conv)).toHaveLength(2);
+    });
+  }, 60_000);
+
+  it("quien manda con p_visto_hasta a medias recibe el aviso del primer mensaje que no vio, de los dos lados", async () => {
+    await enTransaccion(async (c) => {
+      await fijarActivo(c, true);
+      const pe = await sembrarPedido(c);
+      await c.query("update public.pedidos set cliente_id = $1, es_invitado = false where id = $2", [ana.clienteId, pe.id]);
+      const conv = await sembrarConversacion({ clienteId: ana.clienteId! }, c);
+      const t1 = await escribir(c, conv, "tienda");
+      const t2 = await escribir(c, conv, "tienda");
+      // La clienta contesta habiendo visto solo t1: abre la ronda de la tienda y t2 le queda sin leer.
+      const c1 = await escribir(c, conv, "clienta", null, t1);
+      // Otra de la clienta, del pedido; la tienda contesta habiendo visto solo c1: c2 le queda sin leer.
+      const c2 = await escribir(c, conv, "clienta", pe.id, t1);
+      await escribir(c, conv, "tienda", null, c1);
+      const lista = await avisos(c, conv);
+      expect(lista.map((a) => [a.tipo, a.pedido_id, a.clave_idem, a.espera])).toEqual([
+        ["te_contestamos", null, `chat:clienta:${t1}`, 900],
+        ["tienda_mensaje_nuevo", null, `chat:tienda:${c1}`, 900],
+        ["te_contestamos", null, `chat:clienta:${t2}`, 900],
+        ["tienda_mensaje_nuevo", pe.id, `chat:tienda:${c2}`, 900],
+      ]);
+      expect(await Promise.all(lista.map((a) => premisa(c, a.id)))).toEqual([false, false, true, true]);
+    });
+  }, 60_000);
+
+  it("una lectura completa no encola nada, ni una marca que no sube", async () => {
+    await enTransaccion(async (c) => {
+      await fijarActivo(c, true);
+      const conv = await sembrarConversacion({ clienteId: ana.clienteId! }, c);
+      const m1 = await escribir(c, conv, "clienta");
+      const m2 = await escribir(c, conv, "clienta");
+      await leeLaTienda(c, jefa, conv, m2);
+      await leeLaTienda(c, jefa, conv, m1);
+      const t1 = await escribir(c, conv, "tienda", null, m2);
+      const t2 = await escribir(c, conv, "tienda", null, m2);
+      await leeLaClienta(c, ana, t2);
+      await leeLaClienta(c, ana, t1);
+      expect((await avisos(c, conv)).map((a) => a.clave_idem)).toEqual([`chat:tienda:${m1}`, `chat:clienta:${t1}`]);
+    });
+  }, 60_000);
+
   it("la rama de pedido suma con_cuenta: false de invitada y true de una cuenta", async () => {
     await enTransaccion(async (c) => {
       const p = await sembrarPedido(c);
@@ -410,6 +580,15 @@ describe.skipIf(!HAY_DB)("Avisos del chat (0053 §7)", () => {
 describe.skipIf(!HAY_DB)("Avisos del chat · el envío por el trabajador real (0053, P5·T7)", () => {
   const SITIO = "http://localhost:3100";
   const TIENDA = `${MARCA}-tienda-p5t7@saskesita.test`;
+  let jefa: UsuarioPrueba;
+
+  beforeAll(async () => {
+    jefa = await crearAdmin(); // lee en el panel (A1)
+  }, 60_000);
+
+  afterAll(async () => {
+    await limpiarTodo();
+  }, 60_000);
 
   beforeEach(() => {
     vi.stubEnv("RESEND_API_KEY", "");
@@ -572,6 +751,86 @@ describe.skipIf(!HAY_DB)("Avisos del chat · el envío por el trabajador real (0
       expect((await avisos(c, conv))[0]).toMatchObject({ descartado: true, ultimo_error: "premisa" });
       expect(await enviados(c, conv)).toEqual([{ tipo: "tienda_mensaje_nuevo", enviado: false }]);
       expect(await correosPara(TIENDA)).toEqual([]);
+    });
+  }, 60_000);
+
+  // Revisión de la rama, A1 (D2-1): el correo de la ronda no se pierde con una lectura a medias, y una ronda leída no
+  // da un segundo correo.
+  /** Con la tienda encendida, sus correos en TIENDA y una conversación de invitada con su pedido. */
+  async function preparar(c: Client): Promise<{ conv: string }> {
+    puente.estado.c = c;
+    await fijarActivo(c, true);
+    await fijarConfig(c, "avisos", "pausado", false);
+    await fijarConfig(c, "avisos", "correos_tienda", [TIENDA]);
+    const p = await sembrarPedido(c);
+    return { conv: await sembrarConversacion({ pedidoId: p.id }, c) };
+  }
+
+  /** Manda lo pendiente de esa conversación: lo que dio el trabajador, los correos de la tienda y de qué aviso. */
+  async function mandar(
+    c: Client,
+    conv: string,
+  ): Promise<{ resultado: { enviados: number; fallidos: number }; correos: number; enviado: string[] }> {
+    await apartarAjenos(c, conv);
+    await adelantar(c, conv);
+    await borrarCorreosPara(TIENDA);
+    const resultado = await procesarAvisos();
+    if (resultado.enviados > 0) {
+      await expect.poll(async () => (await correosPara(TIENDA)).length, { timeout: 15_000 }).toBeGreaterThan(0);
+    }
+    const correos = (await correosPara(TIENDA)).length;
+    const enviado = (
+      await c.query<{ clave_idem: string }>(
+        `select clave_idem from public.avisos
+          where enviado_en is not null and datos->>'conversacion_id' = $1 order by id`,
+        [conv],
+      )
+    ).rows.map((r) => r.clave_idem);
+    return { resultado, correos, enviado };
+  }
+
+  it("lectura a medias: a la tienda le llega un solo correo, el del primer mensaje que quedó sin leer", async () => {
+    await enTransaccion(async (c) => {
+      const { conv } = await preparar(c);
+      const m1 = await escribir(c, conv, "clienta");
+      const m2 = await escribir(c, conv, "clienta");
+      await leeLaTienda(c, jefa, conv, m1);
+      expect(await mandar(c, conv)).toEqual({
+        resultado: { enviados: 1, fallidos: 0 },
+        correos: 1,
+        enviado: [`chat:tienda:${m2}`],
+      });
+      expect((await avisos(c, conv))[0]).toMatchObject({ descartado: true, ultimo_error: "premisa" });
+    });
+  }, 60_000);
+
+  it("dos lecturas a medias seguidas: un solo correo, el del último primer mensaje sin leer", async () => {
+    await enTransaccion(async (c) => {
+      const { conv } = await preparar(c);
+      const m1 = await escribir(c, conv, "clienta");
+      const m2 = await escribir(c, conv, "clienta");
+      const m3 = await escribir(c, conv, "clienta");
+      await leeLaTienda(c, jefa, conv, m1);
+      await leeLaTienda(c, jefa, conv, m2);
+      expect(await mandar(c, conv)).toEqual({
+        resultado: { enviados: 1, fallidos: 0 },
+        correos: 1,
+        enviado: [`chat:tienda:${m3}`],
+      });
+    });
+  }, 60_000);
+
+  it("una ronda leída completa y una ronda nueva: un solo correo, el de la nueva", async () => {
+    await enTransaccion(async (c) => {
+      const { conv } = await preparar(c);
+      const m1 = await escribir(c, conv, "clienta");
+      await leeLaTienda(c, jefa, conv, m1);
+      const m2 = await escribir(c, conv, "clienta");
+      expect(await mandar(c, conv)).toEqual({
+        resultado: { enviados: 1, fallidos: 0 },
+        correos: 1,
+        enviado: [`chat:tienda:${m2}`],
+      });
     });
   }, 60_000);
 });

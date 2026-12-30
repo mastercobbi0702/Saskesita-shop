@@ -396,6 +396,17 @@ begin
                                     jsonb_build_object('conversacion_id', v_c.id, 'mensaje_id', v_id),
                                     'chat:tienda:' || v_id, now() + interval '7 days', now() + interval '15 minutes');
     end if;
+    -- Si su marca subió y le quedó algo de la tienda sin leer (p_visto_hasta a medias), el primero lleva su
+    -- aviso: el mismo de la ronda y con la misma clave, a los 15 minutos de ese mensaje (sección 9).
+    if v_leyo > v_c.clienta_leyo_hasta then
+      perform public._encolar_aviso(v_c.pedido_id, 'te_contestamos', 'clienta',
+                                    jsonb_build_object('conversacion_id', v_c.id, 'mensaje_id', u.id),
+                                    'chat:clienta:' || u.id, now() + interval '7 days',
+                                    greatest(now(), u.creado_en + interval '15 minutes'))
+         from (select m.id, m.creado_en from public.mensajes m
+                where m.conversacion_id = p_conversacion_id and m.autor = 'tienda' and m.id > v_leyo
+                order by m.id limit 1) u;
+    end if;
   else
     v_leyo := greatest(v_c.tienda_leyo_hasta, least(coalesce(p_visto_hasta, 0), coalesce(v_max, 0)));
     update public.conversaciones c
@@ -411,6 +422,16 @@ begin
                                     jsonb_build_object('conversacion_id', v_c.id, 'mensaje_id', v_id),
                                     'chat:clienta:' || v_id, now() + interval '7 days', now() + interval '15 minutes');
     end if;
+    -- El espejo: lo de la clienta que la tienda no vio al contestar.
+    if v_leyo > v_c.tienda_leyo_hasta then
+      perform public._encolar_aviso(coalesce(v_c.pedido_id, u.pedido_id), 'tienda_mensaje_nuevo', 'tienda',
+                                    jsonb_build_object('conversacion_id', v_c.id, 'mensaje_id', u.id),
+                                    'chat:tienda:' || u.id, now() + interval '7 days',
+                                    greatest(now(), u.creado_en + interval '15 minutes'))
+         from (select m.id, m.pedido_id, m.creado_en from public.mensajes m
+                where m.conversacion_id = p_conversacion_id and m.autor = 'clienta' and m.id > v_leyo
+                order by m.id limit 1) u;
+    end if;
   end if;
 
   return jsonb_build_object('ok', true, 'mensaje_id', v_id);
@@ -419,7 +440,7 @@ $$;
 revoke all on function public._chat_registrar_mensaje(uuid, text, uuid, uuid, uuid, text, uuid[], bigint)
   from public, anon, authenticated, service_role;
 comment on function public._chat_registrar_mensaje(uuid, text, uuid, uuid, uuid, text, uuid[], bigint) is
-  '0053: registra un mensaje de la clienta o de la tienda: texto, fotos, límite, marcas de la ronda y aviso al otro lado.';
+  '0053: registra un mensaje de la clienta o de la tienda: texto, fotos, límite, marcas de la ronda y aviso al otro lado (y al que manda, si le quedó algo sin leer).';
 
 -- ── §4 · Funciones de la clienta
 create or replace function public.mensajes_clienta(p_numero text, p_token text, p_auth_uid uuid,
@@ -688,9 +709,10 @@ security definer
 set search_path = ''
 as $$
 declare
-  v_acc  jsonb;
-  v_conv uuid;
-  v_leyo bigint;
+  v_acc   jsonb;
+  v_conv  uuid;
+  v_antes bigint;
+  v_leyo  bigint;
 begin
   perform public._solo_servidor();
   if not coalesce((public._config('pedido_confiable')->>'activo')::boolean, false) then
@@ -704,17 +726,30 @@ begin
   if v_conv is null then
     return jsonb_build_object('ok', true);
   end if;
-  select c.clienta_leyo_hasta into v_leyo from public.conversaciones c where c.id = v_conv for update;
+  select c.clienta_leyo_hasta into v_antes from public.conversaciones c where c.id = v_conv for update;
   if not found then
     return jsonb_build_object('ok', true);
   end if;
-  v_leyo := greatest(v_leyo, least(coalesce(p_hasta_id, 0),
-                                   coalesce((select max(m.id) from public.mensajes m
-                                              where m.conversacion_id = v_conv), 0)));
+  v_leyo := greatest(v_antes, least(coalesce(p_hasta_id, 0),
+                                    coalesce((select max(m.id) from public.mensajes m
+                                               where m.conversacion_id = v_conv), 0)));
   update public.conversaciones c
      set clienta_leyo_hasta = v_leyo,
          clienta_sin_leer_desde = public._chat_sin_leer_desde(c.id, 'tienda', v_leyo)
    where c.id = v_conv;
+  -- Una lectura a medias deja la ronda abierta: el primer mensaje que quedó sin leer lleva su aviso, el mismo
+  -- de la ronda y con la misma clave, a los 15 minutos de ese mensaje (sección 9).
+  if v_leyo > v_antes then
+    perform public._encolar_aviso(c.pedido_id, 'te_contestamos', 'clienta',
+                                  jsonb_build_object('conversacion_id', c.id, 'mensaje_id', u.id),
+                                  'chat:clienta:' || u.id, now() + interval '7 days',
+                                  greatest(now(), u.creado_en + interval '15 minutes'))
+       from public.conversaciones c
+       join lateral (select m.id, m.creado_en from public.mensajes m
+                      where m.conversacion_id = c.id and m.autor = 'tienda' and m.id > v_leyo
+                      order by m.id limit 1) u on true
+      where c.id = v_conv;
+  end if;
   return jsonb_build_object('ok', true);
 end;
 $$;
@@ -722,7 +757,7 @@ revoke all on function public.marcar_leida_clienta(text, text, uuid, bigint)
   from public, anon, authenticated, service_role;
 grant execute on function public.marcar_leida_clienta(text, text, uuid, bigint) to service_role;
 comment on function public.marcar_leida_clienta(text, text, uuid, bigint) is
-  '0053: mueve el lado de la clienta de lo leído (6.2), sin retroceder ni pasar del último mensaje.';
+  '0053: mueve el lado de la clienta de lo leído (6.2), sin retroceder ni pasar del último mensaje; si le queda algo sin leer, encola su aviso (9).';
 
 create or replace function public.foto_clienta(p_numero text, p_token text, p_auth_uid uuid, p_foto_id uuid)
 returns jsonb
@@ -1068,28 +1103,41 @@ security definer
 set search_path = ''
 as $$
 declare
-  v_leyo bigint;
+  v_antes bigint;
+  v_leyo  bigint;
 begin
   if not public.es_personal('{administradora,auxiliar}') then
     raise exception 'ROL_INSUFICIENTE';
   end if;
-  select c.tienda_leyo_hasta into v_leyo from public.conversaciones c where c.id = p_conversacion_id for update;
+  select c.tienda_leyo_hasta into v_antes from public.conversaciones c where c.id = p_conversacion_id for update;
   if not found then
     return;
   end if;
-  v_leyo := greatest(v_leyo, least(coalesce(p_hasta_id, 0),
-                                   coalesce((select max(m.id) from public.mensajes m
-                                              where m.conversacion_id = p_conversacion_id), 0)));
+  v_leyo := greatest(v_antes, least(coalesce(p_hasta_id, 0),
+                                    coalesce((select max(m.id) from public.mensajes m
+                                               where m.conversacion_id = p_conversacion_id), 0)));
   update public.conversaciones c
      set tienda_leyo_hasta = v_leyo,
          tienda_sin_leer_desde = public._chat_sin_leer_desde(c.id, 'clienta', v_leyo)
    where c.id = p_conversacion_id;
+  -- El espejo de marcar_leida_clienta: lo primero de la clienta que quedó sin leer lleva su aviso (sección 9).
+  if v_leyo > v_antes then
+    perform public._encolar_aviso(coalesce(c.pedido_id, u.pedido_id), 'tienda_mensaje_nuevo', 'tienda',
+                                  jsonb_build_object('conversacion_id', c.id, 'mensaje_id', u.id),
+                                  'chat:tienda:' || u.id, now() + interval '7 days',
+                                  greatest(now(), u.creado_en + interval '15 minutes'))
+       from public.conversaciones c
+       join lateral (select m.id, m.pedido_id, m.creado_en from public.mensajes m
+                      where m.conversacion_id = c.id and m.autor = 'clienta' and m.id > v_leyo
+                      order by m.id limit 1) u on true
+      where c.id = p_conversacion_id;
+  end if;
 end;
 $$;
 revoke all on function public.marcar_leida_panel(uuid, bigint) from public, anon, authenticated, service_role;
 grant execute on function public.marcar_leida_panel(uuid, bigint) to authenticated;
 comment on function public.marcar_leida_panel(uuid, bigint) is
-  '0053: mueve el lado de la tienda de lo leído (6.2); con la tienda apagada también.';
+  '0053: mueve el lado de la tienda de lo leído (6.2) y, si le queda algo sin leer, encola su aviso (9); con la tienda apagada también.';
 
 create or replace function public.resolver_conversacion_panel(p_conversacion_id uuid)
 returns void
