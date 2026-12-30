@@ -165,6 +165,8 @@ test.describe("E2E · el chat en el panel con la tienda encendida", () => {
         "href",
         `/panel/mensajes/${conversacionAna}?pedido=${pedidoAna.id}`,
       );
+      // Revisión de la rama, A5 (D3-8; G30): la región es nueva.
+      await sinViolaciones(page);
     });
 
     await test.step("desde la ficha: la misma conversación, sin pedido marcado", async () => {
