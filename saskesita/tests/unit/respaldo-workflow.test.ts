@@ -124,10 +124,21 @@ describe("Unit · respaldo diario (respaldo-diario.yml)", () => {
     expect(SCRIPT).toContain("createBucket(DEPOSITO, { public: false })");
   });
 
-  it("respalda los cuatro depósitos y limpia a los 90 días", () => {
-    expect(SCRIPT).toContain('const DEPOSITOS = ["comprobantes", "reembolsos", "devoluciones", "productos"];');
+  it("respalda los cinco depósitos y limpia a los 90 días", () => {
+    expect(SCRIPT).toContain('const DEPOSITOS = ["comprobantes", "reembolsos", "devoluciones", "productos", "mensajes"];');
     expect(DIARIO).toContain('respaldar-archivos.mjs" archivos "$TRABAJO/base"');
     expect(DIARIO).toContain('respaldar-archivos.mjs" limpiar --dias 90');
+  });
+
+  it("los textos del script, del workflow y del runbook dicen cinco depósitos (0053: mensajes)", () => {
+    const runbook = leer("docs/runbooks/respaldo.md");
+    expect(SCRIPT).toContain("lista los 5 depósitos del origen");
+    expect(DIARIO_YML).toContain("# devoluciones, productos y mensajes, CIFRADOS en el runner");
+    expect(runbook.replace(/\s+/g, " ")).toContain(
+      "`comprobantes`, `reembolsos`, `devoluciones`, `productos` y `mensajes` (las fotos del chat), **una sola vez**",
+    );
+    expect(runbook).toContain("(solo lee los cinco depósitos)");
+    for (const t of [SCRIPT, DIARIO_YML, runbook]) expect(t).not.toMatch(/cuatro depósitos|4 depósitos/);
   });
 
   it("comprueba lo subido: lo vuelve a bajar, lo descifra, lista el tar y busca cada archivo", () => {
@@ -164,7 +175,7 @@ describe("Unit · respaldo diario (respaldo-diario.yml)", () => {
       // Un `node` falso que sale con SALIDA_FALSA, como «respaldar-archivos.mjs archivos».
       writeFileSync(join(dir, "bin", "node"), '#!/bin/bash\nexit "$SALIDA_FALSA"\n');
       chmodSync(join(dir, "bin", "node"), 0o755);
-      const archivos = paso(DIARIO_YML, "Archivos de los cuatro depósitos (cifrados; solo sube lo nuevo)");
+      const archivos = paso(DIARIO_YML, "Archivos de los cinco depósitos (cifrados; solo sube lo nuevo)");
       const correr = (salida: number) => {
         const githubEnv = join(dir, `github-env-${salida}`);
         writeFileSync(githubEnv, "");
@@ -369,8 +380,16 @@ describe("Unit · runbook del respaldo (docs/runbooks/respaldo.md)", () => {
     expect(punto("- **Revisar los secretos…**")).toContain("«Transaction pooler» (puerto 6543");
     // Con el proyecto de respaldos pausado o su clave mal, el primer paso en rojo es «Archivos…» (asegurarDeposito).
     expect(SCRIPT).toContain('process.env.RESPALDO_DEPOSITO || "respaldos"');
-    const archivos = punto("- **Archivos de los cuatro depósitos…**");
-    for (const t of ["depósito «respaldos»", "`RESPALDO_SUPABASE_URL`", "no esté pausado", "«Pulso…»", "`PROD_SUPABASE_SERVICE_ROLE_KEY`"]) {
+    const archivos = punto("- **Archivos de los cinco depósitos…**");
+    for (const t of [
+      "depósito «respaldos»",
+      "`RESPALDO_SUPABASE_URL`",
+      "no esté pausado",
+      "«Pulso…»",
+      "`PROD_SUPABASE_SERVICE_ROLE_KEY`",
+      // 0053: el código del chat publicado sin la 0053 deja el respaldo sin el depósito «mensajes».
+      "el depósito «mensajes» no existe en el origen, el código del chat se publicó sin la 0053",
+    ]) {
       expect(archivos).toContain(t);
     }
     const subir = punto("- **Subir el paquete…**");

@@ -16,8 +16,8 @@ Diseño: `docs/superpowers/specs/2026-12-23-buscador-correccion-respaldo-design.
     secretos de Vault y la lista de archivos con su sha256). De Vault **solo** se guardan los nombres, nunca los
     valores.
   - `indices/AAAA-MM-DD-HHMM.json.gpg`: el mismo inventario, aparte.
-  - `archivos/<sha256>.gpg`: cada archivo de los depósitos `comprobantes`, `reembolsos`, `devoluciones` y
-    `productos`, **una sola vez** (si no cambia, no se vuelve a subir).
+  - `archivos/<sha256>.gpg`: cada archivo de los depósitos `comprobantes`, `reembolsos`, `devoluciones`,
+    `productos` y `mensajes` (las fotos del chat), **una sola vez** (si no cambia, no se vuelve a subir).
 - En GitHub **no se guarda ningún dato**: ni artefactos ni caché. Los registros (que son públicos) solo muestran
   cifras y tamaños.
 - Al final se borra lo de **más de 90 días** (el respaldo más reciente nunca se borra) y los archivos que ya no
@@ -45,7 +45,7 @@ En GitHub → **Settings → Secrets and variables → Actions**:
 | `SUPABASE_DB_URL` | La cadena de conexión de la base de la tienda web («Session pooler», con la contraseña) | Si cambias la contraseña de la base, actualízala aquí el mismo día |
 | `BACKUP_PASS` | La contraseña con la que se cifra todo (12 caracteres o más) | **No la cambies.** Los archivos ya guardados se reutilizan; con otra contraseña no se podrían abrir. Si hay que cambiarla, avísale a Claude antes |
 | `PROD_SUPABASE_URL` | La Project URL de la tienda web (`https://<referencia>.supabase.co`) | |
-| `PROD_SUPABASE_SERVICE_ROLE_KEY` | La clave `service_role` de la tienda web (solo lee los cuatro depósitos) | |
+| `PROD_SUPABASE_SERVICE_ROLE_KEY` | La clave `service_role` de la tienda web (solo lee los cinco depósitos) | |
 | `RESPALDO_SUPABASE_URL` | La Project URL de «saskesita-respaldos» | Nunca la misma que la de la tienda web (el respaldo se niega) |
 | `RESPALDO_SUPABASE_SERVICE_ROLE_KEY` | La clave `service_role` de «saskesita-respaldos» | |
 
@@ -60,11 +60,12 @@ Mira qué paso quedó en rojo:
   dice cuál; corrígelo en GitHub y córrelo a mano.
 - **Volcar la base de producción…**: casi siempre es la contraseña de `SUPABASE_DB_URL` (¿cambió?) o un problema
   de Supabase. Córrelo a mano una vez; si vuelve a fallar, avísale a Claude.
-- **Archivos de los cuatro depósitos…**: si el mensaje habla del depósito «respaldos» o de «el respaldo», el
+- **Archivos de los cinco depósitos…**: si el mensaje habla del depósito «respaldos» o de «el respaldo», el
   problema es del proyecto de respaldos: revisa `RESPALDO_SUPABASE_URL` y su clave, y que «saskesita-respaldos» no
   esté pausado (en su página de Supabase sale el botón para reanudarlo); el paso «Pulso…» lo avisa antes, en
   amarillo. Si dice que otro depósito no existe en el origen o que la clave no sirve, revisa
-  `PROD_SUPABASE_SERVICE_ROLE_KEY`. Si solo «algunos archivos no se pudieron bajar», la base sí quedó respaldada
+  `PROD_SUPABASE_SERVICE_ROLE_KEY`. Si dice que el depósito «mensajes» no existe en el origen, el código del chat se
+  publicó sin la 0053: no lo vuelvas a correr y avísale a Claude. Si solo «algunos archivos no se pudieron bajar», la base sí quedó respaldada
   y el paso «¿Faltaron archivos?» sale en rojo al final: córrelo a mano; si se repite, avísale a Claude.
 - **Armar y cifrar el paquete…**: «pesa 2 KB o menos» (el volcado salió vacío) o «pasa de 47185920 bytes» (el
   paquete ya no cabe en el límite de 50 MB por archivo del plan gratis): avísale a Claude.
